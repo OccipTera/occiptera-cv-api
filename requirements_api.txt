@@ -7,3 +7,4 @@ numpy==2.5.2
 pillow==12.3.0
 cvat-sdk==2.73.0
 opencv-python-headless==5.0.0.93
+PyYAML==6.0.3
