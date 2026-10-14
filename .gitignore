@@ -17,4 +17,9 @@ pip-delete-this-directory.txt
 *.log
 
 # Ignore virtual environment directories
-.env"uploads/" 
+env/
+venv/
+.venv/
+
+# Ignore local environment files
+.env 
