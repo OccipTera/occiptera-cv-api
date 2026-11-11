@@ -9,7 +9,7 @@ WORKDIR /opt
 COPY requirements_api.txt /tmp/requirements_api.txt
 RUN pip install --no-cache-dir -r /tmp/requirements_api.txt
 
-COPY sam2_api/ /opt/sam2_api/
+COPY tracking_api/ /opt/tracking_api/
 
 EXPOSE 8000
-CMD ["python", "-m", "sam2_api.main"]
+CMD ["python", "-m", "tracking_api.main"]
