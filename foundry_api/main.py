@@ -344,6 +344,11 @@ async def lifespan(app: FastAPI):
         ]
     except Exception:  # noqa: BLE001 - best-effort shutdown
         pass
+    if container.realtime_hub is not None:
+        try:
+            await container.realtime_hub.close()
+        except Exception:  # noqa: BLE001 - best-effort shutdown
+            pass
     # Release the cache connection pool (no-op for the NullCache path).
     try:
         await container.cache.close()
@@ -365,6 +370,9 @@ from foundry_api.api.health import router as health_router  # noqa: E402
 from foundry_api.api.v1.jobs import router as v1_jobs_router  # noqa: E402
 
 app.include_router(health_router)
+from foundry_api.api.v1.realtime import router as v1_realtime_router  # noqa: E402
+
+app.include_router(v1_realtime_router)
 from foundry_api.api.internal.worker import router as worker_router  # noqa: E402
 
 app.include_router(worker_router)

@@ -91,7 +91,7 @@ def test_list_returns_paginated_envelope(env):
     assert body["limit"] == 20
     assert len(body["items"]) == 1
     entry = body["items"][0]
-    assert set(entry.keys()) == SUMMARY_FIELDS
+    assert set(entry.keys()) - {"live"} == SUMMARY_FIELDS
     assert entry["job_id"] == "job-s1"
     assert entry["draft"] is True
     assert entry["objects_count"] == 0
@@ -108,7 +108,7 @@ def test_list_summary_param_is_ignored(env):
     assert resp.status_code == 200
     entry = _items(resp)[0]
     # Still the slim card shape (the param is gone from the signature).
-    assert set(entry.keys()) == SUMMARY_FIELDS
+    assert set(entry.keys()) - {"live"} == SUMMARY_FIELDS
 
 
 def test_list_objects_count_from_maintained_column(env):

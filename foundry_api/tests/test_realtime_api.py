@@ -1,0 +1,175 @@
+"""Plan 04 endpoints: history, ownership, worker ingest and SSE through the app."""
+
+import asyncio
+import dataclasses
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from foundry_api.dispatch.job_queue import InMemoryJobQueue
+from foundry_api.dispatch.messages import JobKind
+from foundry_api.dispatch.service import RunService
+from foundry_api.models import TrackingJob, TrackingJobStatus
+from foundry_api.realtime.hub import RealtimeHub
+from foundry_api.realtime.publisher import EventPublisher
+from foundry_api.realtime.streams import InMemoryStreams
+from foundry_api.storage import entities
+
+JOB = "1001"
+SECRET = "w" * 40
+
+
+def seed(container, job_id=JOB, user_id=None):
+    from foundry_api.auth.service import USER_ID_BASE
+
+    job = TrackingJob(
+        job_id=job_id, video_file="v.mp4", output_dir=f"blob://d/{job_id}/", objects=[],
+        status=TrackingJobStatus.TRACKING, created_at="2026-11-14T00:00:00+00:00",
+        updated_at="2026-11-14T00:00:00+00:00",
+        user_id=user_id if user_id is not None else USER_ID_BASE,
+    )
+    container.job_repo.upsert(entities.job_to_entity(job))
+
+
+@pytest.fixture()
+def env(fake_container):
+    from foundry_api.main import app
+
+    backend = InMemoryStreams()
+    fake_container.settings = dataclasses.replace(fake_container.settings, worker_shared_secret=SECRET)
+    fake_container.events = EventPublisher(backend)
+    fake_container.realtime_hub = RealtimeHub(backend)
+    queue = InMemoryJobQueue()
+    fake_container.services["runs"] = RunService(fake_container.run_repo, queue, fake_container.blob_client, "job-requests")
+    seed(fake_container)
+    with TestClient(app) as client:
+        yield client, fake_container
+
+
+def publish(container, message, job=JOB, level="info", scope="tracking"):
+    from foundry_api.auth.service import USER_ID_BASE
+
+    return asyncio.run(container.events.publish(
+        USER_ID_BASE, {"jobId": job, "type": "log", "level": level, "scope": scope, "event": "x", "message": message}
+    ))
+
+
+def test_history_pages_oldest_first_with_cursors(env):
+    client, container = env
+    for i in range(10):
+        publish(container, f"m{i}")
+    newest = client.get(f"/api/v1/jobs/{JOB}/logs", params={"limit": 4}).json()
+    assert [e["message"] for e in newest["items"]] == ["m6", "m7", "m8", "m9"]
+    assert newest["hasOlder"] is True
+
+    older = client.get(f"/api/v1/jobs/{JOB}/logs", params={"limit": 4, "before": newest["prevCursor"]}).json()
+    assert [e["message"] for e in older["items"]] == ["m2", "m3", "m4", "m5"]
+
+    newer = client.get(f"/api/v1/jobs/{JOB}/logs", params={"after": older["items"][-1]["id"]}).json()
+    assert [e["message"] for e in newer["items"]] == ["m6", "m7", "m8", "m9"]
+
+
+def test_history_filters_level_and_scope(env):
+    client, container = env
+    publish(container, "debug line", level="debug")
+    publish(container, "info line")
+    publish(container, "bad", level="error", scope="quality")
+    default = client.get(f"/api/v1/jobs/{JOB}/logs").json()["items"]
+    assert [e["message"] for e in default] == ["info line", "bad"]  # debug hidden by default
+    assert [e["message"] for e in client.get(f"/api/v1/jobs/{JOB}/logs", params={"minLevel": "error"}).json()["items"]] == ["bad"]
+    assert [e["message"] for e in client.get(f"/api/v1/jobs/{JOB}/logs", params={"scopes": "quality"}).json()["items"]] == ["bad"]
+
+
+def test_another_users_job_is_404_for_logs_and_stream(env):
+    from foundry_api.auth.service import USER_ID_BASE
+
+    client, container = env
+    seed(container, "9999", USER_ID_BASE + 5)
+    assert client.get("/api/v1/jobs/9999/logs").status_code == 404
+    assert client.get("/api/v1/jobs/9999/events").status_code == 404
+
+
+def test_disabled_realtime_answers_503(fake_container):
+    from foundry_api.main import app
+
+    seed(fake_container)
+    with TestClient(app) as client:
+        assert client.get(f"/api/v1/jobs/{JOB}/logs").status_code == 503
+
+
+def test_bad_event_ids_and_conflicting_cursors_are_400(env):
+    client, _ = env
+    assert client.get(f"/api/v1/jobs/{JOB}/logs", params={"after": "nonsense"}).status_code == 400
+    assert client.get(f"/api/v1/jobs/{JOB}/logs", params={"after": "1-0", "before": "2-0"}).status_code == 400
+
+
+def test_sse_resumes_after_last_event_id_with_only_missed_events(env):
+    """Call the endpoint directly: TestClient cannot read an endless stream."""
+    from starlette.requests import Request
+
+    from foundry_api.api.v1.realtime import job_events
+    from foundry_api.auth.service import USER_ID_BASE
+    from foundry_api.main import app
+    from foundry_api.models import User
+
+    client, container = env
+    ids = [publish(container, f"m{i}") for i in range(6)]
+    request = Request({
+        "type": "http", "method": "GET", "path": f"/api/v1/jobs/{JOB}/events", "app": app,
+        "headers": [(b"last-event-id", ids[2].encode())], "query_string": b"",
+    })
+    user = User(user_id=USER_ID_BASE, display_name="u", email=None, status="active",
+                created_at="", updated_at="", last_login_at="")
+
+    async def read():
+        response = await job_events(JOB, request, None, user)
+        assert response.media_type == "text/event-stream"
+        assert response.headers["x-accel-buffering"] == "no"
+        messages = []
+        async for frame in response.body_iterator:
+            if frame.startswith("id:"):
+                messages.append(json.loads(frame.split("data: ", 1)[1])["message"])
+            if len(messages) == 3:
+                await response.body_iterator.aclose()
+        return messages
+
+    assert asyncio.run(read()) == ["m3", "m4", "m5"]
+
+
+def test_worker_events_batch_publishes_to_the_job_stream(env):
+    client, container = env
+    run = asyncio.run(container.services["runs"].start_run(JOB, JobKind.TRACKING_RUN, 1000, {}))
+    asyncio.run(container.services["runs"].claim(JOB, run.attempt_id, "w1", 1))
+    headers = {"Authorization": f"Bearer {SECRET}"}
+    url = f"/internal/v1/worker/jobs/{JOB}/attempts/{run.attempt_id}/events:batch"
+
+    body = {"workerId": "w1", "events": [
+        {"jobId": "SOMEONE-ELSES", "type": "log", "level": "info", "event": "tracking.output", "message": "hello"},
+        {"type": "progress", "event": "tracking.progress", "scope": "tracking", "data": {"percent": 5}},
+    ]}
+    res = client.post(url, json=body, headers=headers)
+    assert res.status_code == 202 and res.json() == {"accepted": 2, "received": 2}
+    items = client.get(f"/api/v1/jobs/{JOB}/logs", params={"minLevel": "debug"}).json()["items"]
+    assert [e["jobId"] for e in items] == [JOB, JOB]          # the worker cannot choose the job
+    assert items[0]["attemptId"] == run.attempt_id
+
+    # Only the lease holder may write.
+    stranger = {**body, "workerId": "intruder"}
+    assert client.post(url, json=stranger, headers=headers).status_code == 409
+    assert client.post(url, json=body, headers={"Authorization": "Bearer wrong"}).status_code == 401
+
+
+def test_job_list_carries_progress_for_running_jobs_only(env):
+    client, container = env
+    seed(container, "1002")  # also TRACKING
+    done = TrackingJob(job_id="1003", video_file="v.mp4", output_dir="x", objects=[],
+                       status=TrackingJobStatus.COMPLETED, created_at="2026-11-14T00:00:00+00:00",
+                       updated_at="2026-11-14T00:00:00+00:00", user_id=1000)
+    container.job_repo.upsert(entities.job_to_entity(done))
+    asyncio.run(container.events.publish(1000, {"jobId": "1001", "type": "progress", "scope": "tracking",
+                                                "data": {"percent": 37.0, "stage": "propagating"}}))
+    items = {i["job_id"]: i for i in client.get("/tracking/jobs").json()["items"]}
+    assert items["1001"]["live"]["percent"] == 37.0 and items["1001"]["live"]["stage"] == "propagating"
+    assert "live" in items["1002"]            # running, no snapshot yet: job-row baseline
+    assert "live" not in items["1003"]        # finished jobs carry none

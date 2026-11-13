@@ -95,6 +95,41 @@ def _nats_event_name(level: str, message: str, extra: dict[str, Any]) -> str:
     return "job.started"
 
 
+_STATUS_FOR_EVENT = {"job.completed": "COMPLETED", "job.failed": "FAILED", "job.stopped": "CANCELLED"}
+
+
+def _realtime_event(
+    job: TrackingJob, job_id: str, level: str, message: str, done: bool, progress_only: bool,
+    extra: dict[str, Any],
+) -> dict[str, Any]:
+    """Shape one API ``publish_log`` call as a realtime event (plan 04 §4.1)."""
+    name = _nats_event_name(level, message, extra)
+    data: dict[str, Any] = {
+        "percent": round(float(job.progress), 1),
+        "currentFrame": job.current_frame,
+        "totalFrames": job.total_frames,
+        "framesPerSecond": job.frames_per_second,
+    }
+    quality = extra.get("quality")
+    if isinstance(quality, dict):
+        data["qualityStatus"] = str(quality.get("status", ""))
+        for key in ("totalFrames", "goodFrames", "flaggedFrames"):
+            if key in quality:
+                data[f"quality_{key}"] = quality[key]
+    event_type = "log"
+    if progress_only:
+        event_type = "progress"
+        data["stage"] = "quality" if name.startswith("quality") else "tracking"
+    elif done:
+        event_type = "status"
+        data["status"] = _STATUS_FOR_EVENT.get(name, "COMPLETED" if level != "error" else "FAILED")
+    scope = "quality" if name.startswith("quality") else "tracking"
+    return {
+        "jobId": job_id, "scope": scope, "type": event_type, "level": level, "event": name,
+        "message": message, "data": {k: v for k, v in data.items() if v is not None},
+    }
+
+
 def _forward_to_nats(
     job_id: str,
     level: str,
@@ -437,6 +472,12 @@ class TrackingService:
             tenant_id=str(job.user_id) if job.user_id else None,
             extra=extra,
         )
+        events = self._c.events
+        if events is not None and source in _API_SOURCES:
+            await events.publish(
+                job.user_id or None,
+                _realtime_event(job, job_id, level, message, done, progress_only, extra),
+            )
 
     # -- orchestration ------------------------------------------------------
 
@@ -662,6 +703,14 @@ class TrackingService:
         job.progress = run.progress
         job.current_frame = run.current_frame
         job.total_frames = run.total_frames
+        if self._c.events is not None:
+            await self._c.events.publish(job.user_id or None, {
+                "jobId": run.job_id, "attemptId": run.attempt_id, "scope": "tracking", "type": "progress",
+                "event": "tracking.progress",
+                "data": {"percent": run.progress, "stage": run.stage or "tracking",
+                         "currentFrame": run.current_frame, "totalFrames": run.total_frames,
+                         "status": "TRACKING"},
+            })
         # Persist at most every few seconds: progress ticks are frequent.
         now = time.monotonic()
         if now - self._last_progress_persist.get(run.job_id, 0.0) >= 5.0:
