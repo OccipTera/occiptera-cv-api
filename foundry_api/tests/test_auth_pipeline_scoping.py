@@ -93,6 +93,8 @@ def test_suspended_account_gets_403(fake_container):
         row = fake_container.user_repo.get(user_id)
         row["status"] = USER_STATUS_SUSPENDED
         fake_container.user_repo.update(row)
+        # The service caches resolved users; this test edits the table directly.
+        fake_container.services["user"]._user_cache.clear()
 
         res = client.get("/tracking/jobs")
         assert res.status_code == 403

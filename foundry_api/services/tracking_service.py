@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 from common_logging import build_event, get_publisher
 from foundry_api.config.tunables import get_tunables
+from foundry_api.jsonl_tail import JsonlTail
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.container import Container
@@ -494,6 +495,7 @@ class TrackingService:
             started_at = loop.time()
             last_progress_at = started_at
             published_log_lines = 0
+            log_tail = JsonlTail(log_file)
 
             async def track_worker_progress() -> None:
                 """Read the worker's JSONL and update the job's progress.
@@ -504,14 +506,10 @@ class TrackingService:
                 side-effect) and emits throttled API-side progress ticks.
                 """
                 nonlocal published_log_lines
-                if not log_file.exists():
-                    return
-                lines = log_file.read_text(encoding="utf-8").splitlines(keepends=True)
-                complete_lines = [line for line in lines if line.endswith(("\n", "\r"))]
-                new_lines = complete_lines[published_log_lines:]
-                published_log_lines = len(complete_lines)
+                new_lines = log_tail.read_new_lines()
                 if not new_lines:
                     return
+                published_log_lines += len(new_lines)
 
                 emitted_a_line = False
                 for raw in new_lines:

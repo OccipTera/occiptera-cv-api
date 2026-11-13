@@ -11,14 +11,13 @@ from __future__ import annotations
 from typing import Any
 
 from azure.core.exceptions import HttpResponseError
-from azure.data.tables import TableClient
+from azure.data.tables import UpdateMode, TableClient
 
 from foundry_api.storage.table_client import (
     TABLE_JOB_TRAINING,
     TABLE_TRAINING_RUNS,
     TableClientFactory,
     entity_etag,
-    etag_update_kwargs,
 )
 
 
@@ -54,12 +53,8 @@ class TrainingRepository:
         return [dict(e) for e in entities]
 
     def upsert_run(self, entity: dict[str, Any]) -> None:
-        existing = self.get_run(entity["RowKey"])
-        if existing is None:
-            self._factory.execute(lambda: self._runs_client.create_entity(entity))
-            return
         self._factory.execute(
-            lambda: self._runs_client.update_entity(entity=entity, **etag_update_kwargs(existing))
+            lambda: self._runs_client.upsert_entity(entity=entity, mode=UpdateMode.MERGE)
         )
 
     def delete_run(self, run_id: str) -> None:
@@ -94,12 +89,8 @@ class TrainingRepository:
         return row
 
     def upsert_link(self, entity: dict[str, Any]) -> None:
-        existing = self.get_link(entity["PartitionKey"])
-        if existing is None:
-            self._factory.execute(lambda: self._link_client.create_entity(entity))
-            return
         self._factory.execute(
-            lambda: self._link_client.update_entity(entity=entity, **etag_update_kwargs(existing))
+            lambda: self._link_client.upsert_entity(entity=entity, mode=UpdateMode.MERGE)
         )
 
     def delete_link(self, job_id: str) -> None:

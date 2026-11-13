@@ -26,6 +26,7 @@ from common_logging import build_event, get_publisher
 from foundry_api.config.container import Container
 from foundry_api.background import spawn
 from foundry_api.config.tunables import get_tunables
+from foundry_api.jsonl_tail import JsonlTail
 from foundry_api.errors import TRAINING_FAILED, classify_training_error
 from foundry_api.exclusions import load_exclusions
 from foundry_api.overrides import load_box_overrides
@@ -660,14 +661,12 @@ class TrainingService:
             next_heartbeat_at = training_started_at + TRAINING_HEARTBEAT_SECONDS
             last_worker_message = "training worker has not reported a new phase yet"
 
+            log_tail = JsonlTail(log_file)
+
             async def publish_worker_logs() -> None:
                 nonlocal last_worker_message, published_log_lines, last_progress_emit
-                if not log_file.is_file():
-                    return
-                lines = log_file.read_text(encoding="utf-8").splitlines(keepends=True)
-                complete_lines = [line for line in lines if line.endswith(("\n", "\r"))]
-                new_lines = complete_lines[published_log_lines:]
-                published_log_lines = len(complete_lines)
+                new_lines = log_tail.read_new_lines()
+                published_log_lines += len(new_lines)
                 for raw in new_lines:
                     try:
                         entry = json.loads(raw)

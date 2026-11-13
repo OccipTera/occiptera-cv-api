@@ -5,13 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 from azure.core.exceptions import HttpResponseError
-from azure.data.tables import TableClient
+from azure.data.tables import UpdateMode, TableClient
 
 from foundry_api.storage.table_client import (
     TABLE_VIDEOS,
     TableClientFactory,
     entity_etag,
-    etag_update_kwargs,
 )
 
 
@@ -47,12 +46,8 @@ class VideoRepository:
         return [dict(e) for e in entities]
 
     def upsert(self, entity: dict[str, Any]) -> None:
-        existing = self.get(entity["RowKey"])
-        if existing is None:
-            self._factory.execute(lambda: self._client.create_entity(entity))
-            return
         self._factory.execute(
-            lambda: self._client.update_entity(entity=entity, **etag_update_kwargs(existing))
+            lambda: self._client.upsert_entity(entity=entity, mode=UpdateMode.MERGE)
         )
 
     def delete(self, filename: str) -> None:

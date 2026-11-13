@@ -18,6 +18,8 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `QC_AREA_CHANGE_RATIO` | float | `0.6` | ≥ 0.01 and ≤ 10 | Quality check: area change above this fraction between frames is a jump. |
 | `THUMBNAIL_MAX_WIDTH` | int | `640` | ≥ 64 and ≤ 4096 | Maximum width of generated video thumbnails (pixels). |
 | `THUMBNAIL_JPEG_QUALITY` | int | `80` | ≥ 1 and ≤ 100 | JPEG quality of generated thumbnails. |
+| `AUTH_USER_CACHE_TTL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How long a resolved user is cached per API process. A suspension takes effect within this time (0 disables the cache). |
+| `MEDIA_STREAM_CHUNK_BYTES` | int | `4194304` | ≥ 65536 and ≤ 6.71089e+07 | Chunk size when the API proxies video bytes. Bounds API memory per request regardless of file size. |
 | `MAX_REQUEST_BODY_BYTES` | int | `10485760` | ≥ 0 and ≤ 1.07374e+09 | Largest accepted request body (all API requests are JSON; videos upload straight to blob). 0 disables. |
 | `RATE_LIMIT_READ_PER_MINUTE` | int | `1200` | ≥ 0 and ≤ 1e+06 | Per-user (else per-IP) read requests allowed per minute. 0 disables the limit. |
 | `RATE_LIMIT_WRITE_PER_MINUTE` | int | `600` | ≥ 0 and ≤ 1e+06 | Per-user (else per-IP) command requests (POST/PUT/PATCH/DELETE) allowed per minute. 0 disables the limit. |

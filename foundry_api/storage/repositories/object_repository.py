@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from azure.core.exceptions import HttpResponseError
-from azure.data.tables import TableClient
+from azure.data.tables import UpdateMode, TableClient
 
 from foundry_api.storage.table_client import TABLE_JOB_OBJECTS, TableClientFactory
 
@@ -55,16 +55,10 @@ class ObjectRepository:
         return [dict(e) for e in entities]
 
     def upsert(self, entity: dict[str, Any]) -> None:
-        """Create-or-update an object row (unconditional upsert)."""
-        existing = self.get(entity["PartitionKey"], entity["RowKey"])
-        if existing is None:
-            self._factory.execute(lambda: self._client.create_entity(entity))
-            return
-        # Unconditional update (plain create-or-update upsert, no optimistic
-        # concurrency). An ``etag`` kwarg is only legal with
-        # ``MatchConditions.IfNotModified``; on an unconditional op the real
-        # SDK raises ``ValueError`` (the in-memory fakes never surface this).
-        self._factory.execute(lambda: self._client.update_entity(entity=entity))
+        """Create-or-update an object row (one round-trip, merge semantics)."""
+        self._factory.execute(
+            lambda: self._client.upsert_entity(entity=entity, mode=UpdateMode.MERGE)
+        )
 
     def delete(self, job_id: str, object_id: int | str) -> None:
         """Delete an object row (no-op when it does not exist)."""

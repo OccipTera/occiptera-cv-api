@@ -12,12 +12,15 @@ JPEG) lives in ``VideoService.backfill_thumbnail``.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import mimetypes
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 
+from foundry_api.config.tunables import get_tunables
 from foundry_api.errors import STORAGE_UNAVAILABLE
 from foundry_api.auth.ownership import ensure_job_owner, ensure_legacy_access
 from foundry_api.blob import keys as blob_keys
@@ -27,6 +30,39 @@ from foundry_api.models import User
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+async def _open_stream(container, container_name: str, key: str, start: int, length: int):
+    """Return an async iterator over ``length`` bytes from ``start``.
+
+    The first chunk is fetched before returning so a missing blob or an
+    unavailable store still maps to 404/503 (once streaming has begun the
+    status line is already sent). Memory per request is bounded by the chunk
+    size, however large the video is.
+    """
+    chunk_size = get_tunables().media_stream_chunk_bytes
+
+    def fetch(offset: int, size: int) -> bytes:
+        try:
+            return container.blob_client.download_range(container_name, key, offset, size)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="File not found")
+        except BlobStorageError as exc:
+            raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
+
+    first = await asyncio.to_thread(fetch, start, min(chunk_size, length))
+
+    async def generate():
+        yield first
+        sent = len(first)
+        while sent < length:
+            data = await asyncio.to_thread(fetch, start + sent, min(chunk_size, length - sent))
+            if not data:
+                return
+            sent += len(data)
+            yield data
+
+    return generate()
 
 
 @router.api_route("/uploads/{file_path:path}", methods=["GET", "HEAD"])
@@ -63,7 +99,6 @@ async def serve_upload(
         key = blob_keys.legacy_video_key(video_file)
     container_name = container.settings.blob.video_container
 
-    import asyncio
 
     try:
         file_size = await asyncio.to_thread(
@@ -96,21 +131,12 @@ async def serve_upload(
                 media_type=content_type,
             )
 
-        def _full():
-            try:
-                return container.blob_client.download_range(
-                    container_name, key, 0, file_size
-                )
-            except FileNotFoundError:
-                raise HTTPException(status_code=404, detail="File not found")
-            except BlobStorageError as exc:
-                raise HTTPException(
-                    status_code=503,
-                    detail=STORAGE_UNAVAILABLE,
-                ) from exc
-
-        data = await asyncio.to_thread(_full)
-        return Response(content=data, media_type=content_type, headers={"Accept-Ranges": "bytes"})
+        body = await _open_stream(container, container_name, key, 0, file_size)
+        return StreamingResponse(
+            body,
+            media_type=content_type,
+            headers={"Accept-Ranges": "bytes", "Content-Length": str(file_size)},
+        )
 
     match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
     if not match or file_size == 0:
@@ -152,18 +178,5 @@ async def serve_upload(
     if request.method == "HEAD":
         return Response(status_code=206, headers=headers, media_type=content_type)
 
-    def _range():
-        try:
-            return container.blob_client.download_range(
-                container_name, key, start, content_length
-            )
-        except FileNotFoundError:
-            raise HTTPException(status_code=404, detail="File not found")
-        except BlobStorageError as exc:
-            raise HTTPException(
-                status_code=503,
-                detail=STORAGE_UNAVAILABLE,
-            ) from exc
-
-    data = await asyncio.to_thread(_range)
-    return Response(content=data, status_code=206, headers=headers, media_type=content_type)
+    body = await _open_stream(container, container_name, key, start, content_length)
+    return StreamingResponse(body, status_code=206, headers=headers, media_type=content_type)
