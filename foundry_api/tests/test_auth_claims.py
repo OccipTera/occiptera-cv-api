@@ -311,3 +311,77 @@ def test_bearer_token_exp_seconds_none_on_malformed_or_missing():
     # No exp claim -> None (the session is never force-terminated).
     token = f"{_b64url({'alg': 'RS256'})}.{_b64url({'sub': 'x'})}.sig"
     assert bearer_token_exp_seconds(f"Bearer {token}") is None
+
+
+# --- plan 08: access tokens, id-token policy, JWKS refetch limits ------------
+
+def _config(**kw):
+    from auth_core.claims import AuthConfig
+
+    base = dict(mode="oidc", issuers=(ISSUER,), client_id=CLIENT_ID, api_audience="api://cvf-api")
+    base.update(kw)
+    return AuthConfig(**base)
+
+
+def test_access_token_with_scope_is_accepted(rsa_keypair):
+    token = _make_token(rsa_keypair, aud="api://cvf-api", scp="access_as_user")
+    identity = _run(validate_bearer, f"Bearer {token}", _config(accept_id_token=False))
+    assert identity.subject == "oid-1"
+
+
+def test_access_token_without_required_scope_is_forbidden(rsa_keypair):
+    from auth_core.claims import InsufficientScopeError
+
+    token = _make_token(rsa_keypair, aud="api://cvf-api", scp="something_else")
+    with pytest.raises(InsufficientScopeError):
+        _run(validate_bearer, f"Bearer {token}", _config())
+
+
+def test_worker_role_token_is_accepted(rsa_keypair):
+    token = _make_token(rsa_keypair, aud="api://cvf-api", roles=["Worker"])
+    assert _run(validate_bearer, f"Bearer {token}", _config()).subject == "oid-1"
+
+
+def test_id_token_rejected_when_policy_off_but_allowed_during_transition(rsa_keypair):
+    token = _make_token(rsa_keypair)  # aud = client id, no scp/roles = an id token
+    with pytest.raises(IdentityValidationError):
+        _run(validate_bearer, f"Bearer {token}", _config(accept_id_token=False))
+    assert _run(validate_bearer, f"Bearer {token}", _config(accept_id_token=True)).subject == "oid-1"
+
+
+def test_token_for_another_audience_is_rejected(rsa_keypair):
+    token = _make_token(rsa_keypair, aud="api://someone-else", scp="access_as_user")
+    with pytest.raises(IdentityValidationError):
+        _run(validate_bearer, f"Bearer {token}", _config())
+
+
+def test_unknown_kid_causes_at_most_one_jwks_fetch(rsa_keypair, monkeypatch):
+    """1000 tokens with random kids within the refresh window refetch once."""
+    import asyncio
+
+    calls = {"n": 0}
+
+    async def fake_fetch(issuer, client_id, override=""):
+        calls["n"] += 1
+        return dict(claims_module._JWKS_CACHE._keys[issuer])
+
+    import auth_core.claims as core
+
+    monkeypatch.setattr(core, "_fetch_jwks", fake_fetch)
+
+    def token_with_kid(kid):
+        now = int(time.time())
+        payload = {"iss": ISSUER, "aud": CLIENT_ID, "oid": "o", "iat": now, "exp": now + 600}
+        return pyjwt.encode(payload, rsa_keypair, algorithm="RS256", headers={"kid": kid})
+
+    async def attempt(i):
+        try:
+            await validate_bearer(f"Bearer {token_with_kid(f'bogus-{i}')}", _config())
+        except IdentityValidationError:
+            pass
+
+    async def storm():
+        await asyncio.gather(*(attempt(i) for i in range(200)))
+
+    asyncio.run(storm())
+    assert calls["n"] <= 1

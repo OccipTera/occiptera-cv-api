@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from azure.core.exceptions import HttpResponseError, ResourceExistsError
@@ -46,6 +47,23 @@ class UserSuspendedError(_SharedUserSuspendedError):
     Subclasses the shared ``auth_core`` exception so the shared auth
     pipeline's 403 path (and the Log Gateway's) recognize it.
     """
+
+
+LAST_LOGIN_WRITE_INTERVAL_SECONDS = 3600
+
+
+def _last_login_is_stale(value: str | None) -> bool:
+    """True when the stored last-login stamp is missing or older than the
+    throttle window (a write on every request made every GET a table write)."""
+    if not value:
+        return True
+    try:
+        previous = datetime.fromisoformat(value)
+    except ValueError:
+        return True
+    if previous.tzinfo is None:
+        previous = previous.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - previous).total_seconds() >= LAST_LOGIN_WRITE_INTERVAL_SECONDS
 
 
 class UserService:
@@ -203,6 +221,8 @@ class UserService:
     # -- internals ---------------------------------------------------------
 
     def _touch_last_login(self, user: User) -> None:
+        if not _last_login_is_stale(user.last_login_at):
+            return
         user.last_login_at = _now_iso()
         try:
             self._user_repo.update(entities.user_to_entity(user))

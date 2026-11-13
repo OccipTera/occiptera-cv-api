@@ -151,6 +151,13 @@ class AuthSettings:
     # this one (scheme + netloc only; the path and ``appid`` are preserved).
     # Empty for standard tenants (JWKS is served from the issuer host).
     jwks_host_override: str
+    # API audience (Application ID URI) carried by access tokens.
+    api_audience: str = ""
+    required_scope: str = "access_as_user"
+    # Transitional: accept the SPA's id_token as the bearer (plan 08).
+    accept_id_token: bool = True
+    jwks_min_refresh_seconds: int = 300
+    clock_skew_seconds: int = 60
 
 
 @dataclass(frozen=True)
@@ -402,6 +409,11 @@ def load_settings(path: Path | None = None) -> Settings:
         jwks_host_override=_env_str(
             "AUTH_JWKS_HOST_OVERRIDE", str(auth_cfg.get("jwksHostOverride", ""))
         ).strip(),
+        api_audience=_env_str("AUTH_API_AUDIENCE", "").strip(),
+        required_scope=_env_str("AUTH_REQUIRED_SCOPE", "access_as_user").strip(),
+        accept_id_token=_env_bool("AUTH_ACCEPT_ID_TOKEN", True),
+        jwks_min_refresh_seconds=_env_int("AUTH_JWKS_MIN_REFRESH_SECONDS", 300),
+        clock_skew_seconds=_env_int("AUTH_CLOCK_SKEW_SECONDS", 60),
     )
 
     # Centralized logging pipeline (plan/CENTRALIZED-LOGGING-PLAN.md). The
@@ -472,6 +484,11 @@ def auth_config_from_settings(auth: AuthSettings) -> "AuthConfig":
         client_id=auth.client_id,
         dev_user=auth.dev_user,
         jwks_host_override=auth.jwks_host_override,
+        api_audience=auth.api_audience,
+        required_scope=auth.required_scope,
+        accept_id_token=auth.accept_id_token,
+        jwks_min_refresh_seconds=auth.jwks_min_refresh_seconds,
+        clock_skew_seconds=auth.clock_skew_seconds,
     )
 
 

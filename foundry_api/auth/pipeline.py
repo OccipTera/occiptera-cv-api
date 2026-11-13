@@ -27,6 +27,7 @@ from typing import Any
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from auth_core.claims import InsufficientScopeError
 from auth_core.pipeline import (
     UserSuspendedError,
     resolve_headers_user as _shared_resolve_headers_user,
@@ -94,6 +95,11 @@ class AuthPipelineMiddleware(BaseHTTPMiddleware):
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Account suspended"},
+            )
+        except InsufficientScopeError:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Insufficient scope"},
             )
         if user is None:
             return JSONResponse(
