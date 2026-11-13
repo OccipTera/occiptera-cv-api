@@ -13,6 +13,7 @@ from foundry_api.auth.pipeline import AuthPipelineMiddleware
 from foundry_api.blob.fake import FakeBlobClient
 from foundry_api.config import load_settings
 from foundry_api.config.container import build_container
+from foundry_api.api.problem import install_problem_handlers, internal_error_response, problem_response
 from foundry_api.errors import INTERNAL_ERROR, STORAGE_UNAVAILABLE, new_trace_id
 from foundry_api import dependencies  # noqa: F401  (re-exported for route use)
 
@@ -107,6 +108,9 @@ app.add_middleware(
 )
 
 
+install_problem_handlers(app)
+
+
 @app.exception_handler(ServiceRequestError)
 async def table_store_unavailable_handler(request: Request, exc: ServiceRequestError):
     """Return 503 (not 500) when a table operation fails at the transport level.
@@ -116,7 +120,7 @@ async def table_store_unavailable_handler(request: Request, exc: ServiceRequestE
     instead of crashing the request with a raw SDK traceback.
     """
     logger.error("Table storage request failed: %s", exc)
-    return JSONResponse(status_code=503, content={"detail": STORAGE_UNAVAILABLE})
+    return problem_response(503, STORAGE_UNAVAILABLE, code="storage.unavailable")
 
 
 @app.exception_handler(Exception)
@@ -134,10 +138,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         trace_id,
         exc_info=exc,
     )
-    return JSONResponse(
-        status_code=500,
-        content={"detail": INTERNAL_ERROR, "traceId": trace_id},
-    )
+    return internal_error_response(trace_id)
 
 
 # Dependency providers live in foundry_api.dependencies (imported above) so the
@@ -316,6 +317,11 @@ async def root():
     return {"message": "CV Foundry API"}
 
 # Include our routes
+from foundry_api.api.health import router as health_router  # noqa: E402
+from foundry_api.api.v1.jobs import router as v1_jobs_router  # noqa: E402
+
+app.include_router(health_router)
+app.include_router(v1_jobs_router)
 app.include_router(auth_router, tags=["Auth"])
 app.include_router(datasets_router, tags=["Datasets"])
 app.include_router(frames_router, tags=["Frames"])

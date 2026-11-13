@@ -37,13 +37,15 @@ from foundry_api.models import User
 logger = logging.getLogger(__name__)
 
 # Routes exempt from the 401 gate (everything else is protected).
-# - ``/`` and ``/frames/health``: store/health probes.
+# - ``/``, ``/frames/health``, ``/health/live``, ``/health/ready``: probes.
 # - ``/api/auth/mode``: the frontend gates the sign-in screen on it.
 # - ``/models`` and ``/training/models``: static model catalogs.
 PUBLIC_ROUTES: frozenset[str] = frozenset(
     {
         "/",
         "/frames/health",
+        "/health/live",
+        "/health/ready",
         "/api/auth/mode",
         "/models",
         "/training/models",
