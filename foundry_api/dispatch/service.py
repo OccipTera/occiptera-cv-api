@@ -58,6 +58,32 @@ class RunService:
         self._queue = queue
         self._blob = blob_client
         self._container = container
+        # kind -> listener with optional async hooks: on_progress(run),
+        # on_completed(run), on_failed(run), on_cancelled(run). Lets the owning
+        # service (e.g. tracking) react to run lifecycle without the worker
+        # API knowing about it.
+        self._listeners: dict[JobKind, Any] = {}
+
+    def add_listener(self, kind: JobKind, listener: Any) -> None:
+        self._listeners[kind] = listener
+
+    async def _notify(self, hook: str, run: RunRecord) -> None:
+        listener = self._listeners.get(run.kind)
+        callback = getattr(listener, hook, None) if listener is not None else None
+        if callback is None:
+            return
+        try:
+            await callback(run)
+        except Exception:  # noqa: BLE001 - a listener bug must not break dispatch
+            logger.exception("Run listener %s failed for %s/%s", hook, run.job_id, run.attempt_id)
+
+    async def _notify_terminal(self, run: RunRecord) -> None:
+        if run.state is RunState.COMPLETED:
+            await self._notify("on_completed", run)
+        elif run.state is RunState.FAILED:
+            await self._notify("on_failed", run)
+        elif run.state is RunState.CANCELLED:
+            await self._notify("on_cancelled", run)
 
     # -- queries ------------------------------------------------------------
 
@@ -155,7 +181,9 @@ class RunService:
                 run.total_frames = total_frames
             return run
 
-        return await self._mutate(job_id, attempt_id, change)
+        updated = await self._mutate(job_id, attempt_id, change)
+        await self._notify("on_progress", updated)
+        return updated
 
     async def complete(self, job_id: str, attempt_id: str, worker_id: str, result: dict[str, Any]) -> RunRecord:
         def change(run: RunRecord) -> RunRecord:
@@ -168,7 +196,9 @@ class RunService:
             run.lease_expires_at = None
             return run
 
-        return await self._mutate(job_id, attempt_id, change)
+        updated = await self._mutate(job_id, attempt_id, change)
+        await self._notify_terminal(updated)
+        return updated
 
     async def fail(
         self, job_id: str, attempt_id: str, worker_id: str, *, safe_message: str, retryable: bool,
@@ -192,7 +222,9 @@ class RunService:
                 run.finished_at = utcnow()
             return run
 
-        return await self._mutate(job_id, attempt_id, change)
+        updated = await self._mutate(job_id, attempt_id, change)
+        await self._notify_terminal(updated)
+        return updated
 
     # -- reconciler -------------------------------------------------------------
 
@@ -238,7 +270,7 @@ class RunService:
                     run.finished_at = now
                 return run
 
-            await self._mutate(action.job_id, action.attempt_id, change)
+            await self._notify_terminal(await self._mutate(action.job_id, action.attempt_id, change))
         elif action.kind is ActionKind.FORCE_CANCEL:
             def force(run: RunRecord) -> RunRecord:
                 if run.state is not RunState.CANCELLING:
@@ -249,7 +281,7 @@ class RunService:
                 run.lease_expires_at = None
                 return run
 
-            await self._mutate(action.job_id, action.attempt_id, force)
+            await self._notify_terminal(await self._mutate(action.job_id, action.attempt_id, force))
         elif action.kind is ActionKind.REQUEUE:
             if snapshot.state is RunState.RETRYING:
                 # The unacknowledged queue message becomes visible again on its

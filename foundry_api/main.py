@@ -194,6 +194,17 @@ async def lifespan(app: FastAPI):
                 type(exc).__name__,
                 exc,
             )
+    # Durable dispatch (plan 03): make sure every job queue and its poison
+    # queue exists. Idempotent; a failure degrades dispatch, not the API.
+    if container.job_queue is not None:
+        try:
+            from foundry_api.dispatch.messages import QUEUE_FOR_KIND, poison_queue_for
+
+            names = sorted(set(QUEUE_FOR_KIND.values()))
+            container.job_queue.ensure_queues(names + [poison_queue_for(n) for n in names])
+        except Exception as exc:  # noqa: BLE001 - never block API boot
+            logger.error("Could not ensure dispatch queues (%s: %s)", type(exc).__name__, exc)
+
     # Create every blob container (idempotent) and clean up expired staging.
     # ``blob_client`` is a fake in unit tests — skip container creation there.
     if container.blob_client is not None and not isinstance(container.blob_client, FakeBlobClient):
@@ -204,6 +215,7 @@ async def lifespan(app: FastAPI):
                     settings.blob.dataset_container,
                     settings.blob.training_container,
                     settings.blob.logs_container,
+                    get_tunables().job_requests_container,
                 )
             )
             # Best-effort CORS for the presigned direct-to-blob upload (the

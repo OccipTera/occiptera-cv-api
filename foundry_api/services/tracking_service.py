@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 from common_logging import build_event, get_publisher
 from foundry_api.config.tunables import get_tunables
+from foundry_api.dispatch.messages import JobKind
 from foundry_api.jsonl_tail import JsonlTail
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
@@ -376,9 +377,26 @@ def _write_atomic(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+class _TrackingRunListener:
+    """Adapts RunService lifecycle hooks to TrackingService (queue dispatch)."""
+
+    def __init__(self, service: "TrackingService") -> None:
+        self._service = service
+
+    async def on_progress(self, run) -> None:
+        await self._service._on_run_progress(run)
+
+    async def on_completed(self, run) -> None:
+        await self._service._on_run_completed(run)
+
+    async def on_failed(self, run) -> None:
+        await self._service._on_run_failed(run)
+
+
 class TrackingService:
     def __init__(self, container: Container) -> None:
         self._c = container
+        self._last_progress_persist: dict[str, float] = {}
         self._jobs = container.services["job"]
         self._quality = container.services["quality"]
         self._dataset = container.services["dataset"]
@@ -479,6 +497,15 @@ class TrackingService:
             await self._jobs.persist(job)
             await self.publish_log(job_id, f"Queued tracking worker with model '{model_id}' in tracking container")
 
+            if self._queue_dispatch_enabled():
+                # Durable dispatch (plan 03): hand the request to the queue and
+                # return. Progress, completion and failure arrive through the
+                # worker API and the run listener below; this task holds no state.
+                await self._c.services["runs"].start_run(
+                    job_id, JobKind.TRACKING_RUN, job.user_id, request_payload
+                )
+                return
+
             worker_dir.mkdir(parents=True, exist_ok=True)
             job_file = worker_dir / f"{job_id}.job.json"
             result_file = worker_dir / f"{job_id}.result.json"
@@ -564,25 +591,7 @@ class TrackingService:
                     error_msg = worker_result.get("stderr") or worker_result.get("stdout") or "Tracking worker exited with an error"
                     raise RuntimeError(f"Worker failed (exit code {worker_result.get('returncode')}): {error_msg}")
 
-                job.status = TrackingJobStatus.COMPLETED
-                job.progress = 100.0
-                job.output_dir = (
-                    f"blob://{self._c.settings.blob.dataset_container}/{job_id}/"
-                )
-                job.updated_at = datetime.now(timezone.utc).isoformat()
-                await self._steps.record_step(job_id, "annotate")
-                await self._steps.record_step(job_id, "tracking")
-                # A completed job now has a dataset: drop the derived dataset
-                # list so the "Use dataset" hub shows it (plan §5.3).
-                await self._c.cache.delete("dataset:list")
-                await self.publish_log(job_id, "Tracking completed successfully.", "success")
-
-                try:
-                    quality = await self._run_auto_quality_check(job_id)
-                except Exception:  # noqa: BLE001 - tracking itself succeeded
-                    logger.exception("Quality check phase crashed for job %s", job_id)
-                    quality = {"status": "failed"}
-                await self.publish_log(job_id, "", "info", done=True, quality=quality)
+                await self._finish_success(job_id)
             else:
                 logger.info("Job was stopped manually before completion", job_id)
 
@@ -595,13 +604,87 @@ class TrackingService:
                 self._signal_worker_stop(job_id)
             except OSError:
                 logger.warning("Could not signal worker stop for job %s", job_id, exc_info=True)
-            live = self._jobs.get_live(job_id)
-            if live is not None and live.status != TrackingJobStatus.CANCELLED:
-                live.status = TrackingJobStatus.FAILED
-                live.progress = 0.0
-                live.updated_at = datetime.now(timezone.utc).isoformat()
-                await self._jobs.persist(live)
-                await self.publish_log(job_id, TRACKING_FAILED, "error", done=True)
+            await self._finish_failure(job_id)
+
+    # -- completion handling shared by the file and queue paths -----------------
+
+    async def _finish_success(self, job_id: str) -> None:
+        """Mark the job COMPLETED and run the automated quality check."""
+        job = self._jobs.get_live(job_id)
+        if job is None or job.status == TrackingJobStatus.CANCELLED:
+            return
+        job.status = TrackingJobStatus.COMPLETED
+        job.progress = 100.0
+        job.output_dir = f"blob://{self._c.settings.blob.dataset_container}/{job_id}/"
+        job.updated_at = datetime.now(timezone.utc).isoformat()
+        await self._steps.record_step(job_id, "annotate")
+        await self._steps.record_step(job_id, "tracking")
+        # A completed job now has a dataset: drop the derived dataset list so
+        # the "Use dataset" hub shows it (plan §5.3).
+        await self._c.cache.delete("dataset:list")
+        await self.publish_log(job_id, "Tracking completed successfully.", "success")
+
+        try:
+            quality = await self._run_auto_quality_check(job_id)
+        except Exception:  # noqa: BLE001 - tracking itself succeeded
+            logger.exception("Quality check phase crashed for job %s", job_id)
+            quality = {"status": "failed"}
+        await self.publish_log(job_id, "", "info", done=True, quality=quality)
+        await self._jobs.persist(job)
+
+    async def _finish_failure(self, job_id: str) -> None:
+        live = self._jobs.get_live(job_id)
+        if live is not None and live.status != TrackingJobStatus.CANCELLED:
+            live.status = TrackingJobStatus.FAILED
+            live.progress = 0.0
+            live.updated_at = datetime.now(timezone.utc).isoformat()
+            await self._jobs.persist(live)
+            await self.publish_log(job_id, TRACKING_FAILED, "error", done=True)
+
+    # -- durable dispatch (plan 03) -----------------------------------------------
+
+    def _queue_dispatch_enabled(self) -> bool:
+        return self._c.settings.dispatch_mode == "queue" and self._c.services.get("runs") is not None
+
+    def register_run_listener(self) -> None:
+        runs = self._c.services.get("runs")
+        if runs is not None:
+            runs.add_listener(JobKind.TRACKING_RUN, _TrackingRunListener(self))
+
+    async def _on_run_progress(self, run) -> None:
+        job = self._jobs.get_live(run.job_id)
+        if job is None or job.status == TrackingJobStatus.CANCELLED:
+            return
+        job.progress = run.progress
+        job.current_frame = run.current_frame
+        job.total_frames = run.total_frames
+        # Persist at most every few seconds: progress ticks are frequent.
+        now = time.monotonic()
+        if now - self._last_progress_persist.get(run.job_id, 0.0) >= 5.0:
+            self._last_progress_persist[run.job_id] = now
+            job.updated_at = datetime.now(timezone.utc).isoformat()
+            await self._jobs.persist(job)
+
+    async def _on_run_completed(self, run) -> None:
+        self._last_progress_persist.pop(run.job_id, None)
+        await self._finish_success(run.job_id)
+
+    async def _on_run_failed(self, run) -> None:
+        self._last_progress_persist.pop(run.job_id, None)
+        await self._finish_failure(run.job_id)
+
+    async def _cancel_active_run(self, job_id: str) -> None:
+        runs = self._c.services.get("runs")
+        if runs is None:
+            return
+        from foundry_api.dispatch.service import RunConflict
+
+        for run in await runs.list_for_job(job_id):
+            if run.kind is JobKind.TRACKING_RUN and run.state.value in ("QUEUED", "RETRYING", "STARTING", "RUNNING", "FINALIZING"):
+                try:
+                    await runs.request_cancel(job_id, run.attempt_id)
+                except RunConflict:
+                    pass
 
     async def _run_auto_quality_check(self, job_id: str) -> dict[str, Any]:
         """Run the dataset quality check for a just-completed tracking job."""
@@ -789,6 +872,7 @@ class TrackingService:
         if job is None:
             raise KeyError(job_id)
 
+        await self._cancel_active_run(job_id)
         await self.publish_log(job_id, "Tracking job was manually stopped.", "warning", done=True)
 
         jobs_dir = Path(self._c.settings.tracking_jobs_dir)

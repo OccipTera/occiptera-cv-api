@@ -161,8 +161,16 @@ class AzureJobQueue:
                 pass
 
     def send(self, message: JobMessage) -> str:
-        sent = self._client(message.queue).send_message(message.to_wire())
-        return sent.id
+        from azure.core.exceptions import ResourceNotFoundError
+
+        client = self._client(message.queue)
+        try:
+            return client.send_message(message.to_wire()).id
+        except ResourceNotFoundError:
+            # The queue was never provisioned (fresh environment): create it
+            # once and retry rather than losing the dispatch.
+            self.ensure_queues([message.queue, poison_queue_for(message.queue)])
+            return client.send_message(message.to_wire()).id
 
     def receive(self, queue: str, visibility_timeout: int) -> ReceivedMessage | None:
         for msg in self._client(queue).receive_messages(

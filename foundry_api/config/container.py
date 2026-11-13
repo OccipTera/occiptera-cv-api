@@ -228,6 +228,7 @@ def build_container(
             run_repo, job_queue, blob_client, get_tunables().job_requests_container
         )
         container.job_queue = job_queue
+        container.services["tracking"].register_run_listener()
     return container
 
 
