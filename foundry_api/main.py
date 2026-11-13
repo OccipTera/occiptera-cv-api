@@ -263,6 +263,24 @@ async def lifespan(app: FastAPI):
                     exc,
                 )
     app.state.log_archiver = archiver
+    # Dispatch reconciler (plan 03): repairs expired leases and lost messages.
+    reconciler_task = None
+    runs_service = container.services.get("runs")
+    interval = get_tunables().dispatch_reconcile_interval_seconds
+    if runs_service is not None and interval > 0:
+        from foundry_api.background import spawn
+
+        async def _reconcile_forever() -> None:
+            while True:
+                await asyncio.sleep(interval)
+                try:
+                    repaired = await runs_service.reconcile()
+                    if repaired:
+                        logger.info("Reconciler repaired %d run(s)", len(repaired))
+                except Exception:  # noqa: BLE001 - keep the loop alive
+                    logger.exception("Reconciler pass failed")
+
+        reconciler_task = spawn(_reconcile_forever(), name="dispatch-reconciler")
     if settings.auth.mode == "disabled":
         logger.warning(
             "AUTH_MODE=disabled — authentication is OFF. The API is running "
@@ -272,6 +290,8 @@ async def lifespan(app: FastAPI):
         )
     logger.info("CV Foundry API ready (auth mode: %s)", settings.auth.mode)
     yield
+    if reconciler_task is not None:
+        reconciler_task.cancel()
     # Stop the Log Archiver (flush open segments + close the consumer) before
     # the publisher so in-flight events are persisted. Best-effort: a failure
     # here must not block shutdown.
@@ -333,6 +353,9 @@ from foundry_api.api.health import router as health_router  # noqa: E402
 from foundry_api.api.v1.jobs import router as v1_jobs_router  # noqa: E402
 
 app.include_router(health_router)
+from foundry_api.api.internal.worker import router as worker_router  # noqa: E402
+
+app.include_router(worker_router)
 app.include_router(v1_jobs_router)
 app.include_router(auth_router, tags=["Auth"])
 app.include_router(datasets_router, tags=["Datasets"])

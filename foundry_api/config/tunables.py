@@ -58,6 +58,22 @@ TUNABLES: tuple[Tunable, ...] = (
             "How long a resolved user is cached per API process. A suspension takes effect within this time (0 disables the cache).", 0, 3600, "api"),
     Tunable("media_stream_chunk_bytes", "MEDIA_STREAM_CHUNK_BYTES", "int", 4 * 1024 * 1024,
             "Chunk size when the API proxies video bytes. Bounds API memory per request regardless of file size.", 65536, 64 * 1024 * 1024, "api"),
+    Tunable("dispatch_lease_seconds", "DISPATCH_LEASE_SECONDS", "int", 300,
+            "How long a worker owns a job (queue visibility timeout and run lease) between heartbeats.", 30, 3600, "api,worker"),
+    Tunable("dispatch_heartbeat_seconds", "DISPATCH_HEARTBEAT_SECONDS", "int", 60,
+            "How often a running worker extends its lease and reports progress. Must be well below the lease.", 5, 600, "api,worker"),
+    Tunable("dispatch_max_dequeue", "DISPATCH_MAX_DEQUEUE", "int", 3,
+            "Attempts before a job is failed and its message moved to the poison queue.", 1, 20, "api,worker"),
+    Tunable("dispatch_cancel_timeout_seconds", "DISPATCH_CANCEL_TIMEOUT_SECONDS", "int", 120,
+            "A cancel the worker has not acknowledged after this long is forced to CANCELLED.", 10, 3600, "api"),
+    Tunable("dispatch_requeue_after_seconds", "DISPATCH_REQUEUE_AFTER_SECONDS", "int", 900,
+            "A QUEUED run unclaimed for this long gets its message sent again (lost enqueue recovery).", 60, 86400, "api"),
+    Tunable("dispatch_reconcile_interval_seconds", "DISPATCH_RECONCILE_INTERVAL_SECONDS", "int", 60,
+            "How often the reconciler repairs expired leases and lost messages. 0 disables it.", 0, 3600, "api"),
+    Tunable("job_requests_container", "JOB_REQUESTS_CONTAINER", "str", "job-requests",
+            "Blob container holding the full request document of each dispatched run.", None, None, "api,worker"),
+    Tunable("dispatch_queue_prefix", "DISPATCH_QUEUE_PREFIX", "str", "",
+            "Prefix for storage queue names (separates environments sharing one account).", None, None, "api,worker"),
     Tunable("max_request_body_bytes", "MAX_REQUEST_BODY_BYTES", "int", 10 * 1024 * 1024,
             "Largest accepted request body (all API requests are JSON; videos upload straight to blob). 0 disables.", 0, 1024 * 1024 * 1024, "api"),
     Tunable("rate_limit_read_per_minute", "RATE_LIMIT_READ_PER_MINUTE", "int", 1200,
@@ -85,6 +101,8 @@ def _parse(spec: Tunable, raw: str) -> Any:
         convert = int
     elif spec.kind == "float":
         convert = float
+    elif spec.kind == "str":
+        return raw.strip()
     elif spec.kind == "csv":
         items = tuple(
             ("." + p.strip().lstrip(".")).lower() for p in raw.split(",") if p.strip()
@@ -128,6 +146,8 @@ def reset_tunables_cache() -> None:
 def _default_text(spec: Tunable) -> str:
     if spec.kind == "csv":
         return ",".join(spec.default)
+    if spec.kind == "str" and spec.default == "":
+        return "(empty)"
     return str(spec.default)
 
 

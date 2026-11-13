@@ -29,6 +29,7 @@ from foundry_api.storage.repositories import (
     TrainingRepository,
     UserIdentitiesRepository,
     UserRepository,
+    RunRepository,
     VideoRepository,
 )
 
@@ -58,10 +59,14 @@ class Container:
     # Centralized logging (plan CENTRALIZED-LOGGING-PLAN.md §3.9): the
     # archive index (None when fakes are injected in unit tests).
     log_archive_repo: LogArchiveRepository | None = None
+    # Durable dispatch runs (plan 03).
+    run_repo: RunRepository | None = None
     # Stage 2 cache (NullCache when cache.enabled=false or in tests).
     cache: Cache = field(default_factory=NullCache)
     # Services (populated by build_container).
     services: dict[str, Any] = field(default_factory=dict)
+    # Durable dispatch queue (None when dispatch is not configured).
+    job_queue: Any = None
 
 
 def build_container(
@@ -82,6 +87,8 @@ def build_container(
     user_repo: UserRepository | None = None,
     user_identity_repo: UserIdentitiesRepository | None = None,
     log_archive_repo: LogArchiveRepository | None = None,
+    run_repo: RunRepository | None = None,
+    job_queue: Any = None,
     cache: Cache | None = None,
 ) -> Container:
     """Build the container, wiring repositories (or accepting fakes) + services.
@@ -119,6 +126,8 @@ def build_container(
         user_identity_repo = UserIdentitiesRepository(table_factory)
     if log_archive_repo is None and table_factory is not None:
         log_archive_repo = LogArchiveRepository(table_factory)
+    if run_repo is None and table_factory is not None:
+        run_repo = RunRepository(table_factory)
 
     # Stage 2 cache: an explicit injection wins (tests); otherwise build from
     # settings — RedisCache when enabled, NullCache (pure no-op) when not.
@@ -157,6 +166,7 @@ def build_container(
         user_repo=user_repo,
         user_identity_repo=user_identity_repo,
         log_archive_repo=log_archive_repo,
+        run_repo=run_repo,
         cache=cache,
     )
 
@@ -205,7 +215,40 @@ def build_container(
             container.blob_client,
             container=settings.blob.logs_container,
         )
+
+    # Durable dispatch (plan 03): wired only when a queue is configured, so
+    # deployments that have not enabled it keep the legacy path untouched.
+    if job_queue is None:
+        job_queue = _build_job_queue(settings)
+    if run_repo is not None and job_queue is not None and blob_client is not None:
+        from foundry_api.config.tunables import get_tunables
+        from foundry_api.dispatch.service import RunService
+
+        container.services["runs"] = RunService(
+            run_repo, job_queue, blob_client, get_tunables().job_requests_container
+        )
+        container.job_queue = job_queue
     return container
+
+
+def _build_job_queue(settings: Settings):
+    from foundry_api.config.tunables import get_tunables
+
+    if not (settings.queue_connection_string or settings.queue_account_url):
+        return None
+    from foundry_api.dispatch.job_queue import AzureJobQueue
+
+    credential = None
+    if not settings.queue_connection_string:
+        from azure.identity import DefaultAzureCredential
+
+        credential = DefaultAzureCredential()
+    return AzureJobQueue(
+        connection_string=settings.queue_connection_string or None,
+        account_url=settings.queue_account_url or None,
+        credential=credential,
+        prefix=get_tunables().dispatch_queue_prefix,
+    )
 
 
 __all__ = ["Container", "build_container"]

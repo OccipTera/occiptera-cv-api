@@ -433,3 +433,39 @@ class TestBlobUploads:
             assert blob_client.download_bytes(container, key) == payload
         finally:
             blob_client.delete(container, key)
+
+
+def test_run_repository_etag_guard_against_real_table(table_factory):
+    """Plan 03: the conditional update must really lose when the row moved on."""
+    from foundry_api.dispatch.messages import JobKind
+    from foundry_api.dispatch.runs import RunRecord, utcnow
+    from foundry_api.dispatch.state_machine import RunState
+    from foundry_api.storage.repositories.run_repository import RunRepository
+
+    repo = RunRepository(table_factory)
+    job_id = f"it-{uuid.uuid4().hex[:8]}"
+    run = RunRecord(job_id=job_id, attempt_id="A1", kind=JobKind.TRACKING_RUN, user_id=1000,
+                    state=RunState.QUEUED, queued_at=utcnow())
+    try:
+        assert repo.create(run.to_entity()) is True
+        assert repo.create(run.to_entity()) is False  # duplicate attempt id
+
+        first = repo.get(job_id, "A1")
+        stale_etag = first["etag"]
+        loaded = RunRecord.from_entity(first)
+        assert loaded.state is RunState.QUEUED and loaded.kind is JobKind.TRACKING_RUN
+
+        loaded.state = RunState.STARTING
+        loaded.lease_owner = "w1"
+        loaded.lease_expires_at = utcnow()
+        assert repo.update_if_match(loaded.to_entity(), stale_etag) is True
+
+        loaded.state = RunState.CANCELLED  # a writer holding the OLD etag
+        assert repo.update_if_match(loaded.to_entity(), stale_etag) is False
+        now = RunRecord.from_entity(repo.get(job_id, "A1"))
+        assert now.state is RunState.STARTING and now.lease_owner == "w1"
+
+        active = [r for r in repo.list_active() if r["PartitionKey"] == job_id]
+        assert len(active) == 1
+    finally:
+        repo.delete_by_job(job_id)
