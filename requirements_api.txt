@@ -11,6 +11,11 @@ azure-data-tables==12.7.0
 azure-storage-blob==12.25.0
 azure-identity==1.25.1
 redis==8.1.0
+# Centralized logging pipeline (plan CENTRALIZED-LOGGING-PLAN.md): the API
+# runs the process-wide bounded publisher, which publishes job/quality events
+# to NATS (the Log Gateway + archiver consume them). The WS log gateway is a
+# separate service (Dockerfile.log-gateway), not part of this image.
+nats-py==2.9.0
 # Authentication (plan AUTH-USER-MANAGEMENT-PLAN.md): JWT validation for the
 # OIDC (PKCE) path. PyJWT is pure-Python and depends only on `cryptography`
 # (already present transitively via azure-identity, now pinned explicitly).
