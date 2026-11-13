@@ -53,6 +53,7 @@ class HeartbeatRequest(StrictRequest):
     progress: float | None = Field(default=None, ge=0, le=100)
     current_frame: int | None = Field(default=None, ge=0)
     total_frames: int | None = Field(default=None, ge=0)
+    details: dict[str, Any] | None = None
 
 
 class CompleteRequest(StrictRequest):
@@ -127,7 +128,7 @@ async def heartbeat(job_id: str, attempt_id: str, body: HeartbeatRequest,
                     service: RunService = Depends(get_run_service)) -> RunView:
     run = await _guard(service.heartbeat)(
         job_id, attempt_id, body.worker_id, stage=body.stage, progress=body.progress,
-        current_frame=body.current_frame, total_frames=body.total_frames,
+        current_frame=body.current_frame, total_frames=body.total_frames, details=body.details,
     )
     return _view(run)
 

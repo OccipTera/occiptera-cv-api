@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from foundry_api.background import spawn
+from foundry_api.dispatch.service import RunConflict
 from foundry_api.config.tunables import get_tunables
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.errors import STORAGE_UNAVAILABLE, payload_error
@@ -919,6 +920,8 @@ async def start_reanchor(
         raise HTTPException(status_code=404, detail="Tracking job not found.")
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid re-anchor request.")
+    except RunConflict:
+        raise HTTPException(status_code=409, detail="A re-anchor is already in progress for this job.")
 
 
 @router.get("/tracking/reanchors/{operation_id}")
@@ -934,7 +937,7 @@ async def get_reanchor_status(
     if job_id is None:
         raise HTTPException(status_code=404, detail="Re-anchor operation not found.")
     await ensure_job_owner(user, job_id, request)
-    status = tracking_service.get_reanchor_status(operation_id)
+    status = await tracking_service.get_reanchor_status_async(operation_id)
     if status is None:
         raise HTTPException(status_code=404, detail="Re-anchor operation not found.")
     return status

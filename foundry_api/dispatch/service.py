@@ -38,6 +38,8 @@ from foundry_api.dispatch.state_machine import (
 logger = logging.getLogger(__name__)
 
 _WRITE_RETRIES = 4
+# Table cell limit headroom for the run result / heartbeat details document.
+MAX_DETAILS_BYTES = 24_000
 
 
 class RunNotFound(LookupError):
@@ -104,7 +106,8 @@ class RunService:
     # -- commands: API side ---------------------------------------------------
 
     async def start_run(
-        self, job_id: str, kind: JobKind, user_id: int, request: dict[str, Any], trace_id: str = ""
+        self, job_id: str, kind: JobKind, user_id: int, request: dict[str, Any], trace_id: str = "",
+        attempt_id: str | None = None,
     ) -> RunRecord:
         """Persist the request, record the QUEUED run, then enqueue the pointer.
 
@@ -116,7 +119,8 @@ class RunService:
             if existing.kind is kind and existing.state not in TERMINAL:
                 raise RunConflict(f"A {kind.value} run is already in progress for this job.")
 
-        attempt_id = new_attempt_id()
+        # Training reuses its own run id so the two records share one key.
+        attempt_id = attempt_id or new_attempt_id()
         key = request_blob_key(job_id, attempt_id)
         await asyncio.to_thread(
             self._blob.upload_bytes, json.dumps(request).encode("utf-8"), self._container, key, "application/json"
@@ -164,12 +168,18 @@ class RunService:
     async def heartbeat(
         self, job_id: str, attempt_id: str, worker_id: str, *, stage: str = "", progress: float | None = None,
         current_frame: int | None = None, total_frames: int | None = None,
+        details: dict[str, Any] | None = None,
     ) -> RunRecord:
         lease = timedelta(seconds=get_tunables().dispatch_lease_seconds)
 
         def change(run: RunRecord) -> RunRecord:
             _require_lease(run, worker_id)
             run.state = apply(run.state, Event.HEARTBEAT)
+            if details:
+                # Small, handler-defined live data (e.g. training epoch metrics).
+                merged = {**run.result, **details}
+                if len(json.dumps(merged)) <= MAX_DETAILS_BYTES:
+                    run.result = merged
             run.lease_expires_at = utcnow() + lease
             if stage:
                 run.stage = stage

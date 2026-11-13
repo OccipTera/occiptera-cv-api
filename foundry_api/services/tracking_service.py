@@ -377,6 +377,10 @@ def _write_atomic(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+# ``reanchor-<26-char attempt id>-<job id>``: queue-dispatched re-anchors.
+_QUEUE_OPERATION = re.compile(r"reanchor-([0-9A-HJKMNP-TV-Z]{26})-(.+)")
+
+
 class _TrackingRunListener:
     """Adapts RunService lifecycle hooks to TrackingService (queue dispatch)."""
 
@@ -764,8 +768,19 @@ class TrackingService:
         job = await self._jobs.get_job(job_id)
         if job is None:
             raise KeyError("job")
-        dataset_dir = self._dataset.dataset_dir_for(job_id)
-        if not job.video_file or dataset_dir is None:
+        queue_mode = self._queue_dispatch_enabled()
+        if queue_mode:
+            # The worker stages the dataset itself; the API only checks that
+            # one exists, without downloading it.
+            has_dataset = await asyncio.to_thread(
+                self._c.blob_client.list_blobs,
+                self._c.settings.blob.dataset_container,
+                blob_keys.dataset_prefix(job_id),
+            )
+            dataset_dir = True if has_dataset else None
+        else:
+            dataset_dir = self._dataset.dataset_dir_for(job_id)
+        if not job.video_file or not dataset_dir:
             raise KeyError("dataset")
         objects = await self._objects.list(job_id)
         target = next((obj for obj in objects if obj.object_id == object_id), None)
@@ -783,7 +798,8 @@ class TrackingService:
 
         operation_id = f"reanchor-{uuid.uuid4().hex}"
         worker_dir = Path(self._c.settings.tracking_jobs_dir)
-        worker_dir.mkdir(parents=True, exist_ok=True)
+        if not queue_mode:
+            worker_dir.mkdir(parents=True, exist_ok=True)
         request_payload = {
             "type": "reanchor",
             "job_id": operation_id,
@@ -803,6 +819,14 @@ class TrackingService:
             "bbox": {"x1": x1, "y1": y1, "x2": x2, "y2": y2},
             "modelId": job.model_id or "base_plus",
         }
+        if queue_mode:
+            run = await self._c.services["runs"].start_run(
+                job_id, JobKind.REANCHOR_RUN, job.user_id, request_payload
+            )
+            # The operation id carries the attempt and the job, so the status
+            # route can resolve and authorize it with no extra lookup table.
+            return {"operationId": f"reanchor-{run.attempt_id}-{job_id}", "status": "queued"}
+
         # Ownership sidecar: the worker deletes ``.job.json`` when it finishes,
         # but the status route must still resolve (and authorize) the
         # operation afterwards — otherwise the UI got a 404 instead of
@@ -820,6 +844,9 @@ class TrackingService:
     def reanchor_job_id(self, operation_id: str) -> str | None:
         """The dataset job a re-anchor operation belongs to (for ownership
         checks), or ``None`` when the operation is unknown."""
+        queued = _QUEUE_OPERATION.fullmatch(operation_id)
+        if queued:
+            return queued.group(2)
         if not re.fullmatch(r"reanchor-[0-9a-f]{32}", operation_id):
             return None
         worker_dir = Path(self._c.settings.tracking_jobs_dir)
@@ -837,6 +864,32 @@ class TrackingService:
             if job_id:
                 return str(job_id)
         return None
+
+    async def get_reanchor_status_async(self, operation_id: str) -> dict[str, Any] | None:
+        """Status for either dispatch mode (queue runs are read from the run table)."""
+        queued = _QUEUE_OPERATION.fullmatch(operation_id)
+        if not queued:
+            return self.get_reanchor_status(operation_id)
+        runs = self._c.services.get("runs")
+        if runs is None:
+            return None
+        from foundry_api.dispatch.service import RunNotFound
+        from foundry_api.dispatch.state_machine import RunState
+
+        try:
+            run = await runs.get(queued.group(2), queued.group(1))
+        except RunNotFound:
+            return None
+        if run.kind is not JobKind.REANCHOR_RUN:
+            return None
+        if run.state is RunState.COMPLETED:
+            return {"status": "completed", "error": None}
+        if run.state in (RunState.FAILED, RunState.CANCELLED):
+            logger.error("Re-anchor %s ended %s: %s", operation_id, run.state.value, run.error)
+            return {"status": "failed", "error": REANCHOR_FAILED}
+        if run.state in (RunState.RUNNING, RunState.FINALIZING, RunState.CANCELLING):
+            return {"status": "running"}
+        return {"status": "queued"}
 
     def get_reanchor_status(self, operation_id: str) -> dict[str, Any] | None:
         if not re.fullmatch(r"reanchor-[0-9a-f]{32}", operation_id):

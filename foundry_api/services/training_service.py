@@ -25,6 +25,8 @@ from typing import Any
 from common_logging import build_event, get_publisher
 from foundry_api.config.container import Container
 from foundry_api.background import spawn
+from foundry_api.dispatch.messages import JobKind
+from foundry_api.training_metrics import named_metric_value, parse_epoch_metrics
 from foundry_api.config.tunables import get_tunables
 from foundry_api.jsonl_tail import JsonlTail
 from foundry_api.errors import TRAINING_FAILED, classify_training_error
@@ -84,29 +86,32 @@ TRAINING_DEADLINE_SECONDS = get_tunables().training_deadline_seconds
 TRAINING_HEARTBEAT_SECONDS = get_tunables().training_heartbeat_seconds
 TRAINING_TERMINAL_STATUSES = {"COMPLETED", "FAILED", "CANCELLED"}
 
-_EPOCH_COMPLETION_RE = re.compile(r"Epoch\s+(\d+)\s*/\s*(\d+)\s+completed", re.IGNORECASE)
-
-
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _parse_epoch_metrics(message: str) -> dict[str, Any] | None:
-    head = _EPOCH_COMPLETION_RE.search(message)
-    if not head:
-        return None
-    return {
-        "epoch": int(head.group(1)),
-        "total": int(head.group(2)),
-        "boxLoss": _named_metric_value(message, "train box"),
-        "map5095": _named_metric_value(message, "mAP50-95"),
-    }
+# Re-exported under the old names (tests and callers import them from here).
+_parse_epoch_metrics = parse_epoch_metrics
+_named_metric_value = named_metric_value
 
 
-def _named_metric_value(message: str, name: str) -> float | None:
-    escaped = re.escape(name)
-    match = re.search(rf"{escaped}\s+([0-9]+\.?[0-9]*)", message)
-    return float(match.group(1)) if match else None
+class _TrainingRunListener:
+    """Adapts RunService lifecycle hooks to TrainingService (queue dispatch)."""
+
+    def __init__(self, service: "TrainingService") -> None:
+        self._service = service
+
+    async def on_progress(self, run) -> None:
+        await self._service._on_run_progress(run)
+
+    async def on_completed(self, run) -> None:
+        await self._service._on_run_completed(run)
+
+    async def on_failed(self, run) -> None:
+        await self._service._on_run_failed(run)
+
+    async def on_cancelled(self, run) -> None:
+        await self._service._on_run_cancelled(run)
 
 
 class TrainingService:
@@ -410,6 +415,14 @@ class TrainingService:
         worker_dir = Path(self._c.settings.tracking_jobs_dir)
         worker_dir.mkdir(parents=True, exist_ok=True)
         (worker_dir / f"{run_id}.stop").touch()
+        runs = self._c.services.get("runs")
+        if runs is not None and self._queue_dispatch_enabled():
+            from foundry_api.dispatch.service import RunConflict, RunNotFound
+
+            try:
+                await runs.request_cancel(str(run.get("annotationJobId")), run_id)
+            except (RunConflict, RunNotFound):
+                pass  # not dispatched yet (still preparing): the prep loop sees CANCELLING
         await self.publish_log(run_id, "Stop requested; terminating the training worker.", "warning")
         return "cancelling"
 
@@ -438,6 +451,72 @@ class TrainingService:
             )
             is not None
         )
+
+    async def _finalize_completed(
+        self, run_id: str, job_id: str, model_path: str | None, metrics: Any
+    ) -> None:
+        await self._update_run(
+            run_id, status="COMPLETED", percent=100.0, modelPath=model_path, finalMetrics=metrics,
+        )
+        await self._record_training_link(job_id, run_id, completed=True)
+        try:
+            await self._steps.record_step(job_id, "train")
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to record train step for run %s", run_id)
+        await self._persist_run(run_id)
+        await self.publish_log(run_id, "Deleting dataset to free space.", "info")
+        self._delete_export_dir(run_id)
+        await self.publish_log(
+            run_id,
+            "Training complete \u2014 the best model is ready to download.",
+            "success",
+            done=True,
+            status="completed",
+            modelPath=model_path,
+            error=None,
+        )
+
+    async def _finalize_failed(self, run_id: str, safe_error: str) -> None:
+        await self._update_run(run_id, status="FAILED", percent=0.0, error=safe_error)
+        await self.publish_log(run_id, "Deleting dataset to free space.", "info")
+        self._delete_export_dir(run_id)
+        await self.publish_log(
+            run_id, safe_error, "error", done=True, status="failed", modelPath=None, error=safe_error,
+        )
+
+    # -- durable dispatch (plan 03) -------------------------------------------------
+
+    def _queue_dispatch_enabled(self) -> bool:
+        return self._c.settings.dispatch_mode == "queue" and self._c.services.get("runs") is not None
+
+    def register_run_listener(self) -> None:
+        runs = self._c.services.get("runs")
+        if runs is not None:
+            runs.add_listener(JobKind.TRAINING_RUN, _TrainingRunListener(self))
+
+    async def _on_run_progress(self, run) -> None:
+        if run.attempt_id not in self._runs:
+            await self._ensure_loaded()
+        if run.attempt_id not in self._runs:
+            return
+        patch_values: dict[str, Any] = {"percent": run.progress}
+        metrics = run.result.get("metrics")
+        if isinstance(metrics, list):
+            patch_values["metrics"] = metrics
+        await self._update_run(run.attempt_id, persist=False, **patch_values)
+        await self.publish_log(run.attempt_id, "", progress_only=True)
+
+    async def _on_run_completed(self, run) -> None:
+        if isinstance(run.result.get("metrics"), list):
+            await self._update_run(run.attempt_id, persist=False, metrics=run.result["metrics"])
+        metrics = run.result.get("metrics_final")
+        await self._finalize_completed(run.attempt_id, run.job_id, run.result.get("modelPath"), metrics)
+
+    async def _on_run_failed(self, run) -> None:
+        await self._finalize_failed(run.attempt_id, run.error or TRAINING_FAILED)
+
+    async def _on_run_cancelled(self, run) -> None:
+        await self._finish_cancelled_run(run.attempt_id)
 
     async def _finish_cancelled_run(self, run_id: str, message: str = "Training stopped by user.") -> None:
         await self._update_run(run_id, status="CANCELLED", error=message)
@@ -647,6 +726,21 @@ class TrainingService:
                 "batchSize": batch_size,
                 "imgsz": image_size,
             }
+            if self._queue_dispatch_enabled():
+                # Durable dispatch (plan 03): enqueue and return. Progress,
+                # completion and failure arrive via the run listener below.
+                await self._update_run(run_id, status="TRAINING", percent=0.0)
+                await self.publish_log(
+                    run_id,
+                    f"Queued DETECT training run with base model '{model_id}' "
+                    f"({epochs} epochs, batch {batch_size}).",
+                )
+                await self._c.services["runs"].start_run(
+                    job_id, JobKind.TRAINING_RUN, job.user_id if job is not None else 0,
+                    request_payload, attempt_id=run_id,
+                )
+                return
+
             training_prep.write_json_atomically(request_file, request_payload)
             await self._update_run(run_id, status="TRAINING", percent=0.0)
             await self.publish_log(
@@ -720,48 +814,14 @@ class TrainingService:
             if self._run_cancel_requested(run_id) or worker_result.get("status") == "cancelled":
                 await self._finish_cancelled_run(run_id)
             elif worker_result.get("status") == "completed" or worker_result.get("returncode") == 0:
-                model_path = worker_result.get("modelPath")
-                await self._update_run(
-                    run_id,
-                    status="COMPLETED",
-                    percent=100.0,
-                    modelPath=model_path,
-                    finalMetrics=worker_result.get("metrics"),
-                )
-                await self._record_training_link(job_id, run_id, completed=True)
-                try:
-                    await self._steps.record_step(job_id, "train")
-                except Exception:  # noqa: BLE001
-                    logger.exception("Failed to record train step for run %s", run_id)
-                await self._persist_run(run_id)
-                await self.publish_log(run_id, "Deleting dataset to free space.", "info")
-                self._delete_export_dir(run_id)
-                await self.publish_log(
-                    run_id,
-                    "Training complete — the best model is ready to download.",
-                    "success",
-                    done=True,
-                    status="completed",
-                    modelPath=model_path,
-                    error=None,
+                await self._finalize_completed(
+                    run_id, job_id, worker_result.get("modelPath"), worker_result.get("metrics")
                 )
             else:
                 # The worker's raw error stays in server logs only.
                 raw_error = worker_result.get("error") or "Training worker failed"
                 logger.error("Training run %s failed in worker: %s", run_id, raw_error)
-                safe_error = classify_training_error(raw_error)
-                await self._update_run(run_id, status="FAILED", percent=0.0, error=safe_error)
-                await self.publish_log(run_id, "Deleting dataset to free space.", "info")
-                self._delete_export_dir(run_id)
-                await self.publish_log(
-                    run_id,
-                    safe_error,
-                    "error",
-                    done=True,
-                    status="failed",
-                    modelPath=None,
-                    error=safe_error,
-                )
+                await self._finalize_failed(run_id, classify_training_error(raw_error))
         except Exception as exc:  # noqa: BLE001
             if self._run_cancel_requested(run_id):
                 logger.info("Training run %s cancelled while processing", run_id)

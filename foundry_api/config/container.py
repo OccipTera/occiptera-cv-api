@@ -229,6 +229,7 @@ def build_container(
         )
         container.job_queue = job_queue
         container.services["tracking"].register_run_listener()
+        container.services["training"].register_run_listener()
     return container
 
 
