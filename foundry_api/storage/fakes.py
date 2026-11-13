@@ -14,7 +14,11 @@ process, so no ETag conflicts).
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+
+if TYPE_CHECKING:
+    from foundry_api.config.container import Container
 
 
 class FakeJobRepository:

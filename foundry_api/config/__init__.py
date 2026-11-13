@@ -21,7 +21,10 @@ import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from auth_core.claims import AuthConfig
 
 _DEFAULT_SETTINGS_PATH = Path(__file__).parent / "settings.json"
 

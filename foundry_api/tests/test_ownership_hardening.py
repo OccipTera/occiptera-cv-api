@@ -246,7 +246,7 @@ def test_unhandled_exception_returns_generic_body(env):
 
     @app.get("/__boom")
     async def _boom():  # pragma: no cover - route body is the test
-        raise RuntimeError("secret path C:\internal\thing and token abc123")
+        raise RuntimeError(r"secret path C:\internal\thing and token abc123")
 
     try:
         with TestClient(app, raise_server_exceptions=False) as c:
