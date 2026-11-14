@@ -110,3 +110,16 @@ def test_the_archive_is_only_readable_by_the_job_owner(env):
     )
     c.job_repo.upsert(entities.job_to_entity(other))
     assert client.get("/api/v1/jobs/9999/logs").status_code == 404
+
+
+def test_a_finished_training_run_also_schedules_the_archive(env):
+    from foundry_api.auth.service import USER_ID_BASE
+
+    _, c, _, _ = env
+    scheduled = []
+    c.events.on_terminal = lambda user, job: scheduled.append(job)
+    asyncio.run(c.events.publish(USER_ID_BASE, {
+        "jobId": JOB, "type": "log", "scope": "training", "event": "training.completed",
+        "data": {"stage": "training", "trainingStatus": "COMPLETED", "runId": "r1"},
+    }))
+    assert scheduled == [JOB]

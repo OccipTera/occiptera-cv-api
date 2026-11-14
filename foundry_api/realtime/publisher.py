@@ -136,11 +136,16 @@ class EventPublisher:
         if terminal:
             await self._backend.expire(job_events_key(self._prefix, job_id), self._retention)
             await self._backend.expire(progress_key, self._retention)
-            if self.on_terminal is not None:
-                try:
-                    self.on_terminal(user_id, job_id)
-                except Exception:  # noqa: BLE001 - never fail the producer
-                    logger.warning("Terminal hook failed for job %s", job_id, exc_info=True)
+
+        training_status = data.get("trainingStatus")
+        archive_now = terminal or (
+            isinstance(training_status, str) and training_status.upper() in TERMINAL_STATUSES
+        )
+        if archive_now and self.on_terminal is not None:
+            try:
+                self.on_terminal(user_id, job_id)
+            except Exception:  # noqa: BLE001 - never fail the producer
+                logger.warning("Terminal hook failed for job %s", job_id, exc_info=True)
 
         if user_id is None:
             return
