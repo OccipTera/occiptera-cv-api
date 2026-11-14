@@ -113,3 +113,99 @@ def test_saving_annotations(api, fake_container):
     _check("problem-stale.json", body)
     missing = api.put("/api/v1/jobs/1001/annotations", json={"objects": objects})
     assert missing.status_code == 428
+
+
+def _seed_trackable(c, job_id="1004"):
+    from foundry_api.auth.service import USER_ID_BASE
+
+    job = TrackingJob(
+        job_id=job_id, video_file="clip.mp4", output_dir="x", objects=[], status=TrackingJobStatus.QUEUED, draft=True,
+        created_at="2026-11-14T00:00:00+00:00", updated_at="2026-11-14T00:00:00+00:00", user_id=USER_ID_BASE,
+    )
+    c.job_repo.upsert(entities.job_to_entity(job))
+    c.object_repo.upsert(entities.object_to_entity(job_id, ObjectTrack.from_dict(OBJECT)))
+    c.class_repo.upsert(entities.class_to_entity(job_id, {"id": "0", "name": "car", "color": "#ef4444"}))
+
+
+def _normalise_run(body: dict) -> dict:
+    # Ids and times differ on every run.
+    for key in ("runId", "queuedAt", "startedAt", "finishedAt"):
+        if body.get(key):
+            body[key] = f"<{key}>"
+    return body
+
+
+def test_tracking_run(api, fake_container):
+    _seed_trackable(fake_container)
+    started = api.post("/api/v1/jobs/1004/tracking-runs", json={"modelId": "-1"}, headers={"Idempotency-Key": "k1"})
+    assert started.status_code == 202, started.text
+    run_id = started.json()["runId"]
+    _check("tracking-run-started.json", _normalise_run(started.json()))
+    got = api.get(f"/api/v1/jobs/1004/tracking-runs/{run_id}")
+    assert got.status_code == 200
+    listed = api.get("/api/v1/jobs/1004/tracking-runs")
+    assert listed.status_code == 200
+    body = listed.json()
+    _check("tracking-runs-list.json", [_normalise_run(i) for i in body] if isinstance(body, list) else {
+        **body, "items": [_normalise_run(i) for i in body.get("items", [])]})
+    again = api.post("/api/v1/jobs/1004/tracking-runs", json={"modelId": "-1"})
+    assert again.status_code == 409
+    body = again.json()
+    body["traceId"] = "trace-id"
+    _check("problem-already-running.json", body)
+
+
+def test_tracking_models(api):
+    res = api.get("/api/v1/catalog/tracking-models")
+    assert res.status_code == 200
+    _check("tracking-models.json", res.json())
+
+
+def test_quality_issues_and_actions(api, fake_container):
+    import asyncio
+
+    from foundry_api.tests.test_training_routes import _make_dataset
+
+    _seed_annotations(fake_container)
+    _make_dataset(fake_container, Path(fake_container.settings.upload_dir), "1001")
+    issues = [
+        {"frameId": "000000", "fileName": "000000.jpg", "errors": ["obj1: empty mask"], "warnings": [], "status": "pending"},
+        {"frameId": "000020", "fileName": "000020.jpg", "errors": ["obj1: large center jump"], "warnings": ["x"], "status": "pending"},
+    ]
+    asyncio.run(fake_container.services["quality"].persist_reannotation(
+        "1001", {"totalFrames": 40, "goodFrames": 38, "flaggedFrames": 2}, issues))
+    listed = api.get("/api/v1/jobs/1001/quality-issues", params={"limit": 50})
+    assert listed.status_code == 200
+    _check("quality-issues.json", listed.json())
+    changed = api.patch("/api/v1/jobs/1001/quality-issues", json={"action": "ignore", "frameIds": ["000000"]})
+    assert changed.status_code == 200, changed.text
+    _check("quality-issues-changed.json", changed.json())
+
+
+def test_dataset_links(api, fake_container):
+    res = api.post("/api/v1/jobs/1001/dataset-links", json={"paths": ["previews/000000.jpg", "../x"]})
+    assert res.status_code == 200, res.text
+    _check("dataset-links.json", res.json())
+
+
+def test_review_frame_and_reanchor(api, fake_container):
+    from foundry_api.tests.test_training_routes import _make_dataset
+
+    _seed_annotations(fake_container)
+    _make_dataset(fake_container, Path(fake_container.settings.upload_dir), "1001")
+    frame = api.get("/api/v1/jobs/1001/review/frames/0")
+    assert frame.status_code == 200, frame.text
+    _check("review-frame.json", frame.json())
+
+    started = api.post("/api/v1/jobs/1001/reanchors", json={"items": [
+        {"objectId": 1, "startFrame": 0, "bbox": {"x1": 12, "y1": 22, "x2": 112, "y2": 92}}]})
+    assert started.status_code == 202, started.text
+    body = started.json()
+    op = body["operationId"]
+    body["operationId"] = "<operationId>"
+    _check("reanchor-started.json", body)
+    got = api.get(f"/api/v1/jobs/1001/reanchors/{op}")
+    assert got.status_code == 200
+    body = got.json()
+    body["operationId"] = "<operationId>"
+    _check("reanchor-status.json", body)
