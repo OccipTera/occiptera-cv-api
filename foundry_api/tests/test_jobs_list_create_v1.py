@@ -88,3 +88,52 @@ def test_create_without_a_body_field_makes_an_empty_draft_and_rejects_unknown_fi
     client, _ = env
     assert client.post("/api/v1/jobs", json={}).status_code == 201
     assert client.post("/api/v1/jobs", json={"nope": 1}).status_code == 422
+
+
+STALE = {"If-Match": 'W/"stale"'}
+
+
+def test_get_returns_an_etag_and_patch_needs_it(env):
+    client, c = env
+    seed(c, "2001")
+    got = client.get("/api/v1/jobs/2001")
+    etag = got.headers["etag"]
+    assert got.json()["job"]["datasetPath"] is None
+    assert client.patch("/api/v1/jobs/2001", json={"datasetPath": "a/b"}).status_code == 428
+    assert client.patch("/api/v1/jobs/2001", json={"datasetPath": "a/b"}, headers=STALE).status_code == 412
+    ok = client.patch("/api/v1/jobs/2001", json={"datasetPath": "a/b"}, headers={"If-Match": etag})
+    assert ok.status_code == 200 and ok.headers["etag"] != etag
+    after = client.get("/api/v1/jobs/2001")
+    assert after.json()["job"]["datasetPath"] == "a/b" and after.headers["etag"] == ok.headers["etag"]
+    # The old validator no longer matches: a second writer using it is refused.
+    assert client.patch("/api/v1/jobs/2001", json={"datasetPath": "c"}, headers={"If-Match": etag}).status_code == 412
+
+
+def test_patch_can_clear_the_dataset_path_and_rejects_unknown_fields(env):
+    client, c = env
+    seed(c, "2001")
+
+    def etag():
+        return client.get("/api/v1/jobs/2001").headers["etag"]
+
+    client.patch("/api/v1/jobs/2001", json={"datasetPath": "x"}, headers={"If-Match": etag()})
+    client.patch("/api/v1/jobs/2001", json={"datasetPath": None}, headers={"If-Match": etag()})
+    assert client.get("/api/v1/jobs/2001").json()["job"]["datasetPath"] is None
+    assert client.patch("/api/v1/jobs/2001", json={"nope": 1}, headers={"If-Match": etag()}).status_code == 422
+
+
+def test_delete_removes_the_job_and_honours_if_match(env):
+    client, c = env
+    seed(c, "2001")
+    assert client.delete("/api/v1/jobs/2001", headers=STALE).status_code == 412
+    assert client.delete("/api/v1/jobs/2001").status_code == 200
+    assert client.get("/api/v1/jobs/2001").status_code == 404
+
+
+def test_other_users_job_cannot_be_patched_or_deleted(env):
+    from foundry_api.auth.service import USER_ID_BASE
+
+    client, c = env
+    seed(c, "2003", USER_ID_BASE + 5)
+    assert client.patch("/api/v1/jobs/2003", json={}, headers={"If-Match": "*"}).status_code == 404
+    assert client.delete("/api/v1/jobs/2003").status_code == 404

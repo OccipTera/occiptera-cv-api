@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import Field
 from pydantic.alias_generators import to_camel
 
@@ -34,6 +35,7 @@ from foundry_api.dependencies import (
     get_objects_service,
     get_quality_service,
     get_steps_service,
+    get_tracking_service,
 )
 from foundry_api.errors import STORAGE_UNAVAILABLE
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
@@ -243,6 +245,94 @@ async def create_job(
     return JobCard(**{to_camel(k): v for k, v in card.items()})
 
 
+# --------------------------------------------------------------------------
+# Versioning, update and delete
+# --------------------------------------------------------------------------
+
+def job_etag(job, dataset_path: str | None) -> str:
+    """A weak validator that changes whenever the job (or its dataset choice) does."""
+    digest = hashlib.sha256(
+        json.dumps([job.to_dict(), dataset_path], sort_keys=True, default=str).encode()
+    ).hexdigest()[:20]
+    return f'W/"{digest}"'
+
+
+def _etag_matches(header: str, current: str) -> bool:
+    wanted = {part.strip() for part in header.split(",")}
+    return "*" in wanted or current in wanted or current.removeprefix("W/") in wanted
+
+
+class PatchJob(StrictRequest):
+    """Fields that can change on an existing job. Omitted fields are left alone."""
+
+    dataset_path: str | None = Field(default=None, max_length=500)
+
+
+@router.patch(
+    "/{job_id}",
+    response_model=JobCard,
+    response_model_exclude_none=True,
+    operation_id="jobs_update",
+    summary="Update a job",
+    responses={412: {"description": "The job changed since it was read."},
+               428: {"description": "If-Match is required."}},
+)
+async def update_job(
+    job_id: str, body: PatchJob, request: Request, response: Response,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    user: User = Depends(get_current_user),
+) -> JobCard:
+    """Send the ``ETag`` from ``GET /api/v1/jobs/{jobId}`` as ``If-Match``; a
+    write based on an out-of-date read is refused with ``412``."""
+    job = await ensure_job_owner(user, job_id, request)
+    service = get_job_service(request)
+    if if_match is None:
+        raise HTTPException(status_code=428, detail="If-Match is required.")
+    if not _etag_matches(if_match, job_etag(job, await service.get_dataset_path(job_id))):
+        raise HTTPException(status_code=412, detail="The job changed. Reload it and try again.")
+    if "dataset_path" in body.model_fields_set:
+        await service.set_dataset_path(job_id, body.dataset_path)
+    job = await service.get_job(job_id)
+    response.headers["ETag"] = job_etag(job, await service.get_dataset_path(job_id))
+    return JobCard(**{to_camel(k): v for k, v in job.to_summary_dict().items()})
+
+
+class DeleteResult(CamelModel):
+    orphaned_artifacts: list[str] = Field(default_factory=list)
+
+
+@router.delete(
+    "/{job_id}",
+    response_model=DeleteResult,
+    operation_id="jobs_delete",
+    summary="Delete a job and all of its data",
+    responses={409: {"description": "A training run is still active."}},
+)
+async def delete_job(
+    job_id: str, request: Request,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    user: User = Depends(get_current_user),
+) -> DeleteResult:
+    """Removes the job, its runs, logs and stored files. ``If-Match`` is
+    optional here; when sent it must match."""
+    job = await ensure_job_owner(user, job_id, request)
+    if if_match is not None and not _etag_matches(
+        if_match, job_etag(job, await get_job_service(request).get_dataset_path(job_id))
+    ):
+        raise HTTPException(status_code=412, detail="The job changed. Reload it and try again.")
+    try:
+        orphaned = await get_tracking_service(request).delete_job(job_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    except RuntimeError as exc:
+        if str(exc) == "training-active":
+            raise HTTPException(
+                status_code=409, detail="A training run for this job is still active. Stop it first."
+            ) from exc
+        raise
+    return DeleteResult(orphaned_artifacts=list(orphaned or []))
+
+
 @router.get(
     "/{job_id}",
     response_model=JobWorkspace,
@@ -253,6 +343,7 @@ async def create_job(
 async def get_job(
     job_id: str,
     request: Request,
+    response: Response,
     include: Annotated[str | None, Query(description="Comma-separated: " + ", ".join(sorted(ALLOWED_INCLUDES)))] = None,
     user: User = Depends(get_current_user),
 ) -> JobWorkspace:
@@ -325,7 +416,9 @@ async def get_job(
         if name in wanted
     }
     results = dict(zip(parts.keys(), await asyncio.gather(*parts.values())))
-    return JobWorkspace(job=job.to_dict(), **results)
+    dataset_path = await get_job_service(request).get_dataset_path(job_id)
+    response.headers["ETag"] = job_etag(job, dataset_path)
+    return JobWorkspace(job={**job.to_dict(), "datasetPath": dataset_path}, **results)
 
 
 # --------------------------------------------------------------------------
