@@ -83,8 +83,7 @@ def test_upload_session_for_foreign_job_is_404_and_purges_nothing(env):
         )
     )
     res = client.post(
-        "/frames/upload-session",
-        json={"filename": "evil.mp4", "sizeBytes": 10, "jobId": FOREIGN_JOB},
+        f"/api/v1/jobs/{FOREIGN_JOB}/video-uploads", json={"fileName": "evil.mp4", "sizeBytes": 10}
     )
     assert res.status_code == 404
     assert container.video_repo.get("pending.mp4") is not None
@@ -92,10 +91,7 @@ def test_upload_session_for_foreign_job_is_404_and_purges_nothing(env):
 
 def test_upload_session_for_missing_job_is_404(env):
     client, _ = env
-    res = client.post(
-        "/frames/upload-session",
-        json={"filename": "clip.mp4", "sizeBytes": 10, "jobId": "no-such-job"},
-    )
+    res = client.post("/api/v1/jobs/no-such-job/video-uploads", json={"fileName": "clip.mp4", "sizeBytes": 10})
     assert res.status_code == 404
 
 
@@ -119,7 +115,7 @@ def test_complete_upload_on_foreign_job_is_404_and_keeps_video(env):
     container.blob_client.upload_bytes(
         b"evil", container.settings.blob.video_container, keys.video_key(FOREIGN_JOB, "swap.mp4")
     )
-    res = client.post("/frames/upload/swap.mp4/complete")
+    res = client.post(f"/api/v1/jobs/{FOREIGN_JOB}/video-uploads/swap.mp4/complete")
     assert res.status_code == 404
     row = container.job_repo.get(FOREIGN_JOB)
     assert entities.job_from_entity(row).video_file == "victim.mp4"
@@ -127,7 +123,10 @@ def test_complete_upload_on_foreign_job_is_404_and_keeps_video(env):
 
 def test_complete_upload_unknown_session_is_404(env):
     client, _ = env
-    assert client.post("/frames/upload/nope.mp4/complete").status_code == 404
+    assert client.post(f"/api/v1/jobs/{FOREIGN_JOB}/video-uploads/nope.mp4/complete").status_code == 404
+    # The old single-request upload routes are gone.
+    assert client.post("/frames/upload-session", json={}).status_code in (404, 405)
+    assert client.post("/frames/upload/nope.mp4/complete").status_code in (404, 405)
 
 
 def test_media_routes_for_foreign_or_missing_job_are_404(env):

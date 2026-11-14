@@ -17,7 +17,6 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `QC_CENTER_JUMP_RATIO` | float | `0.35` | ≥ 0.01 and ≤ 1 | Quality check: centre movement above this fraction of the frame diagonal is a jump. |
 | `QC_AREA_CHANGE_RATIO` | float | `0.6` | ≥ 0.01 and ≤ 10 | Quality check: area change above this fraction between frames is a jump. |
 | `THUMBNAIL_MAX_WIDTH` | int | `640` | ≥ 64 and ≤ 4096 | Maximum width of generated video thumbnails (pixels). |
-| `THUMBNAIL_JPEG_QUALITY` | int | `80` | ≥ 1 and ≤ 100 | JPEG quality of generated thumbnails. |
 | `AUTH_USER_CACHE_TTL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How long a resolved user is cached per API process. A suspension takes effect within this time (0 disables the cache). |
 | `DISPATCH_LEASE_SECONDS` | int | `300` | ≥ 30 and ≤ 3600 | How long a worker owns a job (queue visibility timeout and run lease) between heartbeats. |
 | `DISPATCH_HEARTBEAT_SECONDS` | int | `60` | ≥ 5 and ≤ 600 | How often a running worker extends its lease and reports progress. Must be well below the lease. |

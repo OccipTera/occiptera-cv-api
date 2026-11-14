@@ -32,7 +32,6 @@ from foundry_api.dependencies import (
     get_objects_service,
     get_steps_service,
     get_tracking_service,
-    get_video_service,
 )
 from foundry_api.models import (
     WORKFLOW_STEP_NAMES,
@@ -907,15 +906,6 @@ async def get_job_media_url(
         else blob_keys.thumbnail_key(job_id, job.video_file)
     )
     import asyncio
-
-    if kind == "thumbnail":
-        # Jobs uploaded before thumbnails existed get theirs made on first request.
-        bucket = container.settings.blob.video_container
-        try:
-            if await asyncio.to_thread(container.blob_client.get_size, bucket, key) is None:
-                await asyncio.to_thread(get_video_service(request).backfill_thumbnail, key)
-        except BlobStorageError as exc:
-            raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
 
     try:
         url = await asyncio.to_thread(

@@ -25,8 +25,7 @@ def test_override_is_parsed():
     "env",
     [
         {"THUMBNAIL_MAX_WIDTH": "abc"},
-        {"THUMBNAIL_JPEG_QUALITY": "0"},
-        {"THUMBNAIL_JPEG_QUALITY": "101"},
+        {"THUMBNAIL_MAX_WIDTH": "10"},
         {"QC_MAX_MASK_AREA_RATIO": "2"},
         {"JOBS_PAGE_DEFAULT": "500", "JOBS_PAGE_MAX": "100"},
         {"ALLOWED_VIDEO_EXTENSIONS": " , "},

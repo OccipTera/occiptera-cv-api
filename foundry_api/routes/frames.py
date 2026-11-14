@@ -129,69 +129,6 @@ async def health_check(request: Request):
     }
 
 
-@router.post("/frames/upload-session")
-async def create_upload_session(
-    payload: UploadSessionRequest,
-    request: Request,
-    user: User = Depends(get_current_user),
-):
-    """Mint a presigned upload session for the caller's job (owner only).
-
-    Ownership is checked BEFORE anything else: the service purges the job's
-    in-flight uploads and ``complete`` swaps the job's video, so a foreign
-    caller must never reach it (404, indistinguishable from a missing job).
-    """
-    await ensure_job_owner(user, payload.jobId, request)
-    video_service = get_video_service(request)
-    settings = request.app.state.container.settings
-    _validate_video_upload(payload.filename, payload.sizeBytes, settings.max_video_upload_bytes)
-    try:
-        return await video_service.create_upload_session(
-            payload.filename, payload.sizeBytes, payload.jobId
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except BlobStorageError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=STORAGE_UNAVAILABLE,
-        ) from exc
-
-
-@router.post("/frames/upload/{video_id}/complete")
-async def complete_upload(
-    video_id: str,
-    request: Request,
-    user: User = Depends(get_current_user),
-):
-    """Verify a presigned upload landed, read metadata, and mark the video
-    ready (owner of the upload's job only).
-
-    The job is resolved from the upload row the server created — never from
-    the caller — and the caller must own it.
-    """
-    container = request.app.state.container
-    row = await asyncio.to_thread(container.video_repo.get, keys.normalize_video_id(video_id))
-    job_id = str((row or {}).get("jobId") or "")
-    if not job_id:
-        raise HTTPException(status_code=404, detail="Upload session not found")
-    await ensure_job_owner(user, job_id, request)
-    video_service = get_video_service(request)
-    try:
-        return await video_service.complete_upload(video_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Upload session not found")
-    except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="Video was not uploaded to blob")
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except BlobStorageError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=STORAGE_UNAVAILABLE,
-        ) from exc
-
-
 @router.get("/frames/metadata/{job_id}/{video_file}")
 async def get_video_metadata(
     job_id: str,
