@@ -14,12 +14,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
-from foundry_api.auth.ownership import ensure_job_owner
+from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user, get_tracking_service
 from foundry_api.dispatch.service import RunConflict, RunLimitReached
 from foundry_api.models import User
 
-router = APIRouter(prefix="/api/v1/jobs/{job_id}/reanchors", tags=["Re-anchors"])
+router = APIRouter(prefix="/api/v1/jobs/{job_id}/reanchors", tags=["Re-anchors"], dependencies=[Depends(require_job_access)])
 
 
 class BoxIn(StrictRequest):
@@ -48,7 +48,6 @@ async def start_reanchor(
     job_id: str, body: StartReanchor, request: Request, response: Response,
     user: User = Depends(get_current_user),
 ):
-    await ensure_job_owner(user, job_id, request)
     service = get_tracking_service(request)
     try:
         started = await service.start_reanchor(job_id, body.object_id, body.start_frame, body.bbox.model_dump())
@@ -86,5 +85,4 @@ async def _operation(request: Request, job_id: str, operation_id: str) -> dict[s
 @router.get("/{operation_id}", response_model=ReanchorOperation, operation_id="reanchors_get",
             summary="Get a re-anchor operation")
 async def get_reanchor(job_id: str, operation_id: str, request: Request, user: User = Depends(get_current_user)):
-    await ensure_job_owner(user, job_id, request)
     return await _operation(request, job_id, operation_id)

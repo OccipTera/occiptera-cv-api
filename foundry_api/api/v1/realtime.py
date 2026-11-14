@@ -18,10 +18,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from foundry_api.api.schemas import CamelModel
-from foundry_api.auth.ownership import ensure_job_owner
+from foundry_api.auth.access import require_job_access
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import get_current_user
-from foundry_api.models import User
+from foundry_api.models import TrackingJob, User
 from foundry_api.realtime.hub import stream_events
 from foundry_api.realtime.publisher import job_events_key, user_updates_key
 from foundry_api.realtime.streams import id_key
@@ -64,6 +64,7 @@ async def job_events(
     job_id: str,
     request: Request,
     after: Annotated[str | None, Query(description="Resume after this event id (also the Last-Event-ID header).")] = None,
+    job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> StreamingResponse:
     """Server-sent events for the job: logs, progress and status from every scope.
@@ -74,7 +75,6 @@ async def job_events(
     ``/logs``.
     """
     container = _realtime(request)
-    await ensure_job_owner(user, job_id, request)
     resume = _valid_id(request.headers.get("last-event-id") or after)
     return _sse(container, job_events_key(container.events.key_prefix, job_id), resume)
 
@@ -108,11 +108,11 @@ async def job_logs(
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 200,
     min_level: Annotated[str, Query(alias="minLevel")] = "info",
     scopes: str | None = None,
+    job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> LogPage:
     """A page of events, oldest first. With neither cursor: the latest ``limit``."""
     container = _realtime(request)
-    await ensure_job_owner(user, job_id, request)
     if after and before:
         raise HTTPException(status_code=400, detail="Use either after or before, not both.")
     if min_level not in LEVEL_ORDER:
@@ -156,7 +156,6 @@ async def job_logs(
     archive = container.services.get("log_archive")
     if archive is not None and not rows:
         # Redis no longer has this range (expired or trimmed): use the copy in Blob Storage.
-        job = await ensure_job_owner(user, job_id, request)
         try:
             rows = await archive.read(job.user_id, job_id, after=after_id, before=before_id, limit=limit)
         except Exception as exc:  # noqa: BLE001

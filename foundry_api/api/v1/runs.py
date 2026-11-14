@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import Field
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
-from foundry_api.auth.ownership import ensure_job_owner
+from foundry_api.auth.access import require_job_access
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import (
     get_classes_service,
@@ -33,7 +33,7 @@ from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from foundry_api.models import User
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 
-router = APIRouter(prefix="/api/v1/jobs/{job_id}/tracking-runs", tags=["Tracking runs"])
+router = APIRouter(prefix="/api/v1/jobs/{job_id}/tracking-runs", tags=["Tracking runs"], dependencies=[Depends(require_job_access)])
 
 
 class StartTrackingRun(StrictRequest):
@@ -101,7 +101,6 @@ async def start_run(
     """Tracks the job's stored objects through its video. Objects and classes
     come from the saved annotations (``PUT /api/v1/jobs/{jobId}/annotations``).
     With an ``Idempotency-Key`` a retry returns the run it already started."""
-    await ensure_job_owner(user, job_id, request)
     key = validate_key(idempotency_key)
     blob = request.app.state.container.blob_client
     store = IdempotencyStore(blob, get_tunables().job_requests_container) if (key and blob) else None
@@ -160,7 +159,6 @@ async def list_runs(
     job_id: str, request: Request, user: User = Depends(get_current_user),
     runs: RunService = Depends(get_runs),
 ):
-    await ensure_job_owner(user, job_id, request)
     found = [r for r in await runs.list_for_job(job_id) if r.kind is JobKind.TRACKING_RUN]
     return [await _view(runs, r) for r in reversed(found)]
 
@@ -171,7 +169,6 @@ async def get_run(
     job_id: str, run_id: str, request: Request, user: User = Depends(get_current_user),
     runs: RunService = Depends(get_runs),
 ):
-    await ensure_job_owner(user, job_id, request)
     return await _view(runs, await _get_run(runs, job_id, run_id))
 
 
@@ -183,7 +180,6 @@ async def cancel_run(
 ):
     """Cooperative: a queued run never starts; a running one stops at its next
     checkpoint. Cancelling a finished run changes nothing."""
-    await ensure_job_owner(user, job_id, request)
     run = await _get_run(runs, job_id, run_id)
     if run.state not in TERMINAL:
         await get_tracking_service(request).stop_job(job_id)

@@ -20,6 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from foundry_api.auth.access import require_job_access
 from foundry_api.auth.ownership import ensure_job_owner, job_ids_for_user
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.dependencies import get_current_user, get_dataset_service, get_job_service
@@ -109,6 +110,7 @@ class DatasetLinksRequest(BaseModel):
 
 
 @router.post("/api/v1/jobs/{job_id}/dataset-links", tags=["Datasets"], operation_id="datasetLinks_create",
+             dependencies=[Depends(require_job_access)],
              summary="Signed links for dataset files")
 async def dataset_links(
     job_id: str,
@@ -119,7 +121,6 @@ async def dataset_links(
     """Short-lived read links for dataset files (previews, masks, labels...), so
     images load straight from storage without a bearer header. A path that is not
     a previewable dataset file gets ``null``."""
-    await ensure_job_owner(user, job_id, request)
     dataset_service = get_dataset_service(request)
 
     def sign() -> dict[str, str | None]:

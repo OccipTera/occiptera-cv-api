@@ -17,6 +17,7 @@ from fastapi.responses import RedirectResponse
 from pydantic import Field
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.auth.access import require_job_access, require_run_access
 from foundry_api.auth.ownership import ensure_job_owner, job_ids_for_user
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import get_current_user, get_training_service
@@ -57,6 +58,7 @@ class CatalogModel(CamelModel):
 
 
 @router.post("/api/v1/jobs/{job_id}/training-runs", status_code=202, response_model=TrainingRunSummary,
+             dependencies=[Depends(require_job_access)],
              operation_id="trainingRuns_start", summary="Start training on a job's dataset")
 async def start_training_run(
     job_id: str,
@@ -68,7 +70,6 @@ async def start_training_run(
 ):
     """Prepares the dataset and queues training. With an ``Idempotency-Key`` a
     retry returns the run it already started."""
-    await ensure_job_owner(user, job_id, request)
     key = validate_key(idempotency_key)
     blob = request.app.state.container.blob_client
     store = IdempotencyStore(blob, get_tunables().job_requests_container) if (key and blob) else None
@@ -123,6 +124,7 @@ async def list_training_runs(
 
 
 @router.get("/api/v1/training-runs/{run_id}", response_model=TrainingRunDetail,
+             dependencies=[Depends(require_run_access)],
             operation_id="trainingRuns_get", summary="Get a training run")
 async def get_training_run(
     run_id: str,
@@ -141,6 +143,7 @@ async def get_training_run(
 
 
 @router.post("/api/v1/training-runs/{run_id}/cancel", status_code=202, response_model=TrainingRunSummary,
+             dependencies=[Depends(require_run_access)],
              operation_id="trainingRuns_cancel", summary="Cancel a training run")
 async def cancel_training_run(run_id: str, request: Request, user: User = Depends(get_current_user)):
     await legacy.stop_training(run_id, request, user)
@@ -148,6 +151,7 @@ async def cancel_training_run(run_id: str, request: Request, user: User = Depend
 
 
 @router.get("/api/v1/training-runs/{run_id}/artifacts/model", status_code=302,
+             dependencies=[Depends(require_run_access)],
             operation_id="trainingRuns_model", summary="Download the trained weights",
             responses={302: {"description": "Redirect to a short-lived read-only link."}})
 async def download_model(run_id: str, request: Request, user: User = Depends(get_current_user)):

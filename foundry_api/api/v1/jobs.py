@@ -24,7 +24,7 @@ from pydantic import Field
 from pydantic.alias_generators import to_camel
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
-from foundry_api.auth.ownership import ensure_job_owner
+from foundry_api.auth.access import require_job_access
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.tunables import get_tunables
@@ -40,7 +40,7 @@ from foundry_api.dependencies import (
 from foundry_api.errors import STORAGE_UNAVAILABLE
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.media_links import media_links
-from foundry_api.models import BoundingBox, ObjectTrack, Reanchor, User
+from foundry_api.models import TrackingJob, BoundingBox, ObjectTrack, Reanchor, User
 from foundry_api.services.job_classes_service import ClassInUseError
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["Jobs"])
@@ -284,11 +284,11 @@ class PatchJob(StrictRequest):
 async def update_job(
     job_id: str, body: PatchJob, request: Request, response: Response,
     if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> JobCard:
     """Send the ``ETag`` from ``GET /api/v1/jobs/{jobId}`` as ``If-Match``; a
     write based on an out-of-date read is refused with ``412``."""
-    job = await ensure_job_owner(user, job_id, request)
     service = get_job_service(request)
     if if_match is None:
         raise HTTPException(status_code=428, detail="If-Match is required.")
@@ -315,11 +315,11 @@ class DeleteResult(CamelModel):
 async def delete_job(
     job_id: str, request: Request,
     if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> DeleteResult:
     """Removes the job, its runs, logs and stored files. ``If-Match`` is
     optional here; when sent it must match."""
-    job = await ensure_job_owner(user, job_id, request)
     if if_match is not None and not _etag_matches(
         if_match, job_etag(job, await get_job_service(request).get_dataset_path(job_id))
     ):
@@ -349,6 +349,7 @@ async def get_job(
     request: Request,
     response: Response,
     include: Annotated[str | None, Query(description="Comma-separated: " + ", ".join(sorted(ALLOWED_INCLUDES)))] = None,
+    job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> JobWorkspace:
     """Return the job plus any requested parts in a single round-trip.
@@ -358,7 +359,6 @@ async def get_job(
     video metadata is the value stored at upload time.
     """
     wanted = _parse_include(include)
-    job = await ensure_job_owner(user, job_id, request)
     container = request.app.state.container
 
     async def classes() -> list[dict[str, Any]]:
@@ -468,6 +468,7 @@ async def replace_annotations(
     job_id: str,
     payload: AnnotationsReplace,
     request: Request,
+    job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> AnnotationsResult:
     """Make the job's objects (and classes, when supplied) match the body.
@@ -477,7 +478,6 @@ async def replace_annotations(
     matched by ``id`` (new ones get the next free id). Returns 409 if a class
     to be removed is still used by a remaining object.
     """
-    job = await ensure_job_owner(user, job_id, request)
     classes_service = get_classes_service(request)
     objects_service = get_objects_service(request)
 
