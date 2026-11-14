@@ -45,7 +45,7 @@ def _as_auth_config(settings: Any) -> AuthConfig:
         jwks_host_override=settings.jwks_host_override,
         api_audience=getattr(settings, "api_audience", ""),
         required_scope=getattr(settings, "required_scope", "access_as_user"),
-        accept_id_token=getattr(settings, "accept_id_token", True),
+        accept_id_token=getattr(settings, "accept_id_token", False),
         jwks_min_refresh_seconds=getattr(settings, "jwks_min_refresh_seconds", 300),
         clock_skew_seconds=getattr(settings, "clock_skew_seconds", 60),
     )

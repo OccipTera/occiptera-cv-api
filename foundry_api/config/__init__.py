@@ -161,7 +161,7 @@ class AuthSettings:
     api_audience: str = ""
     required_scope: str = "access_as_user"
     # Transitional: accept the SPA's id_token as the bearer (plan 08).
-    accept_id_token: bool = True
+    accept_id_token: bool = False
     jwks_min_refresh_seconds: int = 300
     clock_skew_seconds: int = 60
 
@@ -434,7 +434,7 @@ def load_settings(path: Path | None = None) -> Settings:
         ).strip(),
         api_audience=_env_str("AUTH_API_AUDIENCE", "").strip(),
         required_scope=_env_str("AUTH_REQUIRED_SCOPE", "access_as_user").strip(),
-        accept_id_token=_env_bool("AUTH_ACCEPT_ID_TOKEN", True),
+        accept_id_token=_env_bool("AUTH_ACCEPT_ID_TOKEN", False),
         jwks_min_refresh_seconds=_env_int("AUTH_JWKS_MIN_REFRESH_SECONDS", 300),
         clock_skew_seconds=_env_int("AUTH_CLOCK_SKEW_SECONDS", 60),
     )

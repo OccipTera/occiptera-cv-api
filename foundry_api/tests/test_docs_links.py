@@ -12,12 +12,12 @@ REPO = Path(__file__).resolve().parents[3]
 DOCS = [
     REPO / "README.md",
     REPO / "backend" / "README.md",
-    REPO / "client" / "README.md",
+    REPO / "web" / "README.md",
     REPO / "infra" / "README.md",
     *sorted((REPO / "docs").rglob("*.md")),
 ]
 LINK = re.compile(r"\]\(([^)\s]+)\)")
-TICKED = re.compile(r"`((?:backend|client|docs|infra)/[A-Za-z0-9_./{}-]+)`")
+TICKED = re.compile(r"`((?:backend|web|docs|infra)/[A-Za-z0-9_./{}-]+)`")
 # Paths mentioned as things that do not exist (yet), or that are generated on demand.
 ALLOWED_MISSING: set[str] = set()
 

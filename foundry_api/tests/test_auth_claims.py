@@ -31,6 +31,7 @@ def _settings():
         dev_user="local-dev",
         require_production=False,
         jwks_host_override="",
+        accept_id_token=True,  # these tests are about ID tokens; the default now rejects them
     )
 
 
