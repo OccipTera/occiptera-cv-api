@@ -24,9 +24,9 @@ with interactive docs on. Set it in every deployed environment.
 - Not expired, with `AUTH_CLOCK_SKEW_SECONDS` of leeway (default 60).
 - Carries the `AUTH_REQUIRED_SCOPE` (default `access_as_user`) when it is an access token.
 
-**Transition:** the current browser client still sends its ID token, so
-`AUTH_ACCEPT_ID_TOKEN=true`. Once the client signs in through MSAL and sends an access
-token (plan 11), set it to `false`; ID tokens are then rejected with 401.
+**ID tokens:** the browser app signs in through MSAL and sends an access token, so ID tokens
+are rejected with 401 by default (`AUTH_ACCEPT_ID_TOKEN=false`). Set it to `true` only to keep
+an older client working.
 
 ## Who may touch what
 
@@ -37,8 +37,6 @@ token (plan 11), set it to `false`; ID tokens are then rejected with 401.
 - `backend/foundry_api/tests/test_route_authorisation.py` walks the route table and
   fails if a new `/api/v1` route lacks the right dependency. Add the dependency to the
   router or route; do not rely on the handler remembering.
-- Legacy routes (`/tracking/...`, `/datasets/...`, `/review/...`) still check ownership
-  inside each handler. They go away with the old client.
 - Workers authenticate to `/internal/v1/worker` with `WORKER_SHARED_SECRET` (at least
   32 random bytes). They never see user tokens.
 
@@ -54,10 +52,9 @@ token (plan 11), set it to `false`; ID tokens are then rejected with 401.
 
 ## Not done yet
 
-- **Cutover to access tokens.** The new web app (`web/`) signs in with MSAL (authorisation
-  code + PKCE, tokens in `sessionStorage`), sends an access token for the API scope, renews it
-  silently, and shows a "session ended" prompt instead of redirecting mid-work. The old client
-  still sends an ID token, so `AUTH_ACCEPT_ID_TOKEN` stays `true` until it is retired.
+- **Access tokens.** The web app (`web/`) signs in with MSAL (authorisation code + PKCE, tokens in
+  `sessionStorage`), sends an access token for the API scope, renews it silently, and shows a
+  "session ended" prompt instead of redirecting mid-work.
 - Entra app registrations (API app with `access_as_user`, SPA app, worker role) are not
   scripted; create them by hand and set the variables above.
 - One shared auth package for all services, and audit events for sign-in, denied
