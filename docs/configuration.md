@@ -35,6 +35,19 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `REALTIME_HEARTBEAT_SECONDS` | float | `15.0` | ≥ 1 and ≤ 120 | Interval of SSE keep-alive comments (keep below any proxy idle timeout). |
 | `REALTIME_CATCHUP_MAX` | int | `2000` | ≥ 10 and ≤ 100000 | Most events replayed to a reconnecting client; beyond this it is told to page through /logs. |
 | `REALTIME_KEY_PREFIX` | str | `cvf:` | — | Prefix for realtime keys in Redis. |
+| `UPLOADS_STAGING_CONTAINER` | str | `uploads-staging` | — | Blob container browsers upload into (the only one upload links can write). Verified uploads are copied out to the video container. |
+| `UPLOAD_MAX_BYTES` | int | `21474836480` | ≥ 1024 and ≤ 2.14748e+11 | Largest video accepted by the block upload API (default 20 GiB). |
+| `UPLOAD_BLOCK_SIZE_BYTES` | int | `16777216` | ≥ 1.04858e+06 and ≤ 1.04858e+08 | Size of each uploaded block. Azure allows at most 50,000 blocks per file. |
+| `UPLOAD_MAX_CONCURRENCY` | int | `6` | ≥ 1 and ≤ 32 | How many blocks a browser uploads in parallel. |
+| `UPLOAD_SAS_TTL_MINUTES` | int | `60` | ≥ 5 and ≤ 1440 | Lifetime of an upload link. The browser renews it while an upload is in progress. |
+| `UPLOAD_MAX_PENDING_BYTES` | int | `107374182400` | ≥ 1024 and ≤ 1.09951e+13 | Most bytes one user can have in unfinished uploads at once. New uploads beyond this are refused until others finish or expire. |
+| `UPLOAD_MAX_HOURS` | int | `48` | ≥ 1 and ≤ 720 | How long an unfinished upload can be resumed. |
+| `MEDIA_ALLOWED_CODECS` | list | `h264,hevc,vp9,av1,mpeg4,vp8,mjpeg` | — | Video codecs the probe accepts. |
+| `MEDIA_ALLOWED_CONTAINERS` | list | `mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi` | — | Container formats (ffprobe format names) the probe accepts. |
+| `MEDIA_MAX_DURATION_SECONDS` | int | `14400` | ≥ 1 and ≤ 604800 | Longest accepted video. |
+| `MEDIA_MAX_DIMENSION` | int | `8192` | ≥ 16 and ≤ 65536 | Largest accepted width or height in pixels. |
+| `MEDIA_MAX_FRAMES` | int | `2000000` | ≥ 1 and ≤ 1e+08 | Most frames accepted in one video. |
+| `MEDIA_PROBE_TIMEOUT_SECONDS` | int | `120` | ≥ 5 and ≤ 3600 | Time limit for each ffprobe / ffmpeg call. |
 | `MAX_REQUEST_BODY_BYTES` | int | `10485760` | ≥ 0 and ≤ 1.07374e+09 | Largest accepted request body (all API requests are JSON; videos upload straight to blob). 0 disables. |
 | `RATE_LIMIT_READ_PER_MINUTE` | int | `1200` | ≥ 0 and ≤ 1e+06 | Per-user (else per-IP) read requests allowed per minute. 0 disables the limit. |
 | `RATE_LIMIT_WRITE_PER_MINUTE` | int | `600` | ≥ 0 and ≤ 1e+06 | Per-user (else per-IP) command requests (POST/PUT/PATCH/DELETE) allowed per minute. 0 disables the limit. |

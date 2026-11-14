@@ -88,6 +88,33 @@ TUNABLES: tuple[Tunable, ...] = (
             "Most events replayed to a reconnecting client; beyond this it is told to page through /logs.", 10, 100000, "api"),
     Tunable("realtime_key_prefix", "REALTIME_KEY_PREFIX", "str", "cvf:",
             "Prefix for realtime keys in Redis.", None, None, "api"),
+    Tunable("uploads_staging_container", "UPLOADS_STAGING_CONTAINER", "str", "uploads-staging",
+            "Blob container browsers upload into (the only one upload links can write). Verified uploads are copied out to the video container.", None, None, "api"),
+    Tunable("upload_max_bytes", "UPLOAD_MAX_BYTES", "int", 20 * 1024**3,
+            "Largest video accepted by the block upload API (default 20 GiB).", 1024, 200 * 1024**3, "api"),
+    Tunable("upload_block_size_bytes", "UPLOAD_BLOCK_SIZE_BYTES", "int", 16 * 1024**2,
+            "Size of each uploaded block. Azure allows at most 50,000 blocks per file.", 1024**2, 100 * 1024**2, "api"),
+    Tunable("upload_max_concurrency", "UPLOAD_MAX_CONCURRENCY", "int", 6,
+            "How many blocks a browser uploads in parallel.", 1, 32, "api"),
+    Tunable("upload_sas_ttl_minutes", "UPLOAD_SAS_TTL_MINUTES", "int", 60,
+            "Lifetime of an upload link. The browser renews it while an upload is in progress.", 5, 1440, "api"),
+    Tunable("upload_max_pending_bytes", "UPLOAD_MAX_PENDING_BYTES", "int", 100 * 1024**3,
+            "Most bytes one user can have in unfinished uploads at once. New uploads beyond this are refused until others finish or expire.", 1024, 10 * 1024**4, "api"),
+    Tunable("upload_max_hours", "UPLOAD_MAX_HOURS", "int", 48,
+            "How long an unfinished upload can be resumed.", 1, 720, "api"),
+    Tunable("media_allowed_codecs", "MEDIA_ALLOWED_CODECS", "list", ("h264", "hevc", "vp9", "av1", "mpeg4", "vp8", "mjpeg"),
+            "Video codecs the probe accepts.", None, None, "api,worker"),
+    Tunable("media_allowed_containers", "MEDIA_ALLOWED_CONTAINERS", "list",
+            ("mov", "mp4", "m4a", "3gp", "3g2", "mj2", "matroska", "webm", "avi"),
+            "Container formats (ffprobe format names) the probe accepts.", None, None, "api,worker"),
+    Tunable("media_max_duration_seconds", "MEDIA_MAX_DURATION_SECONDS", "int", 4 * 3600,
+            "Longest accepted video.", 1, 7 * 86400, "api,worker"),
+    Tunable("media_max_dimension", "MEDIA_MAX_DIMENSION", "int", 8192,
+            "Largest accepted width or height in pixels.", 16, 65536, "api,worker"),
+    Tunable("media_max_frames", "MEDIA_MAX_FRAMES", "int", 2_000_000,
+            "Most frames accepted in one video.", 1, 100_000_000, "api,worker"),
+    Tunable("media_probe_timeout_seconds", "MEDIA_PROBE_TIMEOUT_SECONDS", "int", 120,
+            "Time limit for each ffprobe / ffmpeg call.", 5, 3600, "worker"),
     Tunable("max_request_body_bytes", "MAX_REQUEST_BODY_BYTES", "int", 10 * 1024 * 1024,
             "Largest accepted request body (all API requests are JSON; videos upload straight to blob). 0 disables.", 0, 1024 * 1024 * 1024, "api"),
     Tunable("rate_limit_read_per_minute", "RATE_LIMIT_READ_PER_MINUTE", "int", 1200,
@@ -117,6 +144,11 @@ def _parse(spec: Tunable, raw: str) -> Any:
         convert = float
     elif spec.kind == "str":
         return raw.strip()
+    elif spec.kind == "list":
+        items = tuple(p.strip().lower() for p in raw.split(",") if p.strip())
+        if not items:
+            raise ValueError(f"Environment variable {spec.env} must list at least one value")
+        return items
     elif spec.kind == "csv":
         items = tuple(
             ("." + p.strip().lstrip(".")).lower() for p in raw.split(",") if p.strip()
@@ -158,7 +190,7 @@ def reset_tunables_cache() -> None:
 
 
 def _default_text(spec: Tunable) -> str:
-    if spec.kind == "csv":
+    if spec.kind in ("csv", "list"):
         return ",".join(spec.default)
     if spec.kind == "str" and spec.default == "":
         return "(empty)"

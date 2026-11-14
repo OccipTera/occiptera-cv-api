@@ -1,0 +1,210 @@
+"""Plan 07: the v1 block-upload lifecycle against fake storage and the real run service."""
+
+import asyncio
+
+import pytest
+from fastapi.testclient import TestClient
+
+from foundry_api.blob import keys
+from foundry_api.dispatch.job_queue import InMemoryJobQueue
+from foundry_api.dispatch.service import RunService
+from foundry_api.models import TrackingJob, TrackingJobStatus
+from foundry_api.storage import entities
+
+JOB = "1001"
+SIZE = 5_000
+
+
+def seed(container, job_id=JOB, user_id=None, video_file=""):
+    from foundry_api.auth.service import USER_ID_BASE
+
+    job = TrackingJob(
+        job_id=job_id, video_file=video_file, output_dir="x", objects=[], status=TrackingJobStatus.QUEUED,
+        draft=True, created_at="2026-11-14T00:00:00+00:00", updated_at="2026-11-14T00:00:00+00:00",
+        user_id=user_id if user_id is not None else USER_ID_BASE,
+    )
+    container.job_repo.upsert(entities.job_to_entity(job))
+
+
+@pytest.fixture()
+def env(fake_container):
+    from foundry_api.main import app
+
+    c = fake_container
+    c.blob_client.ensure_containers(["uploads-staging", "job-requests"])
+    c.services["runs"] = RunService(c.run_repo, InMemoryJobQueue(), c.blob_client, "job-requests")
+    c.services["video_uploads"].register_run_listener()
+    seed(c)
+    with TestClient(app) as client:
+        yield client, c
+
+
+def create(client, name="clip.mp4", size=SIZE, job=JOB):
+    return client.post(f"/api/v1/jobs/{job}/video-uploads", json={"fileName": name, "sizeBytes": size})
+
+
+def put_staging(c, upload_id, data=b"x" * SIZE):
+    c.blob_client.upload_bytes(data, "uploads-staging", f"{JOB}/{upload_id}")
+
+
+def finish_probe(c, upload_id, **result):
+    """Play the media worker: claim, then complete the probe run with its result."""
+    runs = c.services["runs"]
+    attempt = f"probe-{upload_id.split('.')[0]}"
+    asyncio.run(runs.claim(JOB, attempt, "w", 1))
+    asyncio.run(runs.heartbeat(JOB, attempt, "w"))
+    payload = {"video_id": upload_id, "width": 640, "height": 360, "fps": 30.0, "frameCount": 90,
+               "durationSeconds": 3.0, "codec": "h264", "container": "mp4", "etag": "e", "sizeBytes": SIZE}
+    payload.update(result)
+    asyncio.run(runs.complete(JOB, attempt, "w", payload))
+
+
+def test_create_returns_a_single_blob_link_and_the_limits(env):
+    client, c = env
+    res = create(client)
+    assert res.status_code == 201
+    body = res.json()
+    assert body["blockSizeBytes"] == 16 * 1024 * 1024 and body["maxConcurrency"] == 6
+    assert body["uploadId"].endswith(".mp4") and "/uploads-staging/" in body["blobUrl"]
+    row = c.video_repo.get(body["uploadId"])
+    assert row["status"] == "uploading" and row["stagingBlob"] == f"{JOB}/{body['uploadId']}"
+    # The user's file name is display metadata only, never part of a blob name.
+    assert "clip" not in body["blobUrl"]
+
+
+def test_asking_again_for_the_same_file_resumes_the_same_upload(env):
+    client, _ = env
+    first = create(client).json()
+    again = create(client)
+    assert again.status_code == 200
+    assert again.json()["uploadId"] == first["uploadId"] and again.json()["resumed"] is True
+    assert create(client, size=SIZE + 1).json()["uploadId"] != first["uploadId"]
+
+
+@pytest.mark.parametrize(
+    "name,size,status",
+    [("malware.exe", SIZE, 415), ("clip.mp4", 0, 422), ("clip.mp4", 21 * 1024**3, 413)],
+)
+def test_bad_requests_are_refused_up_front(env, name, size, status):
+    client, _ = env
+    assert create(client, name=name, size=size).status_code == status
+
+
+def test_another_users_job_is_404(env):
+    from foundry_api.auth.service import USER_ID_BASE
+
+    client, c = env
+    seed(c, "9999", USER_ID_BASE + 3)
+    assert create(client, job="9999").status_code == 404
+    assert client.post("/api/v1/jobs/9999/video-uploads/x.mp4/complete").status_code == 404
+
+
+def test_renew_issues_a_fresh_link(env):
+    client, _ = env
+    upload = create(client).json()
+    res = client.post(f"/api/v1/jobs/{JOB}/video-uploads/{upload['uploadId']}/sas")
+    assert res.status_code == 200 and res.json()["uploadId"] == upload["uploadId"]
+
+
+def test_complete_copies_out_of_staging_then_the_probe_result_makes_it_ready(env):
+    client, c = env
+    seed(c, video_file="")
+    upload = create(client).json()
+    uid = upload["uploadId"]
+    put_staging(c, uid)
+
+    done = client.post(f"/api/v1/jobs/{JOB}/video-uploads/{uid}/complete")
+    assert done.status_code == 202 and done.json()["status"] == "probing"
+    # Copy-on-complete: canonical blob exists, staging blob is gone.
+    assert c.blob_client.exists(c.settings.blob.video_container, keys.video_key(JOB, uid))
+    assert not c.blob_client.exists("uploads-staging", f"{JOB}/{uid}")
+
+    again = client.post(f"/api/v1/jobs/{JOB}/video-uploads/{uid}/complete")
+    assert again.status_code == 202 and again.json()["status"] == "probing"  # idempotent
+
+    finish_probe(c, uid)
+    status = client.get(f"/api/v1/jobs/{JOB}/video-uploads/{uid}").json()
+    assert status["status"] == "ready"
+    row = c.video_repo.get(uid)
+    assert (row["width"], row["height"], row["fps"], row["frameCount"]) == (640, 360, 30.0, 90)
+    assert asyncio.run(c.services["job"].get_job(JOB)).video_file == uid
+
+
+def test_a_new_video_retires_the_previous_one(env):
+    client, c = env
+    old = "oldvideo.mp4"
+    seed(c, video_file=old)
+    c.blob_client.upload_bytes(b"old", c.settings.blob.video_container, keys.video_key(JOB, old))
+    uid = create(client).json()["uploadId"]
+    put_staging(c, uid)
+    client.post(f"/api/v1/jobs/{JOB}/video-uploads/{uid}/complete")
+    finish_probe(c, uid)
+    assert not c.blob_client.exists(c.settings.blob.video_container, keys.video_key(JOB, old))
+    assert c.blob_client.exists(c.settings.blob.video_container, keys.removed_video_key(JOB, old))
+
+
+def test_incomplete_upload_is_rejected_and_cleaned_up(env):
+    client, c = env
+    uid = create(client).json()["uploadId"]
+    put_staging(c, uid, b"short")  # fewer bytes than declared
+    res = client.post(f"/api/v1/jobs/{JOB}/video-uploads/{uid}/complete")
+    assert res.status_code == 409 and res.json()["code"] == "upload.size_mismatch"
+    assert not c.blob_client.exists("uploads-staging", f"{JOB}/{uid}")
+    assert client.get(f"/api/v1/jobs/{JOB}/video-uploads/{uid}").json()["reasonCode"] == "upload.size_mismatch"
+
+
+def test_probe_rejection_marks_the_upload_rejected_with_a_reason_and_keeps_the_job_video(env):
+    client, c = env
+    seed(c, video_file="keep.mp4")
+    uid = create(client).json()["uploadId"]
+    put_staging(c, uid)
+    client.post(f"/api/v1/jobs/{JOB}/video-uploads/{uid}/complete")
+    runs = c.services["runs"]
+    attempt = f"probe-{uid.split('.')[0]}"
+    asyncio.run(runs.claim(JOB, attempt, "w", 1))
+    asyncio.run(runs.fail(JOB, attempt, "w", safe_message="upload.invalid_codec", retryable=False))
+
+    status = client.get(f"/api/v1/jobs/{JOB}/video-uploads/{uid}").json()
+    assert status["status"] == "rejected" and status["reasonCode"] == "upload.invalid_codec"
+    assert "codec" in status["reason"]
+    assert asyncio.run(c.services["job"].get_job(JOB)).video_file == "keep.mp4"
+    assert not c.blob_client.exists(c.settings.blob.video_container, keys.video_key(JOB, uid))
+
+
+def test_cancel_removes_the_upload(env):
+    client, c = env
+    uid = create(client).json()["uploadId"]
+    put_staging(c, uid)
+    assert client.delete(f"/api/v1/jobs/{JOB}/video-uploads/{uid}").status_code == 204
+    assert c.video_repo.get(uid) is None
+    assert not c.blob_client.exists("uploads-staging", f"{JOB}/{uid}")
+
+
+def test_the_legacy_purge_leaves_block_uploads_alone(env):
+    client, c = env
+    uid = create(client).json()["uploadId"]
+    c.services["video"]._purge_stale_upload_rows(JOB)
+    assert c.video_repo.get(uid) is not None
+
+
+def test_without_the_queue_the_start_is_refused_up_front(env):
+    """So a client can fall back to the single-request upload before sending bytes."""
+    client, c = env
+    del c.services["runs"]
+    res = create(client)
+    assert res.status_code == 503 and res.json()["code"] == "upload.processing_unavailable"
+
+
+def test_a_user_cannot_hold_more_than_the_pending_quota(env, monkeypatch):
+    from foundry_api.config import tunables
+
+    client, _ = env
+    monkeypatch.setenv("UPLOAD_MAX_PENDING_BYTES", str(2 * SIZE))
+    tunables.reset_tunables_cache()
+    assert create(client, name="a.mp4").status_code == 201
+    assert create(client, name="b.mp4").status_code == 201
+    over = create(client, name="c.mp4")
+    assert over.status_code == 429 and over.json()["code"] == "upload.quota_exceeded"
+    # Asking again for an upload already in progress is a resume, not new load.
+    assert create(client, name="a.mp4").status_code == 200
+    tunables.reset_tunables_cache()

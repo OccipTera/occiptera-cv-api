@@ -62,3 +62,22 @@ def test_public_url_preserves_nested_key_and_full_query():
         "https://blob.example.com/devstoreaccount1/datasets/j1/masks/0001.png"
         "?se=2026-01-01T00%3A00%3A00Z&sp=r&sv=2025-05-05&sr=b&sig=xyz%3D"
     )
+
+
+def test_pinned_download_refuses_a_changed_file(tmp_path):
+    """Plan 07 section 4.3: a worker downloading with the validated ETag must not get swapped bytes."""
+    import pytest
+
+    from foundry_api.blob.client import BlobModifiedError
+    from foundry_api.blob.fake import FakeBlobClient
+
+    blob = FakeBlobClient(tmp_path / "blob")
+    blob.upload_bytes(b"validated", "videos", "1/a.mp4")
+    pinned = blob.get_properties("videos", "1/a.mp4")["etag"]
+
+    assert blob.download("videos", "1/a.mp4", tmp_path / "ok.mp4", etag=pinned) == len(b"validated")
+    blob.upload_bytes(b"swapped-with-other-bytes", "videos", "1/a.mp4")
+    with pytest.raises(BlobModifiedError):
+        blob.download("videos", "1/a.mp4", tmp_path / "bad.mp4", etag=pinned)
+    # No etag = unconditional (videos uploaded before checks existed).
+    assert blob.download("videos", "1/a.mp4", tmp_path / "any.mp4") > 0

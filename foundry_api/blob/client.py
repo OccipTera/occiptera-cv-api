@@ -32,6 +32,10 @@ from foundry_api.config import BlobSettings
 logger = logging.getLogger(__name__)
 
 
+class BlobModifiedError(Exception):
+    """The blob no longer matches the ETag it was pinned to (``video.modified``)."""
+
+
 class BlobStorageError(Exception):
     """A blob operation that failed (transport, auth, or server error).
 
@@ -251,8 +255,12 @@ class BlobClient:
                 return False
             raise _wrap(exc, f"exists {container}/{key}") from exc
 
-    def download(self, container: str, key: str, dest: Path) -> int:
+    def download(self, container: str, key: str, dest: Path, *, etag: str | None = None) -> int:
         """Stream a blob to a local file. Returns the byte count.
+
+        With ``etag`` the download is conditional (``If-Match``): if the blob
+        changed since that version, ``BlobModifiedError`` is raised and nothing
+        is kept. This pins the bytes a probe validated.
 
         Raises ``FileNotFoundError`` when the blob is missing (404) so callers
         can distinguish a missing object from a down store (BlobStorageError).
@@ -262,7 +270,13 @@ class BlobClient:
         def _op() -> int:
             blob = self._container(container).get_blob_client(key)
             with dest.open("wb") as out:
-                data = blob.download_blob()
+                if etag:
+                    from azure.core import MatchConditions
+
+                    quoted = etag if etag.startswith(('"', "W/")) else f'"{etag}"'
+                    data = blob.download_blob(etag=quoted, match_condition=MatchConditions.IfNotModified)
+                else:
+                    data = blob.download_blob()
                 written = 0
                 for chunk in data.chunks():
                     out.write(chunk)
@@ -275,6 +289,8 @@ class BlobClient:
             dest.unlink(missing_ok=True)
             if _is_missing(exc.__cause__ or exc):
                 raise FileNotFoundError(f"blob not found: {container}/{key}") from exc
+            if getattr(exc.__cause__ or exc, "status_code", None) == 412:
+                raise BlobModifiedError(f"blob changed since it was checked: {container}/{key}") from exc
             raise
 
     def download_bytes(self, container: str, key: str) -> bytes:
@@ -326,6 +342,47 @@ class BlobClient:
             raise
 
     # -- move ---------------------------------------------------------------
+
+    def get_properties(self, container: str, key: str) -> dict[str, Any] | None:
+        """``{size, etag, content_type}`` of a blob, or None when it does not exist."""
+        try:
+            props = self._execute(
+                lambda: self._container(container).get_blob_client(key).get_blob_properties(),
+                f"get_properties {container}/{key}",
+            )
+        except BlobStorageError as exc:
+            if _is_missing(exc.__cause__ or exc):
+                return None
+            raise
+        content = getattr(props, "content_settings", None)
+        return {
+            "size": int(props.size),
+            "etag": str(props.etag).strip('"'),
+            "content_type": getattr(content, "content_type", None),
+        }
+
+    def copy(self, src_container: str, src_key: str, dest_container: str, dest_key: str) -> None:
+        """Server-side copy between containers of this account (no bytes pass
+        through the API). Waits for completion; a failed copy raises and leaves
+        the source intact."""
+
+        def _op() -> None:
+            src = self._container(src_container).get_blob_client(src_key)
+            dest = self._container(dest_container).get_blob_client(dest_key)
+            dest.start_copy_from_url(src.url)
+            import time as _time
+
+            for _ in range(7200):  # up to an hour for very large blobs
+                props = dest.get_blob_properties()
+                status = getattr(props.copy, "status", None) if getattr(props, "copy", None) else None
+                if status in (None, "success"):
+                    return
+                if status in ("failed", "aborted"):
+                    raise BlobStorageError(f"copy failed for {dest_key}")
+                _time.sleep(0.5)
+            raise BlobStorageError(f"copy did not complete for {dest_key}")
+
+        self._execute(_op, f"copy {src_container}/{src_key} -> {dest_container}/{dest_key}")
 
     def move(self, container: str, src_key: str, dest_key: str) -> bool:
         """Relocate a blob within a container (``src_key`` → ``dest_key``).
@@ -500,7 +557,7 @@ class BlobClient:
         return url
 
     def generate_upload_sas(
-        self, container: str, key: str, expiry_seconds: int | None = None
+        self, container: str, key: str, expiry_seconds: int | None = None, *, allow_read: bool = False
     ) -> str:
         """A presigned URL the browser can ``PUT`` the file body to directly.
 
@@ -514,7 +571,7 @@ class BlobClient:
         sas = self._blob_sas(
             container,
             key,
-            BlobSasPermissions(write=True, create=True),
+            BlobSasPermissions(write=True, create=True, read=allow_read),
             datetime.now(timezone.utc) + timedelta(seconds=ttl),
         )
         url = self._container(container).get_blob_client(key).url
@@ -522,7 +579,7 @@ class BlobClient:
         return self._public_url(f"{url}{sep}{sas}")
 
     def generate_download_sas(
-        self, container: str, key: str, expiry_seconds: int | None = None
+        self, container: str, key: str, expiry_seconds: int | None = None, *, internal: bool = False
     ) -> str:
         """A presigned read URL for a blob (dataset previews / video serving)."""
         from azure.storage.blob import BlobSasPermissions
@@ -536,7 +593,10 @@ class BlobClient:
         )
         url = self._container(container).get_blob_client(key).url
         sep = "&" if "?" in url else "?"
-        return self._public_url(f"{url}{sep}{sas}")
+        full = f"{url}{sep}{sas}"
+        # ``internal`` links are for workers on the same network: the browser
+        # facing host rewrite would point them somewhere they cannot reach.
+        return full if internal else self._public_url(full)
 
 
-__all__ = ["BlobClient", "BlobStorageError"]
+__all__ = ["BlobClient", "BlobStorageError", "BlobModifiedError"]

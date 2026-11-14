@@ -204,6 +204,9 @@ def build_container(
     container.services["review"] = ReviewService(container)
     container.services["training"] = TrainingService(container)
     container.services["video"] = VideoService(container)
+    from foundry_api.services.video_upload_service import VideoUploadService
+
+    container.services["video_uploads"] = VideoUploadService(container)
     # Authentication (plan AUTH-USER-MANAGEMENT-PLAN.md): internal user
     # identity. Wired last — it depends only on the user/identity/counter
     # repositories, which are already constructed above.
@@ -254,6 +257,7 @@ def build_container(
         container.job_queue = job_queue
         container.services["tracking"].register_run_listener()
         container.services["training"].register_run_listener()
+        container.services["video_uploads"].register_run_listener()
     return container
 
 
