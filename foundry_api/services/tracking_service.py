@@ -26,7 +26,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from common_logging import build_event, get_publisher
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.jsonl_tail import JsonlTail
@@ -39,11 +38,8 @@ from foundry_api.services.quality_service import perform_quality_check
 
 logger = logging.getLogger(__name__)
 
-# The API's own log events (job lifecycle + quality check) carry this service
-# tag in the common pipeline. Worker-originated lines (source "tracking-worker")
-# are NOT forwarded here — the worker poller already publishes the curated
-# tracking.* events to NATS (plan §3.6), so forwarding them again would
-# duplicate.
+# The API's own events (job lifecycle + quality check) come from these sources;
+# worker-originated lines are published by the worker itself.
 # Statuses in which a worker may be running (or about to claim) the job.
 ACTIVE_JOB_STATUSES = _ACTIVE_STATUSES = frozenset(
     {
@@ -55,19 +51,10 @@ ACTIVE_JOB_STATUSES = _ACTIVE_STATUSES = frozenset(
         TrackingJobStatus.EXPORTING,
     }
 )
-_API_LOG_SERVICE = "tracking-api"
 _API_SOURCES = frozenset({"tracking-api", "tracking-api-quality-check"})
-_LEVEL_TO_NATS = {
-    "debug": "debug",
-    "info": "info",
-    "success": "info",
-    "warn": "warning",
-    "warning": "warning",
-    "error": "error",
-}
 
 
-def _nats_event_name(level: str, message: str, extra: dict[str, Any]) -> str:
+def _event_name(level: str, message: str, extra: dict[str, Any]) -> str:
     """Map one API ``publish_log`` call to a stable catalogue event name.
 
     The dual-run window keeps the in-memory stream (old WS endpoints) and
@@ -103,7 +90,7 @@ def _realtime_event(
     extra: dict[str, Any],
 ) -> dict[str, Any]:
     """Shape one API ``publish_log`` call as a realtime event (plan 04 §4.1)."""
-    name = _nats_event_name(level, message, extra)
+    name = _event_name(level, message, extra)
     data: dict[str, Any] = {
         "percent": round(float(job.progress), 1),
         "currentFrame": job.current_frame,
@@ -128,51 +115,6 @@ def _realtime_event(
         "jobId": job_id, "scope": scope, "type": event_type, "level": level, "event": name,
         "message": message, "data": {k: v for k, v in data.items() if v is not None},
     }
-
-
-def _forward_to_nats(
-    job_id: str,
-    level: str,
-    message: str,
-    source: str,
-    *,
-    tenant_id: str | None,
-    extra: dict[str, Any],
-) -> None:
-    """Forward one API-originated log event to the common pipeline (NATS).
-
-    No-op when the publisher is not running (NATS disabled / unit tests) or
-    the event came from the worker (already published by the worker poller).
-    Never raises — logging must not take the API down.
-    """
-    if source not in _API_SOURCES:
-        return
-    publisher = get_publisher()
-    if publisher is None:
-        return
-    try:
-        event = _nats_event_name(level, message, extra)
-        nats_level = _LEVEL_TO_NATS.get(level.lower(), "info")
-        metadata: dict[str, Any] = {"source": source}
-        if extra.get("quality_check_started"):
-            metadata["frame_count"] = extra.get("totalFrames")
-        # The terminal ``job.completed`` event carries the automated
-        # quality-check outcome so the frontend (Log Gateway consumer) can
-        # render it without a second round-trip (plan Phase 6). Flattened to
-        # scalars — the metadata allowlist rejects nested structures.
-        quality = extra.get("quality")
-        if isinstance(quality, dict):
-            metadata["quality_status"] = str(quality.get("status", ""))
-            for key in ("totalFrames", "goodFrames", "flaggedFrames"):
-                if key in quality:
-                    metadata[f"quality_{key}"] = quality[key]
-        ev = build_event(
-            _API_LOG_SERVICE, nats_level, event, message,
-            job_id=job_id, tenant_id=tenant_id, **metadata,
-        )
-        publisher.enqueue(ev)
-    except Exception:  # noqa: BLE001 - logging must never take the API down
-        pass
 
 
 # ---------------------------------------------------------------------------
@@ -456,22 +398,15 @@ class TrackingService:
         progress_only: bool = False,
         **extra: Any,
     ) -> None:
-        """Forward one API-originated log event to the common pipeline (NATS).
+        """Publish one API-originated event to the job's live stream.
 
-        The Log Gateway (and the archiver) are the consumers — there is no
-        in-memory stream anymore (the old WS endpoints were removed in Phase 6).
-        Worker-originated lines are not forwarded here: the worker poller
-        already publishes the curated tracking.* events (plan §3.6).
+        Worker-originated lines are not published here: the worker already
+        sends its own events.
         """
         job = self._jobs.get_live(job_id)
         if job is None:
             logger.warning("Job %s not in working set, skipping log publish", job_id)
             return
-        _forward_to_nats(
-            job_id, level, message, source,
-            tenant_id=str(job.user_id) if job.user_id else None,
-            extra=extra,
-        )
         events = self._c.events
         if events is not None and source in _API_SOURCES:
             await events.publish(

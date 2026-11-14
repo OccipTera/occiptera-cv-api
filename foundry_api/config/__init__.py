@@ -164,28 +164,6 @@ class AuthSettings:
 
 
 @dataclass(frozen=True)
-class NatsSettings:
-    """NATS / JetStream for the centralized logging pipeline.
-
-    ``enabled=False`` (the local default when no NATS host is configured)
-    keeps the Log Gateway in a degraded no-op state: the WS endpoint
-    answers but no live events flow, and the API boots without a NATS
-    dependency. The token is env-only (never committed); it is optional on
-    the internal Docker network for local dev and required in production
-    (see plan/CENTRALIZED-LOGGING-PLAN.md §10, resolved).
-    """
-
-    enabled: bool
-    url: str
-    auth_token: str | None
-    # JetStream stream that captures the log subjects (created at boot).
-    stream_name: str
-    stream_subjects: tuple[str, ...]
-    stream_max_age_hours: int
-    stream_max_bytes: int
-
-
-@dataclass(frozen=True)
 class Settings:
     """The full application configuration (frozen, injected into the container)."""
 
@@ -193,7 +171,6 @@ class Settings:
     blob: BlobSettings
     cache: CacheSettings
     auth: AuthSettings
-    nats: NatsSettings
     # Existing filesystem / network tunables folded in from env vars.
     upload_dir: str
     tracking_jobs_dir: str
@@ -205,7 +182,6 @@ class Settings:
     # Bind address for ``python -m foundry_api.main`` and the background log archiver switch.
     host: str = "0.0.0.0"
     port: int = 8000
-    log_archiver_enabled: bool = True
     # Durable dispatch (plan 03). Empty = dispatch disabled: the run endpoints
     # answer 503 and the legacy file-based path stays in use.
     queue_connection_string: str = ""
@@ -440,29 +416,6 @@ def load_settings(path: Path | None = None) -> Settings:
         clock_skew_seconds=_env_int("AUTH_CLOCK_SKEW_SECONDS", 60),
     )
 
-    # Centralized logging pipeline (plan/CENTRALIZED-LOGGING-PLAN.md). The
-    # URL defaults to the compose service DNS name; the token is env-only.
-    # ``LOG_NATS_ENABLED=false`` disables the gateway (unit tests, or a
-    # deployment without NATS) — the API still boots.
-    nats_cfg = defaults.get("nats", {}) if isinstance(defaults, dict) else {}
-    nats = NatsSettings(
-        enabled=_env_bool("LOG_NATS_ENABLED", bool(nats_cfg.get("enabled", True))),
-        url=_env_str("NATS_URL", str(nats_cfg.get("url", "nats://nats:4222"))),
-        auth_token=(os.environ.get("NATS_AUTH_TOKEN") or None),
-        stream_name=_env_str(
-            "LOG_JETSTREAM_STREAM", str(nats_cfg.get("streamName", "logs"))
-        ),
-        stream_subjects=("logs.*",),
-        stream_max_age_hours=_env_int(
-            "LOG_JETSTREAM_MAX_AGE_HOURS",
-            int(nats_cfg.get("streamMaxAgeHours", 72)),
-        ),
-        stream_max_bytes=_env_int(
-            "LOG_JETSTREAM_MAX_BYTES",
-            int(nats_cfg.get("streamMaxBytes", 1024 * 1024 * 1024)),
-        ),
-    )
-
     # API docs expose the full route surface, so they default to on only for
     # local development (auth disabled). ``API_DOCS_ENABLED`` overrides;
     # production (AUTH_REQUIRE_PRODUCTION) refuses to run with docs on.
@@ -478,7 +431,6 @@ def load_settings(path: Path | None = None) -> Settings:
         blob=blob,
         cache=cache,
         auth=auth,
-        nats=nats,
         docs_enabled=docs_enabled,
         upload_dir=_env_str("UPLOAD_DIR", "/opt/uploads"),
         tracking_jobs_dir=_env_str("TRACKING_JOBS_DIR", "/opt/tracking_jobs"),
@@ -488,7 +440,6 @@ def load_settings(path: Path | None = None) -> Settings:
         ),
         host=_env_str("API_HOST", "0.0.0.0"),
         port=_env_int("API_PORT", 8000),
-        log_archiver_enabled=_env_bool("LOG_ARCHIVER_ENABLED", True),
         queue_connection_string=os.environ.get("AZURE_QUEUE_CONNECTION_STRING", ""),
         queue_account_url=os.environ.get("AZURE_QUEUE_ACCOUNT_URL", ""),
         worker_shared_secret=os.environ.get("WORKER_SHARED_SECRET", ""),

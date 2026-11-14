@@ -8,7 +8,6 @@ from pathlib import Path
 from azure.core.exceptions import ServiceRequestError
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 
 from foundry_api.auth.pipeline import AuthPipelineMiddleware
 from foundry_api.blob.fake import FakeBlobClient
@@ -17,7 +16,7 @@ from foundry_api.config.container import build_container
 from foundry_api.api.hardening import BodySizeLimitMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware
 from foundry_api.config.tunables import get_tunables
 from foundry_api.api.problem import install_problem_handlers, internal_error_response, problem_response
-from foundry_api.errors import INTERNAL_ERROR, STORAGE_UNAVAILABLE, new_trace_id
+from foundry_api.errors import STORAGE_UNAVAILABLE, new_trace_id
 from foundry_api import dependencies  # noqa: F401  (re-exported for route use)
 
 # Settings are loaded lazily in the lifespan (not at import time) so that
@@ -32,7 +31,6 @@ try:
     from .routes.auth import router as auth_router
     from .routes.datasets import router as datasets_router
     from .routes.frames import router as frames_router
-    from .routes.logs import router as logs_router
     from .routes.models import router as models_router
     from .routes.quality_check import router as quality_check_router
     from .routes.review import router as review_router
@@ -44,42 +42,6 @@ except ImportError as e:
     raise
 
 logger = logging.getLogger(__name__)
-
-
-async def _start_log_archiver(settings, container):
-    """Connect to NATS and build + return the Log Archiver (or ``None``).
-
-    The archiver owns its own NATS connection (separate from the publisher's)
-    because it needs a JetStream durable consumer. A connection failure
-    propagates to the caller, which degrades boot without crashing.
-    """
-    import nats  # lazy: only needed when the archiver is enabled
-
-    from foundry_api.services.log_archiver import (
-        ArchiverSettings,
-        build_log_archiver,
-    )
-
-    # nats-py's ``nats.connect(servers, **options)`` takes the connect options
-    # as keyword arguments directly (no top-level ``nats.Options``).
-    # ``connect_timeout`` is in seconds; the auth token is the ``token`` kwarg.
-    kwargs: dict = {"connect_timeout": 3}
-    if settings.nats.auth_token:
-        kwargs["token"] = settings.nats.auth_token
-    client = await nats.connect(settings.nats.url, **kwargs)
-    archiver_settings = ArchiverSettings(
-        container=settings.blob.logs_container,
-    )
-    archiver = build_log_archiver(
-        client,
-        container.blob_client,
-        container.log_archive_repo,
-        stream=settings.nats.stream_name,
-        settings=archiver_settings,
-    )
-    # Store the NATS client so shutdown can drain it.
-    archiver._nats_client = client
-    return archiver
 
 
 # Initialize the FastAPI app. The interactive docs + schema are only mounted
@@ -236,47 +198,6 @@ async def lifespan(app: FastAPI):
                 type(exc).__name__,
                 exc,
             )
-    # Centralized logging (plan CENTRALIZED-LOGGING-PLAN.md): start the
-    # process-wide log publisher (NATS) + the stdlib logging bridge, then
-    # the WS log gateway. A NATS outage must not block API boot — the
-    # publisher is lazy-connecting and the gateway degrades (WS auth still
-    # works, no live events) and reconnects on its own.
-    publisher_started = False
-    archiver = None
-    if settings.nats.enabled:
-        try:
-            from common_logging import install_stdlib_bridge, start_publisher
-
-            publisher = await start_publisher()
-            install_stdlib_bridge(publisher, "tracking-api")
-            publisher_started = True
-        except Exception as exc:  # noqa: BLE001 - degraded boot, never crash startup
-            logger.error(
-                "Central log publisher failed to start (%s: %s). API logging "
-                "is local-only until NATS is reachable.",
-                type(exc).__name__,
-                exc,
-            )
-        # Log Archiver (plan CENTRALIZED-LOGGING-PLAN.md §3.9): a durable
-        # JetStream consumer that persists log segments to blob + table.
-        # Guarded by LOG_ARCHIVER_ENABLED (default true; off in unit tests).
-        # A NATS/blob outage must not block API boot — the archiver degrades
-        # (events stay in JetStream) and the API keeps serving.
-        if settings.log_archiver_enabled and container.log_archive_repo is not None:
-            try:
-                archiver = await _start_log_archiver(settings, container)
-                if archiver is not None:
-                    await archiver.start()
-            except Exception as exc:  # noqa: BLE001 - degraded boot, never crash
-                archiver = None
-                logger.error(
-                    "Log archiver failed to start (%s: %s). Archived logs are "
-                    "degraded until NATS/blob are reachable; live streaming "
-                    "is unaffected.",
-                    type(exc).__name__,
-                    exc,
-                )
-    app.state.log_archiver = archiver
     if container.services.get("runs") is None:
         logger.warning(
             "Durable job dispatch is not configured (set AZURE_QUEUE_CONNECTION_STRING or "
@@ -340,46 +261,6 @@ async def lifespan(app: FastAPI):
     yield
     if reconciler_task is not None:
         reconciler_task.cancel()
-    # Stop the Log Archiver (flush open segments + close the consumer) before
-    # the publisher so in-flight events are persisted. Best-effort: a failure
-    # here must not block shutdown.
-    if archiver is not None:
-        try:
-            await archiver.stop()
-        except Exception:  # noqa: BLE001 - best-effort shutdown
-            pass
-        nats_client = getattr(archiver, "_nats_client", None)
-        if nats_client is not None:
-            try:
-                # nats-py has no ``drain_timeout``; bound the drain with
-                # ``asyncio.wait_for`` so shutdown stays time-limited.
-                await asyncio.wait_for(nats_client.drain(), timeout=2.0)
-            except Exception:  # noqa: BLE001 - best-effort shutdown
-                pass
-    # Stop the process-wide log publisher (bounded flush + transport close)
-    # before the container is released. Must run even when NATS is disabled
-    # so a publisher started by an earlier app instance (tests) does not leak.
-    try:
-        from common_logging import stop_publisher
-
-        if publisher_started:
-            await stop_publisher()
-    except Exception:  # noqa: BLE001 - best-effort shutdown
-        pass
-    # Detach the stdlib bridge handler so a later app instance (e.g. another
-    # TestClient in a test suite) does not inherit a handler bound to this
-    # instance's now-stopped publisher.
-    try:
-        import logging
-
-        from common_logging.stdlib_handler import CommonLoggingHandler
-
-        _api_logger = logging.getLogger("foundry_api")
-        _api_logger.handlers = [
-            h for h in _api_logger.handlers if not isinstance(h, CommonLoggingHandler)
-        ]
-    except Exception:  # noqa: BLE001 - best-effort shutdown
-        pass
     if container.realtime_hub is not None:
         try:
             await container.realtime_hub.close()
@@ -435,7 +316,6 @@ app.include_router(v1_reanchors_router)
 app.include_router(auth_router, tags=["Auth"])
 app.include_router(datasets_router, tags=["Datasets"])
 app.include_router(frames_router, tags=["Frames"])
-app.include_router(logs_router, tags=["Logs"])
 app.include_router(models_router, tags=["Models"])
 app.include_router(quality_check_router, tags=["Quality Check"])
 app.include_router(review_router, tags=["Review"])

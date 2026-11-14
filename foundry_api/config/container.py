@@ -211,18 +211,6 @@ def build_container(
     # identity. Wired last — it depends only on the user/identity/counter
     # repositories, which are already constructed above.
     container.services["user"] = UserService(container)
-    # Centralized logging (plan CENTRALIZED-LOGGING-PLAN.md §3.10): historical
-    # log retrieval over the archive index + blob. Wired only when the archive
-    # repository is present (unit tests inject fakes / omit it).
-    if container.log_archive_repo is not None and container.blob_client is not None:
-        from foundry_api.services.log_retrieval import LogRetrievalService
-
-        container.services["log_retrieval"] = LogRetrievalService(
-            container.log_archive_repo,
-            container.blob_client,
-            container=settings.blob.logs_container,
-        )
-
     # Realtime logs/progress (plan 04): wired only when enabled (or a backend
     # is injected by tests). Redis being down degrades live updates, not jobs.
     if stream_backend is None and settings.realtime_enabled:

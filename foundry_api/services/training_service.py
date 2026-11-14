@@ -22,7 +22,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from common_logging import build_event, get_publisher
 from foundry_api.config.container import Container
 from foundry_api.background import spawn
 from foundry_api.dispatch.messages import JobKind
@@ -37,39 +36,6 @@ from foundry_api.blob import keys
 from foundry_api.storage import entities
 
 logger = logging.getLogger(__name__)
-
-# The API's own training log events (dataset prep, status transitions) carry
-# this service tag. Worker-originated epoch/progress lines are NOT forwarded
-# here — the training worker poller already publishes the curated training.*
-# events to NATS (plan §3.6), so forwarding them again would duplicate.
-_TRAINING_LOG_SERVICE = "tracking-api"
-_TRAINING_API_SOURCES = frozenset({"tracking-api", "tracking-api-training"})
-_LEVEL_TO_NATS = {
-    "debug": "debug",
-    "info": "info",
-    "success": "info",
-    "warn": "warning",
-    "warning": "warning",
-    "error": "error",
-}
-
-
-def _training_nats_event_name(level: str, message: str, extra: dict[str, Any]) -> str:
-    """Map one API training ``publish_log`` call to a catalogue event name."""
-    msg = message.lower()
-    if level == "error":
-        return "training.failed"
-    if "stop requested" in msg or "terminating" in msg:
-        return "training.failed"
-    # Epoch lines are progress, not completion — check before "completed".
-    if "epoch" in msg:
-        return "training.progress"
-    if "finished successfully" in msg or "worker finished" in msg:
-        return "training.completed"
-    if "starting" in msg or "prepar" in msg or "creating" in msg:
-        return "training.started"
-    return "training.progress"
-
 
 if not logger.handlers:
     handler = logging.StreamHandler()
@@ -234,10 +200,6 @@ class TrainingService:
                 "warning": logging.WARNING, "error": logging.ERROR, "success": logging.INFO,
             }.get(level.lower(), logging.INFO)
             logger.log(log_level, "Training run %s [%s]: %s", run_id, source, message)
-        await self._forward_training_to_nats(
-            run_id, level, message, source, extra,
-            percent=percent, status=status,
-        )
         await self._publish_realtime(run_id, run, message, level, done, progress_only, percent, status, extra)
 
     async def _publish_realtime(
@@ -281,48 +243,6 @@ class TrainingService:
         if tenant is not None:
             self._run_tenant[run_id] = tenant
         return tenant
-
-    async def _forward_training_to_nats(
-        self,
-        run_id: str,
-        level: str,
-        message: str,
-        source: str,
-        extra: dict[str, Any],
-        *,
-        percent: float | None = None,
-        status: str | None = None,
-    ) -> None:
-        """Forward one API-originated training log event to NATS. No-op when
-        the publisher is not running or the event came from the worker.
-        Never raises — logging must not take the API down."""
-        if source not in _TRAINING_API_SOURCES:
-            return
-        publisher = get_publisher()
-        if publisher is None:
-            return
-        try:
-            event = _training_nats_event_name(level, message, extra)
-            nats_level = _LEVEL_TO_NATS.get(level.lower(), "info")
-            tenant_id = await self._resolve_run_tenant(run_id)
-            metadata: dict[str, Any] = {"source": source}
-            # Progress percent (drives the frontend bar) + the run's current
-            # stage (PREPARING/TRAINING/…) + the terminal modelPath (the
-            # trained weights location) — forwarded so the Log Gateway
-            # consumer can render them without a round-trip.
-            if isinstance(percent, (int, float)):
-                metadata["percent"] = percent
-            if status:
-                metadata["status"] = status
-            if extra.get("modelPath"):
-                metadata["modelPath"] = str(extra["modelPath"])
-            ev = build_event(
-                _TRAINING_LOG_SERVICE, nats_level, event, message,
-                job_id=run_id, tenant_id=tenant_id, **metadata,
-            )
-            publisher.enqueue(ev)
-        except Exception:  # noqa: BLE001 - logging must never take the API down
-            pass
 
     # -- queries ------------------------------------------------------------
 

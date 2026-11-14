@@ -17,30 +17,27 @@ import yaml
 from fastapi.testclient import TestClient
 
 
-class _FakePublisher:
-    """Captures the ``LogEvent`` objects the API enqueues to the centralized
-    logging pipeline (NATS). The in-memory log stream was removed in plan
-    CENTRALIZED-LOGGING-PLAN.md Phase 6, so tests assert on these events
-    instead of ``training_log_history``."""
+class _FakeEvents:
+    """Captures the events the API publishes to a job's live stream, so tests
+    can assert on what a training run reported."""
 
     def __init__(self) -> None:
-        self.enqueued: list = []
+        self.published: list[dict] = []
 
-    def enqueue(self, event) -> bool:
-        self.enqueued.append(event)
-        return True
+    async def publish(self, user_id, event):
+        self.published.append(event)
+        return "0-1"
 
 
 def _captured_events(training_service, run_id: str) -> list[dict]:
-    """The captured NATS events for ``run_id``, in the same dict shape the
-    old in-memory log stream exposed (``message`` / ``percent`` / ``status`` /
-    ``sequence``) so the existing assertions read unchanged."""
-    events = [ev for ev in training_service._fake_publisher.enqueued if ev.job_id == run_id]
+    """The events published for ``run_id`` as ``message`` / ``percent`` /
+    ``status`` / ``sequence`` dicts."""
+    events = [ev for ev in training_service._fake_events.published if ev.get("attemptId") == run_id]
     return [
         {
-            "message": ev.message,
-            "percent": ev.metadata.get("percent"),
-            "status": ev.metadata.get("status"),
+            "message": ev["message"],
+            "percent": ev["data"].get("percent"),
+            "status": ev["data"].get("trainingStatus"),
             "sequence": index + 1,
         }
         for index, ev in enumerate(events)
@@ -144,15 +141,10 @@ def env(fake_container, monkeypatch):
     training_service._runs.clear()
     training_service._loaded = False
 
-    # Capture the NATS publisher so tests can assert on the events the API
-    # forwards to the centralized logging pipeline (the in-memory log stream
-    # was removed in plan CENTRALIZED-LOGGING-PLAN.md Phase 6). It is attached
-    # to the service instance so the existing 5-tuple unpack is unchanged.
-    from foundry_api.services import training_service as training_service_module
-
-    fake_publisher = _FakePublisher()
-    training_service._fake_publisher = fake_publisher
-    monkeypatch.setattr(training_service_module, "get_publisher", lambda: fake_publisher)
+    # Capture the live-stream events so tests can assert on what the API reports.
+    fake_events = _FakeEvents()
+    training_service._fake_events = fake_events
+    container.events = fake_events
 
     from foundry_api.main import app
 

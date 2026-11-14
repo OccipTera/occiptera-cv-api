@@ -78,19 +78,6 @@ def get_user_service(request: Request):
     return request.app.state.container.services["user"]
 
 
-def get_log_retrieval_service(request: Request):
-    """The historical log retrieval service (plan CENTRALIZED-LOGGING-PLAN.md).
-
-    Raises 503 when the archive repository / blob client are unavailable
-    (e.g. a degraded boot) so the caller gets a clear service-unavailable
-    rather than a KeyError.
-    """
-    service = request.app.state.container.services.get("log_retrieval")
-    if service is None:
-        raise HTTPException(status_code=503, detail="Log archive storage is unavailable")
-    return service
-
-
 __all__ = [
     "get_container",
     "get_current_user",
@@ -105,5 +92,4 @@ __all__ = [
     "get_dataset_service",
     "get_video_service",
     "get_user_service",
-    "get_log_retrieval_service",
 ]
