@@ -721,6 +721,34 @@
         "title": "StartTrainingRun",
         "type": "object"
       },
+      "TrackingModelOption": {
+        "properties": {
+          "default": {
+            "default": false,
+            "title": "Default",
+            "type": "boolean"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description"
+        ],
+        "title": "TrackingModelOption",
+        "type": "object"
+      },
       "TrackingRun": {
         "properties": {
           "currentFrame": {
@@ -1204,6 +1232,31 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/catalog/tracking-models": {
+      "get": {
+        "operationId": "catalog_trackingModels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrackingModelOption"
+                  },
+                  "title": "Response Catalog Trackingmodels",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Models available for tracking",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
     "/api/v1/catalog/training-models": {
       "get": {
         "operationId": "catalog_trainingModels",

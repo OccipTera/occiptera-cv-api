@@ -24,6 +24,7 @@ from foundry_api.dependencies import get_current_user, get_training_service
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from foundry_api.models import User
 from foundry_api.routes import training as legacy
+from foundry_api.catalog import load_catalog
 from foundry_api.services.training_service import ALLOWED_MODELS
 
 router = APIRouter(tags=["Training runs"])
@@ -163,3 +164,19 @@ async def download_model(run_id: str, request: Request, user: User = Depends(get
             operation_id="catalog_trainingModels", summary="Base models available for training")
 async def training_models(user: User = Depends(get_current_user)):
     return [{"id": m, "name": m} for m in ALLOWED_MODELS]
+
+
+class TrackingModelOption(CamelModel):
+    id: str
+    name: str
+    description: str
+    default: bool = False
+
+
+@router.get("/api/v1/catalog/tracking-models", response_model=list[TrackingModelOption],
+            operation_id="catalog_trackingModels", summary="Models available for tracking")
+async def tracking_models(user: User = Depends(get_current_user)):
+    return [
+        {"id": m.id, "name": m.name, "description": m.description, "default": m.default}
+        for m in load_catalog().tracking_models
+    ]

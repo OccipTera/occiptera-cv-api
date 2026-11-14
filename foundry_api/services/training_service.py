@@ -26,6 +26,7 @@ from foundry_api.config.container import Container
 from foundry_api.background import spawn
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.training_metrics import named_metric_value, parse_epoch_metrics
+from foundry_api.catalog import load_catalog
 from foundry_api.config.tunables import get_tunables
 from foundry_api.jsonl_tail import JsonlTail
 from foundry_api.errors import TRAINING_FAILED, classify_training_error
@@ -43,10 +44,7 @@ if not logger.handlers:
     logger.addHandler(handler)
     logger.propagate = False
 
-ALLOWED_MODELS = (
-    "yolo26n", "yolo26s", "yolo26m",
-    "yolov8n", "yolov8s", "yolov8m",
-)
+ALLOWED_MODELS = load_catalog().training_model_ids
 
 TRAINING_DEADLINE_SECONDS = get_tunables().training_deadline_seconds
 TRAINING_HEARTBEAT_SECONDS = get_tunables().training_heartbeat_seconds

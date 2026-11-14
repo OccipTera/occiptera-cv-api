@@ -1,0 +1,39 @@
+# Models the product offers. Edit this file to add or retire a model; nothing else
+# in the code lists model names. Each entry is validated when it is first read
+# (foundry_api/catalog.py), so a typo fails loudly instead of at run time.
+version: 1
+
+# SAM 2 trackers shipped in the tracking worker image (checkpoints live in
+# <SAM2 root>/checkpoints/<checkpoint>).
+tracking_models:
+  - id: base_plus
+    name: SAM2.1 Hiera Base+
+    description: Balanced accuracy/speed tracker
+    checkpoint: sam2.1_hiera_base_plus.pt
+    config: configs/sam2.1/sam2.1_hiera_b+.yaml
+    default: true
+  - id: large
+    name: SAM2.1 Hiera Large
+    description: Highest accuracy, slower
+    checkpoint: sam2.1_hiera_large.pt
+    config: configs/sam2.1/sam2.1_hiera_l.yaml
+  - id: tiny
+    name: SAM2.1 Hiera Tiny
+    description: Fastest, lower accuracy
+    checkpoint: sam2.1_hiera_tiny.pt
+    config: configs/sam2.1/sam2.1_hiera_t.yaml
+
+# YOLO base models available for fine-tuning in the training worker image.
+training_models:
+  - id: yolo26n
+    name: yolo26n
+  - id: yolo26s
+    name: yolo26s
+  - id: yolo26m
+    name: yolo26m
+  - id: yolov8n
+    name: yolov8n
+  - id: yolov8s
+    name: yolov8s
+  - id: yolov8m
+    name: yolov8m
