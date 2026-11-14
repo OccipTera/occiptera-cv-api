@@ -223,6 +223,13 @@ def test_production_refuses_docs(monkeypatch):
     monkeypatch.setenv("AUTH_CLIENT_ID", "client-1")
     monkeypatch.setenv("AUTH_REQUIRE_PRODUCTION", "true")
     monkeypatch.setenv("API_DOCS_ENABLED", "true")
+    # A production-safe storage setup, so only the docs setting is under test.
+    for var in ("AZURE_STORAGE_CONNECTION_STRING", "AZURE_BLOB_CONNECTION_STRING", "AZURE_TABLE_AUTH_MODE",
+                "AZURE_BLOB_AUTH_MODE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("AZURE_TABLE_ACCOUNT_URL", "https://cvfprod.table.core.windows.net")
+    monkeypatch.setenv("AZURE_BLOB_ACCOUNT_URL", "https://cvfprod.blob.core.windows.net")
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
     from foundry_api.config import load_settings
 
     with pytest.raises(ValueError, match="API_DOCS_ENABLED"):

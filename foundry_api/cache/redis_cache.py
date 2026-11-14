@@ -57,6 +57,8 @@ class RedisCache:
                 host=self._settings.host,
                 port=self._settings.port,
                 db=self._settings.db,
+                ssl=self._settings.ssl,
+                password=self._settings.password,
                 decode_responses=True,
                 # Small pool: the cache is a fast side-channel, not the main
                 # data path. Bounded timeouts keep a slow/dead server from

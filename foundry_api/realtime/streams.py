@@ -53,11 +53,13 @@ class RedisStreams:
         self._r = client
 
     @classmethod
-    def from_settings(cls, host: str, port: int, db: int) -> "RedisStreams":
+    def from_settings(
+        cls, host: str, port: int, db: int, *, ssl: bool = False, password: str | None = None,
+    ) -> "RedisStreams":
         import redis.asyncio as aioredis
 
         return cls(aioredis.Redis(
-            host=host, port=port, db=db, decode_responses=True, max_connections=32,
+            host=host, port=port, db=db, ssl=ssl, password=password, decode_responses=True, max_connections=32,
             socket_connect_timeout=2.0, socket_timeout=None,
         ))
 

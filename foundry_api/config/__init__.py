@@ -119,6 +119,9 @@ class CacheSettings:
     port: int
     db: int
     default_ttl_seconds: int
+    # Azure Cache for Redis only accepts TLS (port 6380) and a key.
+    ssl: bool = False
+    password: str | None = None
 
 
 @dataclass(frozen=True)
@@ -203,6 +206,36 @@ def _dispatch_mode() -> str:
     if value not in ("file", "queue"):
         raise ValueError(f"Environment variable DISPATCH_MODE must be 'file' or 'queue', got {value!r}")
     return value
+
+
+def _check_production(storage, blob, cors_origins, worker_secret: str) -> None:
+    """Refuse to start a production deployment with a development-grade setup.
+
+    Runs only when ``AUTH_REQUIRE_PRODUCTION`` is set. Every message names the
+    setting to change, so a failed start tells the operator exactly what to fix.
+    """
+    problems: list[str] = []
+    if storage.auth_mode != "managed_identity":
+        problems.append(
+            f"the Tables connection uses {storage.auth_mode!r}; production must use managed identity "
+            "(leave AZURE_STORAGE_CONNECTION_STRING unset and set AZURE_TABLE_ACCOUNT_URL to the real account)"
+        )
+    if blob.auth_mode != "managed_identity":
+        problems.append(
+            f"the Blob connection uses {blob.auth_mode!r}; production must use managed identity "
+            "(leave AZURE_BLOB_CONNECTION_STRING unset and set the real blob account URL)"
+        )
+    if not cors_origins:
+        problems.append("CORS_ORIGINS is empty; list the exact browser origins")
+    elif any(origin.strip() == "*" for origin in cors_origins):
+        problems.append("CORS_ORIGINS contains '*'; list the exact browser origins")
+    if worker_secret and len(worker_secret) < 32:
+        problems.append("WORKER_SHARED_SECRET is shorter than 32 characters")
+    if problems:
+        raise ValueError(
+            "AUTH_REQUIRE_PRODUCTION is set but this configuration is not production-safe:\n  - "
+            + "\n  - ".join(problems)
+        )
 
 
 def load_settings(path: Path | None = None) -> Settings:
@@ -362,6 +395,8 @@ def load_settings(path: Path | None = None) -> Settings:
         default_ttl_seconds=_env_int(
             "CACHE_DEFAULT_TTL_SECONDS", int(cache_cfg.get("defaultTtlSeconds", 300))
         ),
+        ssl=_env_bool("REDIS_SSL", False),
+        password=os.environ.get("REDIS_PASSWORD") or None,
     )
 
     cors_raw = _env_str("CORS_ORIGINS", "http://localhost:5173")
@@ -425,6 +460,9 @@ def load_settings(path: Path | None = None) -> Settings:
             "AUTH_REQUIRE_PRODUCTION is set but API_DOCS_ENABLED=true. "
             "Production must not publish the interactive API docs."
         )
+
+    if require_production:
+        _check_production(storage, blob, cors_origins, os.environ.get("WORKER_SHARED_SECRET", ""))
 
     return Settings(
         storage=storage,

@@ -41,6 +41,13 @@ def test_require_production_accepts_oidc(monkeypatch):
     monkeypatch.setenv("AUTH_ISSUERS", _ISSUER)
     monkeypatch.setenv("AUTH_CLIENT_ID", _CLIENT)
     monkeypatch.setenv("AUTH_REQUIRE_PRODUCTION", "true")
+    # The other production guards (managed identity, exact CORS origins) have their own tests.
+    for var in ("AZURE_STORAGE_CONNECTION_STRING", "AZURE_BLOB_CONNECTION_STRING", "AZURE_TABLE_AUTH_MODE",
+                "AZURE_BLOB_AUTH_MODE", "API_DOCS_ENABLED"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("AZURE_TABLE_ACCOUNT_URL", "https://cvfprod.table.core.windows.net")
+    monkeypatch.setenv("AZURE_BLOB_ACCOUNT_URL", "https://cvfprod.blob.core.windows.net")
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
     settings = load_settings()
     assert settings.auth.mode == "oidc"
     assert settings.auth.require_production is True

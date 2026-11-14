@@ -217,7 +217,8 @@ def build_container(
         from foundry_api.realtime.streams import RedisStreams
 
         stream_backend = RedisStreams.from_settings(
-            settings.cache.host, settings.cache.port, settings.cache.db
+            settings.cache.host, settings.cache.port, settings.cache.db,
+            ssl=settings.cache.ssl, password=settings.cache.password,
         )
     if stream_backend is not None:
         from foundry_api.config.tunables import get_tunables
