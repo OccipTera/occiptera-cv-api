@@ -14,23 +14,29 @@ The legacy routes stay until the new client ships.
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import Field
+from pydantic.alias_generators import to_camel
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.ownership import ensure_job_owner
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
+from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import (
     get_classes_service,
     get_current_user,
+    get_job_service,
     get_objects_service,
     get_quality_service,
     get_steps_service,
 )
 from foundry_api.errors import STORAGE_UNAVAILABLE
+from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.models import BoundingBox, ObjectTrack, Reanchor, User
 from foundry_api.services.job_classes_service import ClassInUseError
 
@@ -116,6 +122,125 @@ def _parse_include(raw: str | None) -> set[str]:
             f"Allowed: {', '.join(sorted(ALLOWED_INCLUDES))}.",
         )
     return wanted
+
+
+# --------------------------------------------------------------------------
+# List and create
+# --------------------------------------------------------------------------
+
+LIST_STATUSES = frozenset({"all", "draft", "completed", "progress", "failed", "cancelled"})
+
+
+class JobCard(CamelModel):
+    job_id: str
+    video_file: str | None = None
+    thumbnail_url: str | None = None
+    status: str
+    created_at: str | None = None
+    last_accessed_at: str | None = None
+    draft: bool = False
+    objects_count: int = 0
+    review: dict[str, Any] | None = None
+    live: dict[str, Any] | None = None
+
+
+class JobList(CamelModel):
+    items: list[JobCard]
+    next_cursor: str | None = None
+    total: int
+    stats: dict[str, int] | None = None
+
+
+class CreateJob(StrictRequest):
+    classes: list[ClassIn] = Field(default_factory=list, max_length=MAX_CLASSES)
+
+
+def _encode_cursor(page: int) -> str:
+    return base64.urlsafe_b64encode(json.dumps({"p": page}).encode()).decode()
+
+
+def _decode_cursor(cursor: str | None) -> int:
+    if not cursor:
+        return 1
+    try:
+        page = int(json.loads(base64.urlsafe_b64decode(cursor.encode()))["p"])
+    except Exception as exc:  # noqa: BLE001 - any malformed cursor is the caller's error
+        raise HTTPException(status_code=400, detail="Invalid cursor.") from exc
+    if page < 1:
+        raise HTTPException(status_code=400, detail="Invalid cursor.")
+    return page
+
+
+@router.get(
+    "",
+    response_model=JobList,
+    response_model_exclude_none=True,
+    operation_id="jobs_list",
+    summary="List your jobs, most recently opened first",
+)
+async def list_jobs(
+    request: Request,
+    status: Annotated[str, Query(description="all, draft, completed, progress, failed or cancelled")] = "all",
+    search: Annotated[str, Query(max_length=100)] = "",
+    limit: Annotated[int | None, Query(ge=1)] = None,
+    cursor: str | None = None,
+    user: User = Depends(get_current_user),
+) -> JobList:
+    """Cards for the Home and All-jobs lists, with live progress for running
+    jobs and the account totals. Pass the returned ``nextCursor`` to continue."""
+    if status not in LIST_STATUSES:
+        raise HTTPException(status_code=400, detail=f"status must be one of: {', '.join(sorted(LIST_STATUSES))}.")
+    t = get_tunables()
+    limit = min(limit or t.jobs_page_default, t.jobs_page_max)
+    page = _decode_cursor(cursor)
+    job_service = get_job_service(request)
+    jobs, total = await job_service.list_jobs_paged(
+        page=page, limit=limit, status=status, search=search, user_id=user.user_id
+    )
+    active = [j.job_id for j in jobs if not j.draft and j.status in ACTIVE_JOB_STATUSES]
+    events = request.app.state.container.events
+    snapshots = await events.progress_snapshots(active) if (active and events is not None) else {}
+    items = []
+    for job in jobs:
+        card = job.to_summary_dict()
+        if job.job_id in active:
+            snap = snapshots.get(job.job_id, {})
+            card["live"] = {
+                "percent": float(snap.get("percent", job.progress)),
+                "stage": snap.get("stage") or ("queued" if job.status.value == "QUEUED" else "tracking"),
+                "currentFrame": job.current_frame,
+                "totalFrames": job.total_frames,
+            }
+        items.append(JobCard(**{to_camel(k): v for k, v in card.items()}))
+    stats = await job_service.get_stats(user_id=user.user_id) if page == 1 else None
+    return JobList(
+        items=items, total=total, stats=stats,
+        next_cursor=_encode_cursor(page + 1) if page * limit < total else None,
+    )
+
+
+@router.post(
+    "",
+    status_code=201,
+    response_model=JobCard,
+    operation_id="jobs_create",
+    summary="Create a draft job",
+)
+async def create_job(
+    body: CreateJob, request: Request, response: Response,
+    user: User = Depends(get_current_user),
+) -> JobCard:
+    """Creates an empty draft owned by you, with the given classes, in one call
+    (instead of reserving an id, saving the draft and adding each class)."""
+    container = request.app.state.container
+    job_id = str(await asyncio.to_thread(container.counter_repo.allocate, "job_id", get_tunables().first_job_id))
+    job = await get_job_service(request).upsert_job(job_id, draft=True, user_id=user.user_id)
+    classes = get_classes_service(request)
+    for item in body.classes:
+        await classes.create(job_id, item.model_dump(exclude_none=True))
+    response.headers["Location"] = f"/api/v1/jobs/{job_id}"
+    card = job.to_summary_dict()
+    return JobCard(**{to_camel(k): v for k, v in card.items()})
 
 
 @router.get(
