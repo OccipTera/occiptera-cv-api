@@ -209,3 +209,61 @@ def test_review_frame_and_reanchor(api, fake_container):
     body = got.json()
     body["operationId"] = "<operationId>"
     _check("reanchor-status.json", body)
+
+
+def test_job_logs_and_stream(fake_container):
+    """A page of history and the SSE frames of the same events, as the terminal reads them."""
+    import asyncio
+    import dataclasses
+
+    from foundry_api.auth.service import USER_ID_BASE
+    from foundry_api.main import app
+    from foundry_api.realtime.hub import RealtimeHub, stream_events
+    from foundry_api.realtime.publisher import EventPublisher, job_events_key
+    from foundry_api.realtime.streams import InMemoryStreams
+
+    backend = InMemoryStreams()
+    fake_container.events = EventPublisher(backend)
+    fake_container.realtime_hub = RealtimeHub(backend)
+    _seed_trackable(fake_container, "1005")
+    events = [
+        {"jobId": "1005", "ts": "2026-11-14T10:00:00+00:00", "scope": "tracking", "type": "log", "level": "info",
+         "event": "tracking.started", "message": "Worker process starting", "attemptId": "A1"},
+        {"jobId": "1005", "ts": "2026-11-14T10:00:05+00:00", "scope": "tracking", "type": "progress", "level": "info",
+         "event": "tracking.progress", "message": "Progress: 30/300 frames (10%).", "attemptId": "A1",
+         "data": {"percent": 10.0, "currentFrame": 30, "totalFrames": 300, "stage": "tracking"}},
+        {"jobId": "1005", "ts": "2026-11-14T10:00:09+00:00", "scope": "tracking", "type": "log", "level": "error",
+         "event": "tracking.output", "message": "Frame 40: object 1 empty", "attemptId": "A1"},
+    ]
+    for event in events:
+        asyncio.run(fake_container.events.publish(USER_ID_BASE, event))
+
+    def stable(text: str) -> str:
+        import re
+
+        ids = {}
+        def swap(match):
+            return ids.setdefault(match.group(0), f"{1700000000000 + len(ids)}-0")
+        return re.sub(r"\b\d{13}-\d+\b", swap, text)
+
+    with TestClient(__import__("foundry_api.main", fromlist=["app"]).app) as client:
+        page = client.get("/api/v1/jobs/1005/logs", params={"limit": 50})
+        assert page.status_code == 200, page.text
+        _check("job-logs.json", json.loads(stable(json.dumps(page.json()))))
+
+    async def frames():
+        out = []
+        gen = stream_events(
+            fake_container.realtime_hub, backend, job_events_key(fake_container.events.key_prefix, "1005"), "0-0",
+            catchup_max=100, heartbeat_seconds=60, expires_at=None,
+        )
+        async for frame in gen:
+            if frame.startswith(":"):
+                continue
+            out.append(frame)
+            if len(out) == 3:
+                break
+        await gen.aclose()
+        return out
+
+    _check("job-events-stream.json", json.loads(stable(json.dumps(asyncio.run(frames())))))
