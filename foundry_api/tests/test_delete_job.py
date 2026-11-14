@@ -1,7 +1,7 @@
 """Regression tests for ``DELETE /tracking/jobs/{job_id}``.
 
 Covers that deleting a job removes the table record, the uploaded video blob,
-the per-job dataset dir, and the worker files, and that the table no longer
+the per-job dataset dir, and that the table no longer
 contains the job. The video lives in the ``videos`` blob container (a
 FakeBlobClient in these tests); the delete route removes the blob + staged
 copy and reports any orphaned artifacts.
@@ -11,8 +11,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 
-def _seed_job(container, upload_root, worker_dir, job_id="1001", **kwargs):
-    """Seed a job row + a video blob + on-disk dataset/worker files for a delete test."""
+def _seed_job(container, upload_root, job_id="1001", **kwargs):
+    """Seed a job row + a video blob + on-disk dataset for a delete test."""
     from foundry_api.blob import keys
     from foundry_api.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
@@ -41,29 +41,24 @@ def _seed_job(container, upload_root, worker_dir, job_id="1001", **kwargs):
     defaults.update(kwargs)
     job = TrackingJob(**defaults)
     container.job_repo.upsert(entities.job_to_entity(job))
-
-    # Seed the worker files the route must clean up.
-    (worker_dir / f"{job_id}.job.json").write_text("{}", encoding="utf-8")
-    (worker_dir / f"{job_id}.log.jsonl").write_text("", encoding="utf-8")
     return video_file, dataset
 
 
 @pytest.fixture()
 def env(fake_container):
-    """Yield (TestClient, container, upload_root, worker_dir)."""
+    """Yield (TestClient, container, upload_root)."""
     from pathlib import Path
 
     from foundry_api.main import app
 
     upload_root = Path(fake_container.settings.upload_dir)
-    worker_dir = Path(fake_container.settings.tracking_jobs_dir)
     with TestClient(app) as client:
-        yield client, fake_container, upload_root, worker_dir
+        yield client, fake_container, upload_root
 
 
-def test_delete_job_removes_record_video_dataset_and_worker_files(env):
-    client, container, upload_root, worker_dir = env
-    video_name, dataset = _seed_job(container, upload_root, worker_dir)
+def test_delete_job_removes_record_video_and_dataset(env):
+    client, container, upload_root = env
+    video_name, dataset = _seed_job(container, upload_root)
 
     resp = client.delete("/tracking/jobs/1001")
     assert resp.status_code == 200
@@ -84,10 +79,6 @@ def test_delete_job_removes_record_video_dataset_and_worker_files(env):
     # Dataset dir was removed.
     assert not dataset.exists()
 
-    # Worker files were removed (the stop marker is created then cleaned up).
-    assert not (worker_dir / "1001.job.json").exists()
-    assert not (worker_dir / "1001.log.jsonl").exists()
-    assert not (worker_dir / "1001.stop").exists()
 
 
 def test_delete_job_removes_active_and_removed_videos(env):
@@ -97,7 +88,7 @@ def test_delete_job_removes_active_and_removed_videos(env):
     the job must clean up both the active video and the removed ones (the whole
     ``videos/{job_id}/`` prefix), not just the active one.
     """
-    client, container, upload_root, worker_dir = env
+    client, container, upload_root = env
     from foundry_api.blob import keys
     from foundry_api.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
@@ -139,14 +130,14 @@ def test_delete_job_removes_active_and_removed_videos(env):
 
 
 def test_delete_missing_job_raises_404(env):
-    client, _, _, _ = env
+    client, _, _ = env
     resp = client.delete("/tracking/jobs/9999")
     assert resp.status_code == 404
 
 
 def test_delete_job_cascades_object_class_and_steps_rows(env):
     """Deleting a job removes its JobObjects / JobClasses / JobSteps rows."""
-    client, container, _, _ = env
+    client, container, _ = env
     from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 

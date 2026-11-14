@@ -4,8 +4,7 @@ FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/opt \
-    UPLOAD_DIR=/data/uploads \
-    TRACKING_JOBS_DIR=/data/jobs
+    UPLOAD_DIR=/data/uploads
 
 # Run as an unprivileged user; /data is the only writable location.
 RUN useradd --uid 10001 --create-home app \

@@ -2,8 +2,8 @@
 
 Run state lives in the ``trainingruns`` table (one row per run) — this
 replaces the in-memory ``training_runs`` dict + ``runs.json`` mirror. The
-job -> training linkage lives in ``jobtraining``. The worker **file contract**
-(``/opt/tracking_jobs/{run_id}.train.json`` etc.) is unchanged.
+job -> training linkage lives in ``jobtraining``. Runs are
+dispatched through the durable queue (plan 03); progress arrives via the run listener.
 
 Percent-only ticks are NOT persisted (same rule as the old ``runs.json``):
 only status transitions + a throttled percent are written, so a long run does
@@ -13,11 +13,8 @@ not hammer the table.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-import re
 import uuid
-from asyncio import run_coroutine_threadsafe
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -25,11 +22,8 @@ from typing import Any
 from foundry_api.config.container import Container
 from foundry_api.background import spawn
 from foundry_api.dispatch.messages import JobKind
-from foundry_api.training_metrics import named_metric_value, parse_epoch_metrics
 from foundry_api.catalog import load_catalog
-from foundry_api.config.tunables import get_tunables
-from foundry_api.jsonl_tail import JsonlTail
-from foundry_api.errors import TRAINING_FAILED, classify_training_error
+from foundry_api.errors import TRAINING_FAILED
 from foundry_api.exclusions import load_exclusions
 from foundry_api.overrides import load_box_overrides
 from foundry_api.services import training_prep
@@ -46,17 +40,12 @@ if not logger.handlers:
 
 ALLOWED_MODELS = load_catalog().training_model_ids
 
-TRAINING_DEADLINE_SECONDS = get_tunables().training_deadline_seconds
-TRAINING_HEARTBEAT_SECONDS = get_tunables().training_heartbeat_seconds
 TRAINING_TERMINAL_STATUSES = {"COMPLETED", "FAILED", "CANCELLED"}
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-# Re-exported under the old names (tests and callers import them from here).
-_parse_epoch_metrics = parse_epoch_metrics
-_named_metric_value = named_metric_value
 
 
 class _TrainingRunListener:
@@ -356,11 +345,8 @@ class TrainingService:
         if status in {"CANCELLING", "CANCELLED"}:
             return status.lower()
         await self._update_run(run_id, status="CANCELLING", error="Training stopped by user.")
-        worker_dir = Path(self._c.settings.tracking_jobs_dir)
-        worker_dir.mkdir(parents=True, exist_ok=True)
-        (worker_dir / f"{run_id}.stop").touch()
         runs = self._c.services.get("runs")
-        if runs is not None and self._queue_dispatch_enabled():
+        if runs is not None:
             from foundry_api.dispatch.service import RunConflict, RunNotFound
 
             try:
@@ -429,9 +415,6 @@ class TrainingService:
         )
 
     # -- durable dispatch (plan 03) -------------------------------------------------
-
-    def _queue_dispatch_enabled(self) -> bool:
-        return self._c.settings.dispatch_mode == "queue" and self._c.services.get("runs") is not None
 
     def register_run_listener(self) -> None:
         runs = self._c.services.get("runs")
@@ -546,12 +529,6 @@ class TrainingService:
         """Background task: prepare the local dataset, dispatch to the GPU worker, stream."""
 
         data_dir = self._export_dest_dir(run_id)
-        request_file = Path(self._c.settings.tracking_jobs_dir) / f"{run_id}.train.json"
-        result_file = Path(self._c.settings.tracking_jobs_dir) / f"{run_id}.result.json"
-        log_file = Path(self._c.settings.tracking_jobs_dir) / f"{run_id}.log.jsonl"
-        stop_file = Path(self._c.settings.tracking_jobs_dir) / f"{run_id}.stop"
-
-        loop = asyncio.get_running_loop()
         try:
             await self._update_run(run_id, status="PREPARING", percent=0.0)
             await self.publish_log(run_id, f"Preparing local dataset for job {job_id}…")
@@ -561,29 +538,9 @@ class TrainingService:
                 raise RuntimeError(f"Job {job_id} has no dataset to train on")
 
             job = self._jobs.get_live(job_id)
-            queue_mode = self._queue_dispatch_enabled()
-            # The source video is job-anchored in blob (``videos/{job_id}/{video_file}``).
-            video_path: Path | None = None
-            source_video: dict[str, Any] | None = None
-            if queue_mode:
-                # The training worker downloads the video and rebuilds the images;
-                # the API only checks it exists and records which version to use.
-                source_video = await self._source_video_ref(job_id, job)
-            else:
-                # Legacy shared-volume dispatch: stage a local copy for the rebuild here.
-                if job is not None and job.video_file and self._c.staging is not None:
-                    try:
-                        video_path = await asyncio.to_thread(
-                            self._c.staging.stage_video, job_id, job.video_file
-                        )
-                    except (FileNotFoundError, Exception) as exc:  # noqa: BLE001
-                        logger.warning("Could not stage source video for job %s: %s", job_id, exc)
-                        video_path = None
-                if video_path is None or not video_path.is_file():
-                    raise RuntimeError(
-                        f"The local source video for job {job_id} is no longer available. "
-                        "Training requires the source video to rebuild the training images."
-                    )
+            # The training worker downloads the video and rebuilds the images;
+            # the API only checks it exists and records which version to use.
+            source_video = await self._source_video_ref(job_id, job)
 
             PREP_LABELS_PERCENT = 5.0
             PREP_EXTRACT_END_PERCENT = 95.0
@@ -592,16 +549,6 @@ class TrainingService:
                 percent = round(min(1.0, max(0.0, fraction)) * PREP_EXTRACT_END_PERCENT, 2)
                 await self._update_run(run_id, percent=percent, persist=False)
                 await self.publish_log(run_id, "", progress_only=True)
-
-            def on_extract_progress(frames_done: int, total_frames: int) -> None:
-                fraction = (
-                    PREP_LABELS_PERCENT
-                    + (frames_done / max(1, total_frames))
-                    * (PREP_EXTRACT_END_PERCENT - PREP_LABELS_PERCENT)
-                ) / 100.0
-                if frames_done >= total_frames:
-                    return run_coroutine_threadsafe(set_preparing_percent(fraction), loop)
-                loop.call_soon_threadsafe(loop.create_task, set_preparing_percent(fraction))
 
             data_dir.mkdir(parents=True, exist_ok=True)
             label_count, kept_frames = await asyncio.to_thread(
@@ -617,52 +564,20 @@ class TrainingService:
                 run_id, f"Copied {label_count} YOLO label files (review overrides applied)."
             )
             await set_preparing_percent(PREP_LABELS_PERCENT / 100.0)
-            training_yaml = await asyncio.to_thread(
+            await asyncio.to_thread(
                 training_prep.write_training_data_yaml, data_dir, dataset_dir
             )
             await self.publish_log(run_id, "Wrote data.yaml for the local dataset.")
 
             if self._run_cancel_requested(run_id):
-                stop_file.unlink(missing_ok=True)
                 await self._finish_cancelled_run(run_id)
                 return
 
-            if queue_mode:
-                await self.publish_log(
-                    run_id,
-                    f"Prepared {label_count} labelled frames; the training worker will rebuild the "
-                    "images from the source video and create the train/validation split.",
-                )
-            else:
-                await self.publish_log(
-                    run_id,
-                    f"Rebuilding training images from the locally stored source video "
-                    f"({len(kept_frames)} annotated frames)…",
-                )
-                image_count, last_extract_tick = await asyncio.to_thread(
-                    training_prep.materialize_training_images, data_dir, video_path, on_extract_progress
-                )
-                if last_extract_tick is not None:
-                    await asyncio.wrap_future(last_extract_tick)
-                await self.publish_log(run_id, f"Prepared {image_count} local training images.")
-                await self.publish_log(run_id, "Creating the train/validation split…")
-                validation_count, independent_validation = await asyncio.to_thread(
-                    training_prep.ensure_train_val_split, data_dir, training_yaml
-                )
-                await set_preparing_percent(1.0)
-                if independent_validation:
-                    await self.publish_log(
-                        run_id,
-                        f"Created a deterministic train/validation split "
-                        f"({image_count - validation_count} train, {validation_count} validation images).",
-                    )
-                else:
-                    await self.publish_log(
-                        run_id,
-                        "Only one labeled image is available; using it for both training and validation. "
-                        "Validation metrics will not indicate generalization.",
-                        "warn",
-                    )
+            await self.publish_log(
+                run_id,
+                f"Prepared {label_count} labelled frames; the training worker will rebuild the "
+                "images from the source video and create the train/validation split.",
+            )
 
             data_size = await asyncio.to_thread(
                 lambda: sum(f.stat().st_size for f in data_dir.rglob("*") if f.is_file())
@@ -684,10 +599,7 @@ class TrainingService:
             )
             self._delete_export_dir(run_id)
 
-            worker_dir = Path(self._c.settings.tracking_jobs_dir)
-            worker_dir.mkdir(parents=True, exist_ok=True)
             if self._run_cancel_requested(run_id):
-                stop_file.unlink(missing_ok=True)
                 await self._finish_cancelled_run(run_id)
                 return
             # Owning user of the parent job (plan §3.1); the training worker
@@ -706,109 +618,25 @@ class TrainingService:
                 "batchSize": batch_size,
                 "imgsz": image_size,
             }
-            if source_video is not None:
-                request_payload["source_video"] = source_video
-            if self._queue_dispatch_enabled():
-                # Durable dispatch (plan 03): enqueue and return. Progress,
-                # completion and failure arrive via the run listener below.
-                await self._update_run(run_id, status="TRAINING", percent=0.0)
-                await self.publish_log(
-                    run_id,
-                    f"Queued DETECT training run with base model '{model_id}' "
-                    f"({epochs} epochs, batch {batch_size}).",
-                )
-                await self._c.services["runs"].start_run(
-                    job_id, JobKind.TRAINING_RUN, job.user_id if job is not None else 0,
-                    request_payload, attempt_id=run_id,
-                )
-                return
-
-            training_prep.write_json_atomically(request_file, request_payload)
+            request_payload["source_video"] = source_video
+            runs = self._c.services.get("runs")
+            if runs is None:
+                raise RuntimeError("Work dispatch is not configured")
+            # Durable dispatch (plan 03): enqueue and return. Progress, completion
+            # and failure arrive via the run listener.
             await self._update_run(run_id, status="TRAINING", percent=0.0)
             await self.publish_log(
                 run_id,
                 f"Queued DETECT training run with base model '{model_id}' "
                 f"({epochs} epochs, batch {batch_size}).",
             )
-
-            published_log_lines = 0
-            last_progress_emit = 0.0
-            training_started_at = loop.time()
-            next_heartbeat_at = training_started_at + TRAINING_HEARTBEAT_SECONDS
-            last_worker_message = "training worker has not reported a new phase yet"
-
-            log_tail = JsonlTail(log_file)
-
-            async def publish_worker_logs() -> None:
-                nonlocal last_worker_message, published_log_lines, last_progress_emit
-                new_lines = log_tail.read_new_lines()
-                published_log_lines += len(new_lines)
-                for raw in new_lines:
-                    try:
-                        entry = json.loads(raw)
-                    except json.JSONDecodeError:
-                        continue
-                    percent = entry.get("percent")
-                    if isinstance(percent, (int, float)):
-                        await self._update_run(run_id, percent=float(percent), persist=False)
-                        now = asyncio.get_running_loop().time()
-                        if now - last_progress_emit > 0.5:
-                            await self.publish_log(run_id, "", progress_only=True)
-                            last_progress_emit = now
-                    if entry.get("curated") is not True:
-                        continue
-                    message = str(entry.get("message", "")).strip()
-                    if not message:
-                        continue
-                    last_worker_message = message
-                    epoch_metrics = _parse_epoch_metrics(message)
-                    if epoch_metrics is not None:
-                        metrics = self._runs.setdefault(run_id, {}).setdefault("metrics", [])
-                        if not metrics or metrics[-1].get("epoch") != epoch_metrics["epoch"]:
-                            metrics.append(epoch_metrics)
-                    # The worker poller already publishes the curated
-                    # training.* events to NATS (plan §3.6); re-forwarding
-                    # them here would duplicate every worker line. We only
-                    # track progress, epoch metrics, and the heartbeat text.
-
-            deadline = training_started_at + TRAINING_DEADLINE_SECONDS
-            while not result_file.is_file():
-                await publish_worker_logs()
-                now = loop.time()
-                if now >= deadline:
-                    raise RuntimeError("Training service timed out")
-                if now >= next_heartbeat_at:
-                    elapsed_seconds = int(now - training_started_at)
-                    await self.publish_log(
-                        run_id,
-                        f"Training worker is still running ({elapsed_seconds // 60}m "
-                        f"{elapsed_seconds % 60}s elapsed); latest worker update: "
-                        f"{last_worker_message}",
-                    )
-                    next_heartbeat_at = now + TRAINING_HEARTBEAT_SECONDS
-                await asyncio.sleep(0.5)
-            await publish_worker_logs()
-
-            worker_result = json.loads(result_file.read_text(encoding="utf-8"))
-            result_file.unlink(missing_ok=True)
-            request_file.unlink(missing_ok=True)
-
-            if self._run_cancel_requested(run_id) or worker_result.get("status") == "cancelled":
-                await self._finish_cancelled_run(run_id)
-            elif worker_result.get("status") == "completed" or worker_result.get("returncode") == 0:
-                await self._finalize_completed(
-                    run_id, job_id, worker_result.get("modelPath"), worker_result.get("metrics")
-                )
-            else:
-                # The worker's raw error stays in server logs only.
-                raw_error = worker_result.get("error") or "Training worker failed"
-                logger.error("Training run %s failed in worker: %s", run_id, raw_error)
-                await self._finalize_failed(run_id, classify_training_error(raw_error))
-        except Exception as exc:  # noqa: BLE001
+            await runs.start_run(
+                job_id, JobKind.TRAINING_RUN, job.user_id if job is not None else 0,
+                request_payload, attempt_id=run_id,
+            )
+        except Exception:  # noqa: BLE001
             if self._run_cancel_requested(run_id):
                 logger.info("Training run %s cancelled while processing", run_id)
-                if not request_file.is_file():
-                    stop_file.unlink(missing_ok=True)
                 await self._finish_cancelled_run(run_id)
                 return
             logger.exception("Training run %s failed", run_id)

@@ -1,8 +1,7 @@
 """Training routes (thin): validate -> service -> response.
 
 Run state lives in the ``trainingruns`` table (via ``TrainingService``). The
-worker file contract (``/opt/tracking_jobs/{run_id}.train.json`` etc.) is
-unchanged. The WebSocket message shape mirrors the tracking stream so the
+runs are dispatched through the durable queue. The WebSocket message shape mirrors the tracking stream so the
 client's existing log-stream handling works unchanged.
 """
 
@@ -118,13 +117,14 @@ async def start_training(
     (owner of the job only)."""
     await ensure_job_owner(user, payload.jobId, request)
     runs = request.app.state.container.services.get("runs")
-    if runs is not None and request.app.state.container.settings.dispatch_mode == "queue":
-        from foundry_api.dispatch.service import RunLimitReached
+    if runs is None:
+        raise HTTPException(status_code=503, detail="Work dispatch is not configured.")
+    from foundry_api.dispatch.service import RunLimitReached
 
-        try:
-            await runs.ensure_capacity(user.user_id)
-        except RunLimitReached as exc:
-            raise HTTPException(status_code=429, detail=str(exc)) from exc
+    try:
+        await runs.ensure_capacity(user.user_id)
+    except RunLimitReached as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     training_service = get_training_service(request)
     try:
         run_id = await training_service.start_training(

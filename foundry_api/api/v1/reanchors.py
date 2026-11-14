@@ -71,8 +71,6 @@ async def start_reanchor(
         raise HTTPException(status_code=404, detail="Job not found.")
     except ValueError as exc:
         reason = str(exc)
-        if reason == "batch-needs-queue":
-            raise HTTPException(status_code=400, detail="Re-anchoring several objects at once needs queue dispatch.")
         if reason == "duplicate-object":
             raise HTTPException(status_code=422, detail="Each object can appear only once per operation.")
         raise HTTPException(status_code=400, detail="Invalid re-anchor request.")

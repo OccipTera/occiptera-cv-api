@@ -6,7 +6,6 @@ through fake Blob Storage; local files are disposable staging only.
 """
 
 import json
-import signal
 import sys
 import time
 from pathlib import Path
@@ -106,12 +105,11 @@ def _make_dataset(container, upload_root: Path, job_id: str, with_overrides: boo
 def env(fake_container, monkeypatch):
     """Wire the app to the fake container and stub the cv2 image extraction.
 
-    Yields ``(client, calls, training_service, upload_root, jobs_dir)``.
+    Yields ``(client, calls, training_service, upload_root, runs)``.
     """
     container = fake_container
     training_service = container.services["training"]
     upload_root = Path(container.settings.upload_dir)
-    jobs_dir = Path(container.settings.tracking_jobs_dir)
 
     from foundry_api.services import training_prep
 
@@ -149,7 +147,7 @@ def env(fake_container, monkeypatch):
     from foundry_api.main import app
 
     with TestClient(app) as client:
-        yield client, calls, training_service, upload_root, jobs_dir
+        yield client, calls, training_service, upload_root, container.services["runs"]
 
 
 def _seed_job(container, upload_root: Path, job_id: str, video: Path):
@@ -198,22 +196,6 @@ def _wait_status(training_service, run_id, timeout=10.0, terminal=("COMPLETED", 
             return status
         time.sleep(0.05)
     return status
-
-
-def _start_run_and_wait_for_request(client, jobs_dir, job_id="job-1", model_id="yolov8n"):
-    """Start a run and block until the request file is written. Returns run_id."""
-    res = client.post(
-        "/training/start",
-        json={"jobId": job_id, "modelId": model_id},
-    )
-    assert res.status_code == 202
-    run_id = res.json()["runId"]
-    deadline = time.time() + 10.0
-    request_file = jobs_dir / f"{run_id}.train.json"
-    while not request_file.is_file() and time.time() < deadline:
-        time.sleep(0.05)
-    assert request_file.is_file()
-    return run_id
 
 
 # ---------------------------------------------------------------------------
@@ -318,7 +300,7 @@ def test_list_training_runs_empty(env):
 
 
 def test_list_training_runs_reports_started_run(env, tmp_path):
-    client, _, training_service, upload_root, jobs_dir = env
+    client, _, training_service, upload_root, _ = env
     video = tmp_path / "v.mp4"
     video.write_bytes(b"fake video")
     _make_dataset(client.app.state.container, upload_root, "job-1")
@@ -341,17 +323,77 @@ def test_list_training_runs_reports_started_run(env, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Run lifecycle
+# Run lifecycle (queue dispatch): the API prepares labels and queues a request;
+# these tests play the worker through the run service.
 # ---------------------------------------------------------------------------
+
+
+def _find_run(runs, run_id, job_id="job-1"):
+    import asyncio
+
+    return next((r for r in asyncio.run(runs.list_for_job(job_id)) if r.attempt_id == run_id), None)
+
+
+def _wait_queued(runs, run_id, job_id="job-1", timeout=10.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        found = _find_run(runs, run_id, job_id)
+        if found is not None:
+            return found
+        time.sleep(0.05)
+    raise AssertionError("the run was never queued")
+
+
+def _start_run_and_wait_for_request(client, runs, job_id="job-1", model_id="yolov8n", **extra):
+    """Start a run and block until the request is queued. Returns run_id."""
+    res = client.post("/training/start", json={"jobId": job_id, "modelId": model_id, **extra})
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    _wait_queued(runs, run_id, job_id)
+    return run_id
+
+
+def _worker_claim(runs, run_id, job_id="job-1"):
+    import asyncio
+
+    asyncio.run(runs.claim(job_id, run_id, "w1", 1))
+    asyncio.run(runs.heartbeat(job_id, run_id, "w1", stage="training", progress=0.0))
+
+
+def _worker_progress(runs, run_id, progress, metrics=None, job_id="job-1"):
+    import asyncio
+
+    asyncio.run(runs.heartbeat(
+        job_id, run_id, "w1", stage="training", progress=progress,
+        details={"metrics": metrics} if metrics is not None else None,
+    ))
+
+
+def _worker_complete(runs, run_id, model_path, metrics=None, job_id="job-1"):
+    import asyncio
+
+    result = {"modelPath": model_path}
+    if metrics is not None:
+        result["metrics_final"] = metrics
+    asyncio.run(runs.complete(job_id, run_id, "w1", result))
+
+
+def _seed(env, tmp_path, with_overrides=False):
+    client, _calls, _service, upload_root, runs = env
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"fake video")
+    container = client.app.state.container
+    _make_dataset(container, upload_root, "job-1", with_overrides=with_overrides)
+    _seed_job(container, upload_root, "job-1", video)
+    return client, container, runs
 
 
 @pytest.mark.parametrize("model_id", ["yolov8n", "yolo26n"])
 def test_start_dispatches_and_completes_with_cleanup(env, model_id, tmp_path):
-    client, calls, training_service, upload_root, jobs_dir = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1")
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
+    import asyncio
+
+    _, _, training_service, upload_root, _ = env
+    client, container, runs = _seed(env, tmp_path)
 
     res = client.post(
         "/training/start",
@@ -361,102 +403,56 @@ def test_start_dispatches_and_completes_with_cleanup(env, model_id, tmp_path):
     run_id = res.json()["runId"]
     assert res.json()["status"] == "PREPARING"
 
-    # The dataset should have been prepared and the request file written.
-    deadline = time.time() + 10.0
-    request_file = jobs_dir / f"{run_id}.train.json"
-    while not request_file.is_file() and time.time() < deadline:
-        time.sleep(0.05)
-    assert request_file.is_file(), "request file was not written"
-    payload = json.loads(request_file.read_text())
+    queued = _wait_queued(runs, run_id)
+    payload = asyncio.run(runs.read_request(queued))
     assert payload["modelId"] == model_id
     assert payload["epochs"] == 3
     assert payload["batchSize"] == 8
     assert payload["imgsz"] == 960
     assert payload["run_id"] == run_id
     assert payload["task"] == "detect"
-    # The training service stages the video from blob storage before
-    # materializing images, so the path is the staging copy, not the
-    # original upload.
-    staged = upload_root / "staging" / "videos" / "job-1" / video.name
-    assert calls["materialized_video"] == str(staged)
+    # The worker rebuilds the images from this exact video version; the API never decodes it.
+    assert payload["source_video"]["key"].endswith("v.mp4")
+    assert payload["source_video"]["etag"]
 
-    # The prepared training dataset is published to Blob, not retained locally.
-    data_dir = _stage_training_input(
-        client.app.state.container, run_id, tmp_path / "prepared-data"
-    )
+    # The prepared labels are published to Blob, not retained locally.
+    data_dir = _stage_training_input(container, run_id, tmp_path / "prepared-data")
     assert (data_dir / "data.yaml").is_file()
     dataset_config = yaml.safe_load((data_dir / "data.yaml").read_text())
-    assert dataset_config["train"] == "images/train"
-    assert dataset_config["val"] == "images/val"
     assert dataset_config["nc"] == 2
     assert dataset_config["names"] == {0: "cord", 1: "clip"}
-    # Deterministic split (seed 42, 2 frames): frame 0 -> train, frame 1 -> val.
-    assert (data_dir / "images" / "train" / "000000.jpg").is_file()
-    assert (data_dir / "labels" / "train" / "000000.txt").is_file()
-    assert (data_dir / "labels" / "val" / "000001.txt").is_file()
+    assert sorted(p.name for p in (data_dir / "labels").rglob("*.txt")) == ["000000.txt", "000001.txt"]
+    assert not list((data_dir / "images").rglob("*.jpg"))
 
-    # Simulate the GPU worker finishing successfully.
-    result_file = jobs_dir / f"{run_id}.result.json"
+    # The worker finishes successfully.
     from foundry_api.blob import keys
 
-    model_path = (
-        f"blob://{client.app.state.container.settings.blob.training_container}/"
-        f"{keys.training_key(run_id, 'models/best.pt')}"
-    )
-    result_file.write_text(json.dumps({
-        "status": "completed",
-        "returncode": 0,
-        "modelPath": model_path,
-    }))
+    model_path = f"blob://{container.settings.blob.training_container}/{keys.training_key(run_id, 'models/best.pt')}"
+    _worker_claim(runs, run_id)
+    _worker_complete(runs, run_id, model_path)
 
     status = _wait_status(training_service, run_id)
     assert status["status"] == "COMPLETED", status
     assert status["modelPath"] == model_path
-    sequences = [
-        entry["sequence"]
-        for entry in _captured_events(training_service, run_id)
-    ]
+    sequences = [entry["sequence"] for entry in _captured_events(training_service, run_id)]
     assert sequences == list(range(1, len(sequences) + 1))
     # Prepared input is only retained in Blob; API scratch is removed.
-    data_dir = upload_root / "training" / run_id / "data"
-    deadline = time.time() + 10.0
-    while data_dir.exists() and time.time() < deadline:
-        time.sleep(0.05)
-    assert not data_dir.exists(), "export dir was not cleaned up"
-    # The request file is consumed.
-    assert not request_file.exists()
+    assert not (upload_root / "training" / run_id / "data").exists(), "export dir was not cleaned up"
 
 
 def test_preparing_phase_reports_progress_and_phase_lines(env, tmp_path):
     """PREPARING must advance the percent bar and log each phase, so the
     client is not stuck at 0% before the GPU worker starts."""
-    client, _, training_service, upload_root, jobs_dir = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1")
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
+    _, _, training_service, _, _ = env
+    client, _, runs = _seed(env, tmp_path)
 
-    res = client.post("/training/start", json={"jobId": "job-1", "modelId": "yolov8n"})
-    run_id = res.json()["runId"]
+    run_id = _start_run_and_wait_for_request(client, runs)
 
-    # Wait until prep is done and the run has moved to TRAINING (the percent
-    # resets to 0 at that point, so we can't assert the PREPARING percent
-    # after the fact — the phase log lines are the durable evidence).
-    deadline = time.time() + 10.0
-    while (
-        training_service._runs.get(run_id, {}).get("status") != "TRAINING"
-        and time.time() < deadline
-    ):
-        time.sleep(0.05)
-    assert training_service._runs[run_id]["status"] == "TRAINING"
-
-    # The PREPARING phase logged every step, so the client terminal/bar is not
-    # silent before the GPU worker starts.
     messages = [e.get("message", "") for e in _captured_events(training_service, run_id)]
     assert any("Copied 2 YOLO label files" in m for m in messages)
-    assert any("Rebuilding training images" in m for m in messages)
-    assert any("Creating the train/validation split" in m for m in messages)
+    assert any("Prepared 2 labelled frames" in m for m in messages)
     assert any("Dataset prepared" in m for m in messages)
+    assert any("Queued DETECT training run" in m for m in messages)
     # The bar advanced during PREPARING (a progress-only tick carrying a
     # non-zero percent was published before the TRAINING reset).
     preparing_percents = [
@@ -465,36 +461,16 @@ def test_preparing_phase_reports_progress_and_phase_lines(env, tmp_path):
     ]
     assert preparing_percents, "PREPARING phase never advanced the percent bar"
 
-    # Finish the run so the background task cleans up.
-    (jobs_dir / f"{run_id}.result.json").write_text(json.dumps({
-        "status": "completed", "returncode": 0,
-        "modelPath": str(upload_root / "training" / run_id / "models" / "best.pt"),
-    }))
-    _wait_status(training_service, run_id)
-
 
 def test_start_applies_box_overrides_to_training_labels(env, tmp_path):
     """A dataset with box overrides must produce override-adjusted labels in
     the training data dir (plan D2: training consumes the reviewed boxes)."""
-    client, _, training_service, upload_root, jobs_dir = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1", with_overrides=True)
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
+    client, container, runs = _seed(env, tmp_path, with_overrides=True)
 
-    res = client.post("/training/start", json={"jobId": "job-1", "modelId": "yolov8n"})
-    run_id = res.json()["runId"]
-    deadline = time.time() + 10.0
-    request_file = jobs_dir / f"{run_id}.train.json"
-    while not request_file.is_file() and time.time() < deadline:
-        time.sleep(0.05)
-    assert request_file.is_file()
+    run_id = _start_run_and_wait_for_request(client, runs)
 
-    data_dir = _stage_training_input(
-        client.app.state.container, run_id, tmp_path / "prepared-data"
-    )
+    data_dir = _stage_training_input(container, run_id, tmp_path / "prepared-data")
     # Frame 0 had overrides: obj1 moved to (20,30,40,50), obj2 deleted.
-    # The split copies labels into train/ or val/; read whichever holds frame 0.
     frame0 = next(iter((data_dir / "labels").rglob("000000.txt")))
     lines = [line for line in frame0.read_text().splitlines() if line.strip()]
     assert len(lines) == 1, "obj2 was deleted on frame 0"
@@ -506,178 +482,140 @@ def test_start_applies_box_overrides_to_training_labels(env, tmp_path):
     frame1 = next(iter((data_dir / "labels").rglob("000001.txt")))
     assert frame1.read_text() == "0 0.078125 0.166667 0.093750 0.166667"
 
-    # Finish the run so background tasks clean up.
-    (jobs_dir / f"{run_id}.result.json").write_text(json.dumps({
-        "status": "completed", "returncode": 0,
-        "modelPath": str(upload_root / "training" / run_id / "models" / "best.pt"),
-    }))
-    _wait_status(training_service, run_id)
 
+def test_a_failed_run_is_reported_and_cleans_up(env, tmp_path):
+    import asyncio
 
-def test_start_failed_run_still_cleans_up(env, tmp_path):
-    client, _, training_service, upload_root, jobs_dir = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1")
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
+    _, _, training_service, upload_root, _ = env
+    client, _, runs = _seed(env, tmp_path)
+    run_id = _start_run_and_wait_for_request(client, runs, model_id="yolov8s")
 
-    res = client.post("/training/start", json={"jobId": "job-1", "modelId": "yolov8s"})
-    run_id = res.json()["runId"]
-    deadline = time.time() + 10.0
-    request_file = jobs_dir / f"{run_id}.train.json"
-    while not request_file.is_file() and time.time() < deadline:
-        time.sleep(0.05)
-    assert request_file.is_file()
-
-    # Simulate a failed worker.
-    result_file = jobs_dir / f"{run_id}.result.json"
-    result_file.write_text(json.dumps({
-        "status": "failed",
-        "returncode": 1,
-        "error": "CUDA out of memory",
-    }))
+    _worker_claim(runs, run_id)
+    asyncio.run(runs.fail("job-1", run_id, "w1", safe_message="Training ran out of GPU memory.", retryable=False))
 
     status = _wait_status(training_service, run_id)
     assert status["status"] == "FAILED", status
-    # The raw worker text stays server-side; the user sees a safe category.
     assert "ran out of GPU memory" in (status.get("error") or "")
-    assert "CUDA" not in (status.get("error") or "")
-    # Export dir cleaned up even on failure (after the status update).
-    data_dir = upload_root / "training" / run_id / "data"
-    deadline = time.time() + 10.0
-    while data_dir.exists() and time.time() < deadline:
-        time.sleep(0.05)
-    assert not data_dir.exists()
+    assert not (upload_root / "training" / run_id / "data").exists()
 
 
-def test_stop_training_cancels_worker_and_cleans_up(env, tmp_path):
-    client, _, training_service, upload_root, jobs_dir = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1")
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
+def test_stop_training_cancels_the_run_and_cleans_up(env, tmp_path):
+    import asyncio
 
-    run_id = _start_run_and_wait_for_request(client, jobs_dir)
+    _, _, training_service, upload_root, _ = env
+    client, _, runs = _seed(env, tmp_path)
+    run_id = _start_run_and_wait_for_request(client, runs)
+    _worker_claim(runs, run_id)
 
     response = client.post(f"/training/{run_id}/stop")
 
     assert response.status_code == 200
     assert response.json() == {"status": "cancelling"}
-    assert (jobs_dir / f"{run_id}.stop").is_file()
     assert training_service._runs[run_id]["status"] == "CANCELLING"
+    assert _find_run(runs, run_id).cancel_requested_at is not None
 
-    (jobs_dir / f"{run_id}.stop").unlink()
-    (jobs_dir / f"{run_id}.result.json").write_text(json.dumps({
-        "status": "cancelled",
-        "returncode": 130,
-        "error": "Training stopped by user",
-    }))
+    # The worker notices and acknowledges.
+    asyncio.run(runs.fail(
+        "job-1", run_id, "w1", safe_message="Training stopped by user.", retryable=False, cancelled=True
+    ))
     status = _wait_status(training_service, run_id, terminal=("COMPLETED", "FAILED", "CANCELLED"))
 
     assert status["status"] == "CANCELLED"
     assert not (upload_root / "training" / run_id / "data").exists()
-    assert not (jobs_dir / f"{run_id}.stop").exists()
-    assert any(
-        entry.get("status") == "CANCELLED"
-        for entry in _captured_events(training_service, run_id)
-    )
+    assert any(entry.get("status") == "CANCELLED" for entry in _captured_events(training_service, run_id))
 
 
-def test_training_heartbeat_is_forwarded_to_backend_console(env, monkeypatch, caplog, tmp_path):
-    client, _, training_service, upload_root, jobs_dir = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1")
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
+def test_worker_progress_updates_the_run_percent(env, tmp_path):
+    _, _, training_service, _, _ = env
+    client, _, runs = _seed(env, tmp_path)
+    run_id = _start_run_and_wait_for_request(client, runs)
+    _worker_claim(runs, run_id)
 
-    from foundry_api.services import training_service as training_service_module
+    _worker_progress(runs, run_id, 42.0)
 
-    monkeypatch.setattr(training_service_module, "TRAINING_HEARTBEAT_SECONDS", 0.05)
-    # The service logger sets propagate=False and inherits the root WARNING
-    # level; re-enable propagation and tell caplog to capture INFO records
-    # from this logger (the root level may have been altered by other tests).
-    import logging
-    monkeypatch.setattr(training_service_module.logger, "propagate", True)
-    caplog.set_level(logging.INFO, logger=training_service_module.logger.name)
-    run_id = _start_run_and_wait_for_request(client, jobs_dir)
+    assert training_service._runs[run_id]["percent"] == 42.0
 
-    _wait_for_history(
-        training_service,
-        run_id,
-        lambda history: any(
-            "Training worker is still running" in entry.get("message", "")
-            for entry in history
-        ),
-    )
 
-    messages = [
-        entry.get("message", "")
-        for entry in _captured_events(training_service, run_id)
+def test_stream_payload_carries_run_status(env, tmp_path):
+    """Every published payload carries the run's current stage so the client
+    can tell PREPARING apart from TRAINING on the progress bar."""
+    _, _, training_service, _, _ = env
+    client, _, runs = _seed(env, tmp_path)
+    run_id = _start_run_and_wait_for_request(client, runs)
+
+    history = _captured_events(training_service, run_id)
+    assert history, "no log history published"
+    statuses = {e.get("status") for e in history}
+    assert "PREPARING" in statuses, "PREPARING-phase payloads lost their stage"
+    assert "TRAINING" in statuses, "TRAINING-phase payloads lost their stage"
+
+
+def test_epoch_metrics_accumulate_and_metrics_endpoint(env, tmp_path):
+    """Epoch metrics the worker reports are kept on the run and served by
+    GET /training/{run_id}/metrics so a reload can redraw the chart."""
+    _, _, training_service, _, _ = env
+    client, container, runs = _seed(env, tmp_path)
+    run_id = _start_run_and_wait_for_request(client, runs)
+    _worker_claim(runs, run_id)
+
+    epochs = [
+        {"epoch": 1, "total": 3, "boxLoss": 0.9, "map5095": 0.3},
+        {"epoch": 2, "total": 3, "boxLoss": 0.8, "map5095": 0.4},
     ]
-    assert any("Training worker is still running" in message for message in messages)
-    assert any("Training worker is still running" in record.getMessage() for record in caplog.records)
+    _worker_progress(runs, run_id, 66.0, metrics=epochs)
 
-    (jobs_dir / f"{run_id}.result.json").write_text(json.dumps({
-        "status": "completed",
-        "returncode": 0,
-        "modelPath": str(upload_root / "training" / run_id / "models" / "best.pt"),
-    }))
+    run = training_service._runs[run_id]
+    assert [p["epoch"] for p in run["metrics"]] == [1, 2]
+
+    body = client.get(f"/training/{run_id}/metrics").json()
+    assert body["runId"] == run_id
+    assert body["status"] == "TRAINING"
+    assert [p["epoch"] for p in body["epochs"]] == [1, 2]
+    assert body["epochs"][0] == {"epoch": 1, "boxLoss": 0.9, "map5095": 0.3}
+
+    # Finish the run with final metrics; the endpoint keeps the series and
+    # exposes the worker's final metrics.
+    _worker_complete(runs, run_id, "blob://t/m/best.pt", metrics={"val_mAP50": 0.7, "val_mAP50_95": 0.4})
     _wait_status(training_service, run_id)
 
+    body = client.get(f"/training/{run_id}/metrics").json()
+    assert body["status"] == "COMPLETED"
+    assert body["finalMetrics"] == {"val_mAP50": 0.7, "val_mAP50_95": 0.4}
+    assert [p["epoch"] for p in body["epochs"]] == [1, 2]
 
-def test_training_service_terminates_worker_when_stop_marker_appears(tmp_path, monkeypatch):
-    import importlib.util
 
-    _backend_root = Path(__file__).resolve().parents[2]
-    _poller_path = _backend_root / "workers" / "services" / "training_service.py"
-    _spec = importlib.util.spec_from_file_location(
-        "standalone_training_service", str(_poller_path)
+def test_metrics_endpoint_unknown_run_404(env):
+    client, *_ = env
+    res = client.get("/training/train-nope/metrics")
+    assert res.status_code == 404
+
+
+def test_download_training_model_serves_weights(env, tmp_path):
+    """GET /training/{run_id}/model redirects to a read-only Blob URL."""
+    _, _, training_service, _, _ = env
+    client, container, runs = _seed(env, tmp_path)
+    run_id = _start_run_and_wait_for_request(client, runs)
+
+    from foundry_api.blob import keys
+
+    model_key = keys.training_key(run_id, "models/best.pt")
+    container.blob_client.upload_bytes(b"FAKE_WEIGHTS", container.settings.blob.training_container, model_key)
+    model_path = f"blob://{container.settings.blob.training_container}/{model_key}"
+
+    _worker_claim(runs, run_id)
+    _worker_complete(runs, run_id, model_path)
+    _wait_status(training_service, run_id)
+
+    res = client.get(f"/training/{run_id}/model", follow_redirects=False)
+    assert res.status_code == 307
+    assert res.headers["location"] == (
+        f"fake://blob/{container.settings.blob.training_container}/{model_key}"
     )
-    training_service = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(training_service)
-    run_train = training_service.run_train
 
-    jobs_dir = tmp_path / "jobs"
-    jobs_dir.mkdir()
-    run_id = "train-stop-test"
-    request_file = jobs_dir / f"{run_id}.train.json"
-    request_file.write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
-    stop_file = jobs_dir / f"{run_id}.stop"
-
-    class FakeProcess:
-        returncode = None
-        pid = 4242  # POSIX terminates the whole process group by pid
-
-        def poll(self):
-            return self.returncode
-
-        def terminate(self):
-            self.returncode = -signal.SIGTERM
-
-        def wait(self, timeout=None):
-            self.returncode = -signal.SIGTERM
-            return self.returncode
-
-    process = FakeProcess()
-    popen_options = {}
-    monkeypatch.setattr(training_service, "JOBS_DIR", jobs_dir)
-    monkeypatch.setattr(
-        training_service.subprocess,
-        "Popen",
-        lambda *args, **kwargs: popen_options.update(kwargs) or process,
-    )
-    monkeypatch.setattr(training_service.os, "killpg", lambda *args: None, raising=False)
-    monkeypatch.setattr(training_service.time, "sleep", lambda _: stop_file.touch())
-
-    run_train(request_file)
-
-    result = json.loads((jobs_dir / f"{run_id}.result.json").read_text(encoding="utf-8"))
-    assert result["status"] == "cancelled"
-    assert "stdout" not in popen_options
-    assert "stderr" not in popen_options
-    assert process.returncode == -signal.SIGTERM
-    assert not request_file.exists()
-    assert not stop_file.exists()
+    # Unknown run and a run without a model both 404.
+    assert client.get("/training/train-nope/model").status_code == 404
+    _run(training_service._update_run("train-nomodel", status="FAILED", error="boom"))
+    assert client.get("/training/train-nomodel/model").status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -774,268 +712,6 @@ def test_ensure_train_val_split_adds_required_validation_split(env, tmp_path):
     assert len(val_labels) == 1
     assert len(list((data_dir / "images" / "train").glob("*.jpg"))) == 4
     assert len(list((data_dir / "images" / "val").glob("*.jpg"))) == 1
-
-
-def _append_log_line(jobs_dir, run_id, record: dict) -> None:
-    log_file = jobs_dir / f"{run_id}.log.jsonl"
-    with log_file.open("a", encoding="utf-8") as stream:
-        stream.write(json.dumps(record) + "\n")
-
-
-def _wait_for_history(training_service, run_id, predicate, timeout=10.0):
-    """Poll the captured NATS events until predicate() is true or timeout."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if predicate(_captured_events(training_service, run_id)):
-            return
-        time.sleep(0.05)
-
-
-def test_api_poll_loop_does_not_reforward_worker_lines(env, tmp_path):
-    """The API's poll loop no longer re-forwards worker log lines to NATS
-    (plan CENTRALIZED-LOGGING-PLAN.md Phase 6 — the double-publish was
-    stripped). The worker poller owns curation (see
-    workers/tests/test_training_service_logging.py); the API only tracks
-    progress, epoch metrics, and the heartbeat. So neither a curated nor an
-    uncurated worker line is forwarded by the API."""
-    client, calls, training_service, upload_root, jobs_dir = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1")
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
-    run_id = _start_run_and_wait_for_request(client, jobs_dir)
-
-    # A raw (uncurated) line and a curated line, both with distinct messages.
-    _append_log_line(jobs_dir, run_id, {
-        "timestamp": "2026-01-01T00:00:00+00:00",
-        "run_id": run_id,
-        "level": "info",
-        "source": "training-worker",
-        "message": "RAW_ULTRALYTICS_NOISE",
-    })
-    _append_log_line(jobs_dir, run_id, {
-        "timestamp": "2026-01-01T00:00:01+00:00",
-        "run_id": run_id,
-        "level": "info",
-        "source": "training-worker",
-        "message": "CURATED_EPOCH_LINE",
-        "percent": 50.0,
-        "curated": True,
-    })
-
-    # Wait until the poll loop has consumed the curated line (it advances the
-    # run percent as a side-effect) so we know both lines were read.
-    _wait_for_history(
-        training_service, run_id,
-        lambda hist: training_service._runs.get(run_id, {}).get("percent") == 50.0,
-    )
-
-    # Finish the run so the publish loop stops.
-    result_file = jobs_dir / f"{run_id}.result.json"
-    result_file.write_text(json.dumps({
-        "status": "completed",
-        "returncode": 0,
-        "modelPath": str(upload_root / "training" / run_id / "models" / "best.pt"),
-    }))
-    _wait_status(training_service, run_id)
-
-    # The API must NOT have forwarded either worker line to NATS — the worker
-    # poller is the sole publisher of worker log events.
-    messages = [e.get("message") for e in _captured_events(training_service, run_id)]
-    assert "CURATED_EPOCH_LINE" not in messages, "API must not re-forward curated worker lines"
-    assert "RAW_ULTRALYTICS_NOISE" not in messages, "API must not re-forward uncurated worker lines"
-
-
-def test_uncurated_percent_still_updates_run_percent(env, tmp_path):
-    client, calls, training_service, upload_root, jobs_dir = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1")
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
-    run_id = _start_run_and_wait_for_request(client, jobs_dir)
-
-    # An uncurated line carrying a percent must still advance the run percent.
-    _append_log_line(jobs_dir, run_id, {
-        "timestamp": "2026-01-01T00:00:00+00:00",
-        "run_id": run_id,
-        "level": "info",
-        "source": "training-worker",
-        "message": "RAW_PROGRESS_TICK",
-        "percent": 42.0,
-    })
-
-    # Wait until the run percent reflects the uncurated line.
-    _wait_for_history(
-        training_service, run_id,
-        lambda hist: training_service._runs.get(run_id, {}).get("percent") == 42.0,
-    )
-
-    assert training_service._runs[run_id]["percent"] == 42.0
-
-    # Finish the run.
-    result_file = jobs_dir / f"{run_id}.result.json"
-    result_file.write_text(json.dumps({
-        "status": "completed",
-        "returncode": 0,
-        "modelPath": str(upload_root / "training" / run_id / "models" / "best.pt"),
-    }))
-    _wait_status(training_service, run_id)
-
-
-# ---------------------------------------------------------------------------
-# Stage status in the stream + per-epoch metrics persistence (chart reload)
-# ---------------------------------------------------------------------------
-
-
-def test_stream_payload_carries_run_status(env, tmp_path):
-    """Every published payload carries the run's current stage so the client
-    can tell PREPARING apart from TRAINING on the progress bar."""
-    client, _, training_service, upload_root, jobs_dir = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1")
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
-    run_id = _start_run_and_wait_for_request(client, jobs_dir)
-
-    # Wait until a TRAINING-phase payload is published so both phases are in
-    # the history (the status flips a moment before the first TRAINING line).
-    _wait_for_history(
-        training_service, run_id,
-        lambda hist: any(e.get("status") == "TRAINING" for e in hist),
-    )
-
-    history = _captured_events(training_service, run_id)
-    assert history, "no log history published"
-    statuses = {e.get("status") for e in history}
-    assert "PREPARING" in statuses, "PREPARING-phase payloads lost their stage"
-    assert "TRAINING" in statuses, "TRAINING-phase payloads lost their stage"
-
-    # Finish the run so the background task exits.
-    result_file = jobs_dir / f"{run_id}.result.json"
-    result_file.write_text(json.dumps({
-        "status": "completed",
-        "returncode": 0,
-        "modelPath": str(upload_root / "training" / run_id / "models" / "best.pt"),
-    }))
-    _wait_status(training_service, run_id)
-
-
-def test_epoch_metrics_accumulate_and_metrics_endpoint(env, tmp_path):
-    """Curated epoch-completion lines are parsed into the run record and
-    served by GET /training/{run_id}/metrics so a reload can redraw the chart."""
-    client, _, training_service, upload_root, jobs_dir = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1")
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
-    run_id = _start_run_and_wait_for_request(client, jobs_dir)
-
-    _append_log_line(jobs_dir, run_id, {
-        "timestamp": "2026-01-01T00:00:00+00:00",
-        "run_id": run_id,
-        "level": "info",
-        "source": "training-worker",
-        "message": (
-            "Epoch 1/3 completed in 4.2s — precision 0.5000, recall 0.4000, "
-            "mAP50 0.6000, mAP50-95 0.3000, train box 0.9000, train cls 0.7000"
-        ),
-        "percent": 33.0,
-        "curated": True,
-    })
-    _append_log_line(jobs_dir, run_id, {
-        "timestamp": "2026-01-01T00:00:01+00:00",
-        "run_id": run_id,
-        "level": "info",
-        "source": "training-worker",
-        "message": (
-            "Epoch 2/3 completed in 3.8s — precision 0.6000, recall 0.5000, "
-            "mAP50 0.7000, mAP50-95 0.4000, train box 0.8000, train cls 0.6000"
-        ),
-        "percent": 66.0,
-        "curated": True,
-    })
-
-    _wait_for_history(
-        training_service, run_id,
-        lambda hist: len(training_service._runs.get(run_id, {}).get("metrics", [])) >= 2,
-    )
-
-    run = training_service._runs[run_id]
-    assert [p["epoch"] for p in run["metrics"]] == [1, 2]
-    assert run["metrics"][0]["boxLoss"] == 0.9
-    assert run["metrics"][0]["map5095"] == 0.3
-    assert run["metrics"][1]["boxLoss"] == 0.8
-    assert run["metrics"][1]["map5095"] == 0.4
-
-    res = client.get(f"/training/{run_id}/metrics")
-    assert res.status_code == 200
-    body = res.json()
-    assert body["runId"] == run_id
-    assert body["status"] == "TRAINING"
-    assert [p["epoch"] for p in body["epochs"]] == [1, 2]
-    assert body["epochs"][0] == {"epoch": 1, "boxLoss": 0.9, "map5095": 0.3}
-
-    # Finish the run with final metrics; the endpoint must keep the series
-    # and expose the worker's final metrics.
-    result_file = jobs_dir / f"{run_id}.result.json"
-    result_file.write_text(json.dumps({
-        "status": "completed",
-        "returncode": 0,
-        "modelPath": str(upload_root / "training" / run_id / "models" / "best.pt"),
-        "metrics": {"val_mAP50": 0.7, "val_mAP50_95": 0.4},
-    }))
-    _wait_status(training_service, run_id)
-
-    body = client.get(f"/training/{run_id}/metrics").json()
-    assert body["status"] == "COMPLETED"
-    assert body["finalMetrics"] == {"val_mAP50": 0.7, "val_mAP50_95": 0.4}
-    assert [p["epoch"] for p in body["epochs"]] == [1, 2]
-
-
-def test_metrics_endpoint_unknown_run_404(env):
-    client, *_ = env
-    res = client.get("/training/train-nope/metrics")
-    assert res.status_code == 404
-
-
-def test_download_training_model_serves_weights(env, tmp_path):
-    """GET /training/{run_id}/model redirects to a read-only Blob URL."""
-    client, _, training_service, upload_root, jobs_dir = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1")
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
-    run_id = _start_run_and_wait_for_request(client, jobs_dir)
-
-    from foundry_api.blob import keys
-
-    container = client.app.state.container
-    model_key = keys.training_key(run_id, "models/best.pt")
-    container.blob_client.upload_bytes(
-        b"FAKE_WEIGHTS", container.settings.blob.training_container, model_key
-    )
-    model_path = (
-        f"blob://{container.settings.blob.training_container}/{model_key}"
-    )
-
-    result_file = jobs_dir / f"{run_id}.result.json"
-    result_file.write_text(json.dumps({
-        "status": "completed",
-        "returncode": 0,
-        "modelPath": str(model_path),
-    }))
-    _wait_status(training_service, run_id)
-
-    res = client.get(f"/training/{run_id}/model", follow_redirects=False)
-    assert res.status_code == 307
-    assert res.headers["location"] == (
-        f"fake://blob/{container.settings.blob.training_container}/{model_key}"
-    )
-
-    # Unknown run and a run without a model both 404.
-    assert client.get("/training/train-nope/model").status_code == 404
-    _run(training_service._update_run("train-nomodel", status="FAILED", error="boom"))
-    assert client.get("/training/train-nomodel/model").status_code == 404
 
 
 # ---------------------------------------------------------------------------
@@ -1200,19 +876,11 @@ def test_queue_dispatch_hands_the_video_to_the_worker_instead_of_decoding_it(env
     """Plan 07: with queue dispatch the API prepares labels only; the training
     worker downloads the (version-pinned) video and rebuilds the images."""
     import asyncio
-    import dataclasses
-
     from foundry_api.blob import keys
-    from foundry_api.dispatch.job_queue import InMemoryJobQueue
-    from foundry_api.dispatch.service import RunService
     from foundry_api.services import training_prep
 
-    client, calls, training_service, upload_root, jobs_dir = env
+    client, calls, training_service, upload_root, runs = env
     container = client.app.state.container
-    container.settings = dataclasses.replace(container.settings, dispatch_mode="queue")
-    container.blob_client.ensure_containers(["job-requests"])
-    runs = RunService(container.run_repo, InMemoryJobQueue(), container.blob_client, "job-requests")
-    container.services["runs"] = runs
 
     def must_not_run(*_a, **_k):
         raise AssertionError("the API must not decode video")

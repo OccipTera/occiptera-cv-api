@@ -4,7 +4,7 @@ Replaces ``POST /tracking/jobs``, the progress fields of ``GET /tracking/jobs/{i
 and ``POST /tracking/jobs/{id}/stop``. A run is one dispatched attempt: starting
 returns ``202`` with a ``Location`` for the run, whose state moves
 QUEUED → RUNNING → COMPLETED (or FAILED / CANCELLED) and which reports its
-place in line while it waits. Needs durable dispatch (``DISPATCH_MODE=queue``).
+place in line while it waits. Needs durable dispatch (the queue settings).
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ class TrackingRun(CamelModel):
 
 def get_runs(request: Request) -> RunService:
     service = request.app.state.container.services.get("runs")
-    if service is None or request.app.state.container.settings.dispatch_mode != "queue":
+    if service is None:
         raise HTTPException(status_code=503, detail="Job dispatch is not configured.")
     return service
 

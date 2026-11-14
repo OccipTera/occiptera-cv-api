@@ -176,7 +176,6 @@ class Settings:
     auth: AuthSettings
     # Existing filesystem / network tunables folded in from env vars.
     upload_dir: str
-    tracking_jobs_dir: str
     cors_origins: tuple[str, ...]
     max_video_upload_bytes: int
     # Serve the interactive OpenAPI docs (/docs, /redoc, /openapi.json).
@@ -186,26 +185,15 @@ class Settings:
     host: str = "0.0.0.0"
     port: int = 8000
     # Durable dispatch (plan 03). Empty = dispatch disabled: the run endpoints
-    # answer 503 and the legacy file-based path stays in use.
+    # answer 503.
     queue_connection_string: str = ""
     queue_account_url: str = ""
     # Shared secret the workers present to /internal/v1/worker (local/dev; the
     # cloud uses the Worker app role instead). Empty disables the worker API.
     worker_shared_secret: str = ""
-    # How work reaches the GPU workers: "queue" (durable Storage Queue
-    # dispatch, plan 03, the default) or "file" (deprecated shared-volume
-    # handoff). "queue" falls back to "file" when no queue is configured.
-    dispatch_mode: str = "queue"
     # Live logs/progress over Redis Streams + SSE (plan 04). Uses the same
     # Redis as the cache (REDIS_HOST/PORT/DB). Off by default.
     realtime_enabled: bool = False
-
-
-def _dispatch_mode() -> str:
-    value = os.environ.get("DISPATCH_MODE", "queue").strip().lower() or "queue"
-    if value not in ("file", "queue"):
-        raise ValueError(f"Environment variable DISPATCH_MODE must be 'file' or 'queue', got {value!r}")
-    return value
 
 
 def _check_production(storage, blob, cors_origins, worker_secret: str) -> None:
@@ -471,7 +459,6 @@ def load_settings(path: Path | None = None) -> Settings:
         auth=auth,
         docs_enabled=docs_enabled,
         upload_dir=_env_str("UPLOAD_DIR", "/opt/uploads"),
-        tracking_jobs_dir=_env_str("TRACKING_JOBS_DIR", "/opt/tracking_jobs"),
         cors_origins=cors_origins,
         max_video_upload_bytes=_env_int(
             "MAX_VIDEO_UPLOAD_BYTES", 2 * 1024 * 1024 * 1024
@@ -481,7 +468,6 @@ def load_settings(path: Path | None = None) -> Settings:
         queue_connection_string=os.environ.get("AZURE_QUEUE_CONNECTION_STRING", ""),
         queue_account_url=os.environ.get("AZURE_QUEUE_ACCOUNT_URL", ""),
         worker_shared_secret=os.environ.get("WORKER_SHARED_SECRET", ""),
-        dispatch_mode=_dispatch_mode(),
         realtime_enabled=_env_bool("REALTIME_ENABLED", False),
     )
 

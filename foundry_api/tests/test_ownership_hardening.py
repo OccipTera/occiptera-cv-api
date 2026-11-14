@@ -313,27 +313,6 @@ def test_mark_interrupted_keeps_drafts_and_dataset_path(fake_container):
     assert entities.dataset_path_from_entity(row) == "E:/ds"
 
 
-def test_delete_active_job_keeps_stop_signal_for_the_worker(tmp_path):
-    from foundry_api.services.tracking_service import TrackingService
-
-    jobs = tmp_path
-    for suffix in (".job.json", ".result.json", ".log.jsonl", ".running"):
-        (jobs / f"5{suffix}").write_text("x")
-    TrackingService._release_worker_files(jobs, "5", active=True)
-    assert (jobs / "5.stop").exists()          # the worker's watcher must see it
-    assert not (jobs / "5.job.json").exists()  # never claimed afterwards
-    assert (jobs / "5.running").exists()       # worker-owned; it cleans up
-
-
-def test_delete_inactive_job_removes_everything(tmp_path):
-    from foundry_api.services.tracking_service import TrackingService
-
-    for suffix in (".job.json", ".result.json", ".log.jsonl", ".running", ".stop"):
-        (tmp_path / f"6{suffix}").write_text("x")
-    TrackingService._release_worker_files(tmp_path, "6", active=False)
-    assert list(tmp_path.iterdir()) == []
-
-
 # ---------------------------------------------------------------------------
 # D7: class ids stay unique after a middle class is deleted
 # ---------------------------------------------------------------------------
@@ -411,18 +390,28 @@ def test_delete_job_cascades_training_runs_and_log_archives(fake_container):
     assert list(c.blob_client.list_blobs(training_container, "run-del/")) == []
 
 
-def test_giving_up_on_a_job_signals_the_worker_to_stop(fake_container, tmp_path):
-    """D15: stall/timeout failure writes .stop and drops the unclaimed request."""
-    service = fake_container.services["tracking"]
-    jobs_dir = tmp_path / "jobs"
-    jobs_dir.mkdir()
-    service._c = SimpleNamespace(settings=SimpleNamespace(tracking_jobs_dir=str(jobs_dir)))
-    (jobs_dir / "J.job.json").write_text("{}")
+def test_deleting_a_running_job_cancels_its_run(fake_container):
+    """A deleted job must not keep a GPU: its active run is asked to stop."""
+    import asyncio
 
-    service._signal_worker_stop("J")
+    from foundry_api.dispatch.messages import JobKind
+    from foundry_api.dispatch.state_machine import RunState
+    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from foundry_api.storage import entities
 
-    assert (jobs_dir / "J.stop").exists()
-    assert not (jobs_dir / "J.job.json").exists()
+    c = fake_container
+    job = TrackingJob(
+        job_id="J1", video_file="v.mp4", output_dir="x", objects=[], status=TrackingJobStatus.TRACKING,
+        created_at="2026-11-14T00:00:00+00:00", updated_at="2026-11-14T00:00:00+00:00", user_id=1,
+    )
+    c.job_repo.upsert(entities.job_to_entity(job))
+    runs = c.services["runs"]
+    started = asyncio.run(runs.start_run("J1", JobKind.TRACKING_RUN, 1, {"job_id": "J1"}))
+
+    asyncio.run(c.services["tracking"].delete_job("J1"))
+
+    after = asyncio.run(runs.get("J1", started.attempt_id))
+    assert after.state in (RunState.CANCELLED, RunState.CANCELLING)
 
 
 def test_sas_has_start_time_and_https_only_on_tls_stores():

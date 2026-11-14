@@ -88,7 +88,7 @@ VALID_OBJECT = {
 
 def env(fake_container):
 
-    """Yield (TestClient, container, upload_root, worker_jobs_dir)."""
+    """Yield (TestClient, container, upload_root, runs): ``runs`` is the in-memory run service."""
 
     from pathlib import Path
 
@@ -100,11 +100,10 @@ def env(fake_container):
 
     upload_root = Path(fake_container.settings.upload_dir)
 
-    worker_jobs_dir = Path(fake_container.settings.tracking_jobs_dir)
 
     with TestClient(app) as client:
 
-        yield client, fake_container, upload_root, worker_jobs_dir
+        yield client, fake_container, upload_root, fake_container.services["runs"]
 
 
 
@@ -1573,118 +1572,77 @@ def test_reset_requires_job_id(env):
 
 
 
+
+def _ids(op_id):
+    attempt, job_id = op_id.removeprefix("reanchor-").split("-", 1)
+    return job_id, attempt
+
+
+def _claim(runs, op_id):
+    """A worker picks the re-anchor up (it is now running)."""
+    import asyncio
+
+    job_id, attempt = _ids(op_id)
+    asyncio.run(runs.claim(job_id, attempt, "w1", 1))
+    asyncio.run(runs.heartbeat(job_id, attempt, "w1", stage="tracking", progress=10.0))
+
+
+def _finish(runs, op_id, ok):
+    """The claimed worker reports success or failure."""
+    import asyncio
+
+    job_id, attempt = _ids(op_id)
+    if ok:
+        asyncio.run(runs.complete(job_id, attempt, "w1", {}))
+    else:
+        asyncio.run(runs.fail(job_id, attempt, "w1", safe_message="boom: CUDA OOM", retryable=False))
+
+
 def test_reanchor_happy_path_and_status_polling(env):
-
-    client, container, upload_root, worker_jobs_dir = env
-
+    client, container, upload_root, runs = env
     _seed_completed_job(container, "job-ra", upload_root, OBJECTS)
 
-
-
     resp = client.post(
-
         "/tracking/jobs/job-ra/reanchor",
-
         json={"objectId": 1, "startFrame": 5, "bbox": {"x1": 5, "y1": 5, "x2": 40, "y2": 40}},
-
     )
-
     assert resp.status_code == 200, resp.text
-
     body = resp.json()
-
     op_id = body["operationId"]
-
     assert body["status"] == "queued"
-
     assert op_id.startswith("reanchor-")
 
+    # The queued request carries the right data.
+    import asyncio
 
-
-    # The worker request file was written with the right data.
-
-    request_file = worker_jobs_dir / f"{op_id}.job.json"
-
-    assert request_file.is_file()
-
-    req = json.loads(request_file.read_text(encoding="utf-8"))
-
-    assert req["type"] == "reanchor"
-
-    assert req["object_id"] == 1
-
-    assert req["start_frame"] == 5
-
+    queued = asyncio.run(runs.list_for_job("job-ra"))[0]
+    req = asyncio.run(runs.read_request(queued))
+    assert req["type"] == "reanchor" and req["object_id"] == 1 and req["start_frame"] == 5
     assert req["modelId"] == "base_plus"
 
-
-
-    # Poll: queued.
-
     assert client.get(f"/tracking/reanchors/{op_id}").json() == {"status": "queued"}
-
-
-
-    # Worker marks it running.
-
-    (worker_jobs_dir / f"{op_id}.running").write_text("", encoding="utf-8")
-
+    _claim(runs, op_id)
     assert client.get(f"/tracking/reanchors/{op_id}").json() == {"status": "running"}
-
-
-
-    # Worker writes a successful result.
-
-    (worker_jobs_dir / f"{op_id}.result.json").write_text(
-
-        json.dumps({"returncode": 0, "stderr": ""}), encoding="utf-8"
-
-    )
-
+    _finish(runs, op_id, True)
     status = client.get(f"/tracking/reanchors/{op_id}").json()
-
-    assert status["status"] == "completed"
-
-    assert status["error"] is None
-
-
-
+    assert status["status"] == "completed" and status["error"] is None
 
 
 def test_reanchor_failed_result_reports_error(env):
-
-    client, container, upload_root, worker_jobs_dir = env
-
+    client, container, upload_root, runs = env
     _seed_completed_job(container, "job-ra2", upload_root, OBJECTS)
-
-
-
     resp = client.post(
-
         "/tracking/jobs/job-ra2/reanchor",
-
         json={"objectId": 1, "startFrame": 0, "bbox": {"x1": 1, "y1": 1, "x2": 20, "y2": 20}},
-
     )
-
     op_id = resp.json()["operationId"]
-
-    (worker_jobs_dir / f"{op_id}.result.json").write_text(
-
-        json.dumps({"returncode": 1, "stderr": "boom: CUDA OOM"}), encoding="utf-8"
-
-    )
-
+    _claim(runs, op_id)
+    _finish(runs, op_id, False)
     status = client.get(f"/tracking/reanchors/{op_id}").json()
-
     assert status["status"] == "failed"
-
-    # Raw worker stderr stays in server logs; the client gets a safe message.
+    # The worker's raw message stays in server logs; the client gets a safe one.
     assert "boom" not in status["error"] and "CUDA" not in status["error"]
     assert status["error"]
-
-
-
 
 
 def test_reanchor_404_missing_job(env):
@@ -1790,25 +1748,7 @@ def test_reanchor_status_404_unknown_operation(env):
     assert resp.json()["detail"] == "Re-anchor operation not found."
 
 
-def test_reanchor_status_survives_worker_deleting_its_request(env):
-    """D5: the worker deletes ``.job.json`` on finish; the status route used
-    to resolve ownership from it and 404 forever after."""
-    client, container, upload_root, worker_jobs_dir = env
-    _seed_completed_job(container, "job-ra5", upload_root, OBJECTS)
-    resp = client.post(
-        "/tracking/jobs/job-ra5/reanchor",
-        json={"objectId": 1, "startFrame": 0, "bbox": {"x1": 1, "y1": 1, "x2": 20, "y2": 20}},
-    )
-    op_id = resp.json()["operationId"]
-    (worker_jobs_dir / f"{op_id}.job.json").unlink()
-    (worker_jobs_dir / f"{op_id}.result.json").write_text(
-        json.dumps({"returncode": 0, "stderr": ""}), encoding="utf-8"
-    )
-    res = client.get(f"/tracking/reanchors/{op_id}")
-    assert res.status_code == 200
-    assert res.json()["status"] == "completed"
-    # No leftover temp file for the worker's glob to trip over.
-    assert not list(worker_jobs_dir.glob("*.tmp"))
+
 
 
 def test_read_mask_centroid_matches_argwhere_and_threshold_is_shared(tmp_path):
@@ -1833,7 +1773,7 @@ def test_read_mask_centroid_matches_argwhere_and_threshold_is_shared(tmp_path):
 
 
 def test_v1_reanchor_start_and_status(env):
-    client, container, upload_root, worker_jobs_dir = env
+    client, container, upload_root, runs = env
     _seed_completed_job(container, "job-v1", upload_root, OBJECTS)
     body = {"items": [{"objectId": 1, "startFrame": 5, "bbox": {"x1": 5, "y1": 5, "x2": 40, "y2": 40}}]}
     res = client.post("/api/v1/jobs/job-v1/reanchors", json=body)
@@ -1841,7 +1781,8 @@ def test_v1_reanchor_start_and_status(env):
     op = res.json()["operationId"]
     assert res.json()["status"] == "QUEUED"
     assert res.headers["location"] == f"/api/v1/jobs/job-v1/reanchors/{op}"
-    (worker_jobs_dir / f"{op}.result.json").write_text(json.dumps({"returncode": 0, "stderr": ""}), encoding="utf-8")
+    _claim(runs, op)
+    _finish(runs, op, True)
     assert client.get(res.headers["location"]).json()["status"] == "COMPLETED"
     # An operation id is only valid under its own job.
     assert client.get(f"/api/v1/jobs/other/reanchors/{op}").status_code == 404
@@ -1959,17 +1900,10 @@ def _item(object_id, frame=5):
 
 def test_v1_reanchoring_several_objects_is_one_queued_operation(env):
     import asyncio
-    import dataclasses
 
-    from foundry_api.dispatch.job_queue import InMemoryJobQueue
     from foundry_api.dispatch.messages import JobKind
-    from foundry_api.dispatch.service import RunService
 
-    client, container, upload_root, _ = env
-    container.settings = dataclasses.replace(container.settings, dispatch_mode="queue")
-    container.blob_client.ensure_containers(["job-requests"])
-    runs = RunService(container.run_repo, InMemoryJobQueue(), container.blob_client, "job-requests")
-    container.services["runs"] = runs
+    client, container, upload_root, runs = env
     _seed_completed_job(container, "job-b1", upload_root, TWO_OBJECTS)
 
     res = client.post("/api/v1/jobs/job-b1/reanchors", json={"items": [_item(1), _item(2, 7)]})
@@ -1992,9 +1926,7 @@ def test_v1_reanchor_batch_rules(env):
     assert client.post(url, json={"items": [_item(1)] * 51}).status_code == 422
     assert client.post(url, json={"items": [_item(1), _item(1, 6)]}).status_code == 422
     assert client.post(url, json={"items": [_item(99)]}).status_code == 404
-    # Without queue dispatch only a single object can be re-anchored.
-    several = client.post(url, json={"items": [_item(1), _item(2)]})
-    assert several.status_code == 400 and "queue" in several.json()["detail"]
+    assert client.post(url, json={"items": [_item(1), _item(2)]}).status_code == 202
     bad_box = _item(1)
     bad_box["bbox"] = {"x1": 10, "y1": 10, "x2": 5, "y2": 5}
     assert client.post(url, json={"items": [bad_box]}).status_code == 400

@@ -38,5 +38,5 @@ def test_worker_environment_variables_are_documented():
         if "tests" in path.parts or "__pycache__" in path.parts:
             continue
         used |= set(re.findall(r'env_(?:str|int|float|list|flag)\(\s*"([A-Z][A-Z0-9_]+)"', path.read_text(encoding="utf-8")))
-    used |= {"WORKER_MODE", "TRACKING_JOBS_DIR"}
+    used |= {"WORKER_MODE"}
     assert source and not (used - documented), f"Add to backend/.env.example: {sorted(used - documented)}"

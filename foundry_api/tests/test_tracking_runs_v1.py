@@ -1,12 +1,9 @@
 """Plan 05: the v1 tracking-run endpoints on the real run service, with fake storage."""
 
-import dataclasses
 
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.dispatch.job_queue import InMemoryJobQueue
-from foundry_api.dispatch.service import RunService
 from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
@@ -36,10 +33,6 @@ def env(fake_container):
     from foundry_api.main import app
 
     c = fake_container
-    c.settings = dataclasses.replace(c.settings, dispatch_mode="queue")
-    c.blob_client.ensure_containers(["job-requests"])
-    c.services["runs"] = RunService(c.run_repo, InMemoryJobQueue(), c.blob_client, "job-requests")
-    c.services["tracking"].register_run_listener()
     seed(c)
     with TestClient(app) as client:
         yield client, c
@@ -116,5 +109,6 @@ def test_without_queue_dispatch_the_endpoint_is_unavailable(fake_container):
     from foundry_api.main import app
 
     seed(fake_container)
+    fake_container.services.pop("runs")
     with TestClient(app) as client:
         assert start(client).status_code == 503

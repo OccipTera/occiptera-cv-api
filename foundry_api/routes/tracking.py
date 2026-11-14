@@ -8,7 +8,6 @@ lives in ``TrackingService``. The ephemeral log stream stays in-memory.
 from __future__ import annotations
 
 import asyncio
-import re
 from pathlib import Path
 from typing import Any
 
@@ -38,8 +37,6 @@ from foundry_api.models import (
     WORKFLOW_STEP_NAMES,
     BoundingBox,
     ObjectTrack,
-    TrackingJob,
-    TrackingJobStatus,
     User,
     _parse_job_classes,
 )
@@ -202,11 +199,12 @@ async def _create_tracking_job(payload: dict[str, Any], request: Request, user: 
         # A retried/double-clicked start must not launch a second worker.
         raise HTTPException(status_code=409, detail="This job is already running.")
     runs = request.app.state.container.services.get("runs")
-    if runs is not None and request.app.state.container.settings.dispatch_mode == "queue":
-        try:
-            await runs.ensure_capacity(user.user_id)
-        except RunLimitReached as exc:
-            raise HTTPException(status_code=429, detail=str(exc)) from exc
+    if runs is None:
+        raise HTTPException(status_code=503, detail="Work dispatch is not configured.")
+    try:
+        await runs.ensure_capacity(user.user_id)
+    except RunLimitReached as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
     job_id = supplied or str(
         await asyncio.to_thread(counter_repo.allocate, "job_id", FIRST_JOB_ID)
     )

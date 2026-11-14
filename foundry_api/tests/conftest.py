@@ -32,18 +32,13 @@ os.environ.setdefault("AZURE_BLOB_CONNECTION_STRING", _AZURITE_CONNECTION_STRING
 def fake_container(tmp_path, monkeypatch):
     """Build the app against in-memory fake repositories.
 
-    Sets ``UPLOAD_DIR`` / ``TRACKING_JOBS_DIR`` to the temp tree and patches
+    Sets ``UPLOAD_DIR`` to the temp tree and patches
     ``foundry_api.config.container.build_container`` so the app's lifespan wires
     fakes instead of a live table service. Yields the fake container.
     """
     upload_root = tmp_path / "uploads"
     (upload_root / "tracking").mkdir(parents=True)
-    worker_dir = tmp_path / "tracking_jobs"
-    worker_dir.mkdir(parents=True)
     monkeypatch.setenv("UPLOAD_DIR", str(upload_root))
-    monkeypatch.setenv("TRACKING_JOBS_DIR", str(worker_dir))
-    # These suites exercise the legacy file handoff; queue dispatch has its own tests.
-    monkeypatch.setenv("DISPATCH_MODE", "file")
 
     from foundry_api.tests.fakes.blob import FakeBlobClient
     from foundry_api.blob.staging import StagingArea
@@ -62,6 +57,18 @@ def fake_container(tmp_path, monkeypatch):
     )
     staging = StagingArea(fake_blob, settings)
     container = build_fake_container(settings, blob_client=fake_blob, staging=staging)
+
+    # Work is always dispatched through the durable queue; tests use an in-memory one.
+    from foundry_api.dispatch.job_queue import InMemoryJobQueue
+    from foundry_api.dispatch.service import RunService
+
+    fake_blob.ensure_containers(["job-requests"])
+    container.job_queue = InMemoryJobQueue()
+    container.services["runs"] = RunService(
+        container.run_repo, container.job_queue, fake_blob, "job-requests"
+    )
+    container.services["tracking"].register_run_listener()
+    container.services["training"].register_run_listener()
 
     import foundry_api.config.container as container_module
     import foundry_api.main as main_module

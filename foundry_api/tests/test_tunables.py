@@ -37,8 +37,8 @@ def test_bad_values_fail_with_the_variable_name(env):
 
 
 def test_error_names_the_variable():
-    with pytest.raises(ValueError, match="TRACKING_STALL_TIMEOUT_SECONDS"):
-        load_tunables({"TRACKING_STALL_TIMEOUT_SECONDS": "1"})
+    with pytest.raises(ValueError, match="JOBS_PAGE_MAX"):
+        load_tunables({"JOBS_PAGE_MAX": "0"})
 
 
 def test_every_tunable_is_in_env_example():
