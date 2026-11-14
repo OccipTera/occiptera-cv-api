@@ -69,6 +69,7 @@ def fake_container(tmp_path, monkeypatch):
     )
     container.services["tracking"].register_run_listener()
     container.services["training"].register_run_listener()
+    container.services["quality"].register_run_listener()
 
     import foundry_api.config.container as container_module
     import foundry_api.main as main_module
@@ -76,4 +77,11 @@ def fake_container(tmp_path, monkeypatch):
     monkeypatch.setattr(container_module, "build_container", lambda s: container)
     monkeypatch.setattr(main_module, "build_container", lambda s: container)
 
-    yield container
+    from foundry_api.tests.inline_worker import InlineWorker
+
+    worker = InlineWorker(container, fake_blob, monkeypatch)
+    worker.start()
+    try:
+        yield container
+    finally:
+        worker.stop()

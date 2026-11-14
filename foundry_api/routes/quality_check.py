@@ -86,6 +86,8 @@ async def run_quality_check(
     except RuntimeError as exc:
         if str(exc) == "running":
             raise HTTPException(status_code=409, detail="A quality check is already running for this job.")
+        if str(exc) == "dispatch":
+            raise HTTPException(status_code=503, detail="Work dispatch is not configured.")
         trace_id = log_exception(logger, "Quality check failed", job_id=job_id)
         raise HTTPException(
             status_code=500, detail=f"{QUALITY_CHECK_FAILED} (ref {trace_id})"

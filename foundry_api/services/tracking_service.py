@@ -21,13 +21,13 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from foundry_api.background import spawn
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.container import Container
 from foundry_api.errors import QUALITY_CHECK_FAILED, REANCHOR_FAILED, TRACKING_FAILED
 from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
-from foundry_api.services.quality_service import perform_quality_check
 
 logger = logging.getLogger(__name__)
 
@@ -148,34 +148,6 @@ def _worker_objects_payload(objects: list[ObjectTrack]) -> list[dict[str, Any]]:
         }
         for obj in objects
     ]
-
-
-class _QualityCheckProgress:
-    """Throttled per-frame progress reporter for the automated quality check."""
-
-    MIN_PERCENT_DELTA = 5
-
-    def __init__(self, job_id: str, publish) -> None:
-        self.job_id = job_id
-        self._publish = publish
-        self.loop = asyncio.get_running_loop()
-        self._last_percent = -1
-
-    def __call__(self, done: int, total: int) -> None:
-        percent = int(100 * done / max(1, total))
-        if done != total and percent - self._last_percent < self.MIN_PERCENT_DELTA:
-            return
-        self._last_percent = percent
-        asyncio.run_coroutine_threadsafe(
-            self._publish(
-                self.job_id,
-                f"Quality check: {done}/{total} frames checked ({percent}%)",
-                "info",
-                source="tracking-api-quality-check",
-                quality_percent=percent,
-            ),
-            self.loop,
-        )
 
 
 # ``reanchor-<26-char attempt id>-<job id>``: queue-dispatched re-anchors.
@@ -338,7 +310,12 @@ class TrackingService:
         # the "Use dataset" hub shows it (plan §5.3).
         await self._c.cache.delete("dataset:list")
         await self.publish_log(job_id, "Tracking completed successfully.", "success")
+        await self._jobs.persist(job)
+        # The check runs on the media worker and can take minutes: follow it in the
+        # background so the worker's "complete" request returns at once.
+        spawn(self._finish_with_quality_check(job_id, job), name=f"auto-qc-{job_id}")
 
+    async def _finish_with_quality_check(self, job_id: str, job) -> None:
         try:
             quality = await self._run_auto_quality_check(job_id)
         except Exception:  # noqa: BLE001 - tracking itself succeeded
@@ -407,26 +384,7 @@ class TrackingService:
                     pass
 
     async def _run_auto_quality_check(self, job_id: str) -> dict[str, Any]:
-        """Run the dataset quality check for a just-completed tracking job."""
-        job = self._jobs.get_live(job_id)
-        dataset_dir: str | None = None
-        objects_payload: list[dict[str, Any]] = []
-        if job is not None and job.output_dir and Path(job.output_dir).is_dir():
-            dataset_dir = job.output_dir
-            objects_payload = [obj.to_dict() for obj in await self._objects.list(job_id)]
-        else:
-            found = self._dataset.find_dataset_dir(job_id)
-            if found is not None:
-                dataset_dir = str(found)
-                objects_payload = self._dataset.load_objects(found)
-
-        if dataset_dir is None:
-            await self.publish_log(
-                job_id, "Quality check skipped: no annotated dataset found.", "warn",
-                source="tracking-api-quality-check",
-            )
-            return {"status": "skipped"}
-
+        """Run the dataset quality check (on the media worker) for a just-completed job."""
         await self.publish_log(
             job_id,
             "Tracking finished — running automated dataset quality check…",
@@ -434,27 +392,20 @@ class TrackingService:
             source="tracking-api-quality-check",
             quality_check_started=True,
         )
-
         try:
-            result = await asyncio.to_thread(
-                perform_quality_check, dataset_dir, objects_payload, _QualityCheckProgress(job_id, self.publish_log)
+            result = await self._c.services["quality"].run_quality_check(job_id)
+        except LookupError:
+            await self.publish_log(
+                job_id, "Quality check skipped: no annotated dataset found.", "warn",
+                source="tracking-api-quality-check",
             )
-            await asyncio.to_thread(
-                self._dataset.publish_dataset, job_id, Path(dataset_dir)
-            )
+            return {"status": "skipped"}
         except Exception:  # noqa: BLE001
             logger.exception("Automated quality check failed for job %s", job_id)
             await self.publish_log(job_id, QUALITY_CHECK_FAILED, "error", source="tracking-api-quality-check")
             return {"status": "failed"}
 
-        summary = {
-            "totalFrames": result.get("total", 0),
-            "goodFrames": result.get("good", 0),
-            "flaggedFrames": result.get("bad", 0),
-        }
-        issues = self._quality.format_issues(result)
-        await self._quality.persist_reannotation(job_id, summary, issues)
-
+        summary = result["summary"]
         if summary["flaggedFrames"] > 0:
             await self.publish_log(
                 job_id,

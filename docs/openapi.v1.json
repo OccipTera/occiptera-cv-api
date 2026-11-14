@@ -888,23 +888,67 @@
         "title": "Preferences",
         "type": "object"
       },
-      "QualityCheckResult": {
+      "QualityCheckRun": {
         "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "issueCount": {
-            "title": "Issuecount",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issuecount"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
           },
           "summary": {
-            "additionalProperties": true,
-            "title": "Summary",
-            "type": "object"
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
           }
         },
         "required": [
-          "summary",
-          "issueCount"
+          "runId",
+          "state"
         ],
-        "title": "QualityCheckResult",
+        "title": "QualityCheckRun",
         "type": "object"
       },
       "QualityIssueAction": {
@@ -2795,7 +2839,7 @@
     },
     "/api/v1/jobs/{job_id}/quality-checks": {
       "post": {
-        "description": "Checks the job's tracking output frame by frame. The flagged frames are then\nlisted at ``quality-issues``.",
+        "description": "Queues a check of the job's tracking output, frame by frame, on the media\nworker. Follow the run at the ``Location``; when it completes the flagged frames\nare listed at ``quality-issues``.",
         "operationId": "qualityChecks_start",
         "parameters": [
           {
@@ -2809,11 +2853,11 @@
           }
         ],
         "responses": {
-          "201": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/QualityCheckResult"
+                  "$ref": "#/components/schemas/QualityCheckRun"
                 }
               }
             },
@@ -2830,7 +2874,58 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Run the quality check",
+        "summary": "Start the quality check",
+        "tags": [
+          "Quality"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/quality-checks/{check_id}": {
+      "get": {
+        "operationId": "qualityChecks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "title": "Check Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityCheckRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Follow a quality check",
         "tags": [
           "Quality"
         ]

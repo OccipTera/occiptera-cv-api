@@ -18,7 +18,7 @@ from foundry_api.api.pagination import decode_cursor, encode_cursor
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user, get_quality_service
-from foundry_api.errors import QUALITY_CHECK_FAILED, log_exception
+from foundry_api.errors import QUALITY_CHECK_FAILED
 from foundry_api.models import User
 
 logger = logging.getLogger(__name__)
@@ -29,9 +29,14 @@ MAX_PAGE = 200
 MAX_FRAMES_PER_ACTION = 5000
 
 
-class QualityCheckResult(CamelModel):
-    summary: dict[str, Any]
-    issue_count: int
+class QualityCheckRun(CamelModel):
+    run_id: str
+    state: str
+    progress: float | None = None
+    # Present once the check has finished.
+    summary: dict[str, Any] | None = None
+    issue_count: int | None = None
+    error: str | None = None
 
 
 class QualityIssuePage(CamelModel):
@@ -55,24 +60,58 @@ class QualityIssueChange(CamelModel):
     skipped: list[str] = Field(default_factory=list)
 
 
-@router.post("/quality-checks", status_code=201, response_model=QualityCheckResult,
-             operation_id="qualityChecks_start", summary="Run the quality check")
-async def run_quality_check(
+def _view(run, entry: dict[str, Any] | None = None) -> QualityCheckRun:
+    failed = run.state.value in ("FAILED", "CANCELLED")
+    done = run.state.value == "COMPLETED" and entry is not None
+    return QualityCheckRun(
+        run_id=run.attempt_id, state=run.state.value, progress=run.progress,
+        summary=entry.get("summary") if done else None,
+        issue_count=len(entry.get("issues") or []) if done else None,
+        error=QUALITY_CHECK_FAILED if failed else None,
+    )
+
+
+@router.post("/quality-checks", status_code=202, response_model=QualityCheckRun,
+             operation_id="qualityChecks_start", summary="Start the quality check")
+async def start_quality_check(
     job_id: str, request: Request, response: Response, user: User = Depends(get_current_user),
 ):
-    """Checks the job's tracking output frame by frame. The flagged frames are then
-    listed at ``quality-issues``."""
+    """Queues a check of the job's tracking output, frame by frame, on the media
+    worker. Follow the run at the ``Location``; when it completes the flagged frames
+    are listed at ``quality-issues``."""
     try:
-        result = await get_quality_service(request).run_quality_check(job_id)
+        run = await get_quality_service(request).start_quality_check(job_id)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:
         if str(exc) == "running":
             raise HTTPException(status_code=409, detail="A quality check is already running for this job.") from exc
-        trace_id = log_exception(logger, "Quality check failed", job_id=job_id)
-        raise HTTPException(status_code=500, detail=f"{QUALITY_CHECK_FAILED} (ref {trace_id})") from exc
-    response.headers["Location"] = f"/api/v1/jobs/{job_id}/quality-issues"
-    return QualityCheckResult(summary=result["summary"], issue_count=len(result["issues"]))
+        if str(exc) == "dispatch":
+            raise HTTPException(status_code=503, detail="Work dispatch is not configured.") from exc
+        raise
+    response.headers["Location"] = f"/api/v1/jobs/{job_id}/quality-checks/{run.attempt_id}"
+    return _view(run)
+
+
+@router.get("/quality-checks/{check_id}", response_model=QualityCheckRun, response_model_exclude_none=True,
+            operation_id="qualityChecks_get", summary="Follow a quality check")
+async def get_quality_check(job_id: str, check_id: str, request: Request, user: User = Depends(get_current_user)):
+    from foundry_api.dispatch.messages import JobKind
+    from foundry_api.dispatch.service import RunNotFound
+
+    runs = request.app.state.container.services.get("runs")
+    if runs is None:
+        raise HTTPException(status_code=503, detail="Work dispatch is not configured.")
+    try:
+        run = await runs.get(job_id, check_id)
+    except RunNotFound as exc:
+        raise HTTPException(status_code=404, detail="Quality check not found.") from exc
+    if run.kind is not JobKind.QUALITY_RUN:
+        raise HTTPException(status_code=404, detail="Quality check not found.")
+    entry = None
+    if run.state.value == "COMPLETED":
+        entry = await get_quality_service(request).get_reannotation(job_id)
+    return _view(run, entry)
 
 
 @router.get("/quality-issues", response_model=QualityIssuePage, operation_id="qualityIssues_list",

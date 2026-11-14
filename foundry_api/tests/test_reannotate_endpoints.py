@@ -1821,9 +1821,22 @@ def test_v1_run_a_check_then_list_filter_and_page_the_flagged_frames(env):
     frame_id = _flag_frame(client, "job-q1", dataset_dir, frame=1)
 
     started = client.post("/api/v1/jobs/job-q1/quality-checks")
-    assert started.status_code == 201
-    assert started.headers["location"] == "/api/v1/jobs/job-q1/quality-issues"
-    assert started.json()["issueCount"] >= 1 and "summary" in started.json()
+    assert started.status_code == 202, started.text
+    run_id = started.json()["runId"]
+    assert started.headers["location"] == f"/api/v1/jobs/job-q1/quality-checks/{run_id}"
+
+    # The media worker (an in-process one in tests) finishes the run.
+    import time
+
+    deadline = time.time() + 15
+    view = client.get(started.headers["location"]).json()
+    while view["state"] not in ("COMPLETED", "FAILED", "CANCELLED") and time.time() < deadline:
+        time.sleep(0.1)
+        view = client.get(started.headers["location"]).json()
+    assert view["state"] == "COMPLETED", view
+    assert view["issueCount"] >= 1 and "summary" in view
+    # Another check can start once this one is done; an unknown id is a 404.
+    assert client.get("/api/v1/jobs/job-q1/quality-checks/nope").status_code == 404
 
     page = client.get("/api/v1/jobs/job-q1/quality-issues").json()
     assert page["total"] >= 1 and any(i["frameId"] == frame_id for i in page["items"])
@@ -1930,3 +1943,15 @@ def test_v1_reanchor_batch_rules(env):
     bad_box = _item(1)
     bad_box["bbox"] = {"x1": 10, "y1": 10, "x2": 5, "y2": 5}
     assert client.post(url, json={"items": [bad_box]}).status_code == 400
+
+
+def test_v1_quality_check_without_a_dataset_is_a_404_and_does_not_queue(env):
+    client, container, upload_root, runs = env
+    import asyncio
+
+    _seed_completed_job(container, "job-q9", upload_root, OBJECTS)
+    for blob in container.blob_client.list_blobs(container.settings.blob.dataset_container, "job-q9/"):
+        container.blob_client.delete_prefix(container.settings.blob.dataset_container, blob["name"])
+    res = client.post("/api/v1/jobs/job-q9/quality-checks")
+    assert res.status_code == 404
+    assert asyncio.run(runs.list_for_job("job-q9")) == []

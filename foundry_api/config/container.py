@@ -258,6 +258,7 @@ def build_container(
         container.services["tracking"].register_run_listener()
         container.services["training"].register_run_listener()
         container.services["video_uploads"].register_run_listener()
+        container.services["quality"].register_run_listener()
     return container
 
 

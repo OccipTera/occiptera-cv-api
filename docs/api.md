@@ -68,7 +68,8 @@
 
 | Method | Path | What it does | Operation id |
 |---|---|---|---|
-| POST | `/api/v1/jobs/{job_id}/quality-checks` | Run the quality check | `qualityChecks_start` |
+| POST | `/api/v1/jobs/{job_id}/quality-checks` | Start the quality check | `qualityChecks_start` |
+| GET | `/api/v1/jobs/{job_id}/quality-checks/{check_id}` | Follow a quality check | `qualityChecks_get` |
 | GET | `/api/v1/jobs/{job_id}/quality-issues` | List the flagged frames | `qualityIssues_list` |
 | PATCH | `/api/v1/jobs/{job_id}/quality-issues` | Accept, ignore, mark not visible, restore or reset flagged frames | `qualityIssues_update` |
 
