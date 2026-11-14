@@ -8,6 +8,7 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `JOBS_FIRST_ID` | int | `1001` | ≥ 1 | First numeric job id handed out by the job counter. |
 | `JOBS_PAGE_DEFAULT` | int | `20` | ≥ 1 and ≤ 1000 | Default page size of the job list. |
 | `JOBS_PAGE_MAX` | int | `100` | ≥ 1 and ≤ 1000 | Largest page size the job list accepts. |
+| `REANCHOR_MAX_SPAN_FRAMES` | int | `0` | ≥ 0 | Re-track at most this many frames after a re-anchor's start frame (0 = to the end of the video). |
 | `QC_MIN_MASK_PIXELS` | int | `200` | ≥ 1 | Quality check: masks smaller than this many pixels are suspect. |
 | `QC_MAX_MASK_AREA_RATIO` | float | `0.7` | ≥ 0.01 and ≤ 1 | Quality check: a single mask covering more of the frame than this is suspect. |
 | `QC_CENTER_JUMP_RATIO` | float | `0.35` | ≥ 0.01 and ≤ 1 | Quality check: centre movement above this fraction of the frame diagonal is a jump. |
