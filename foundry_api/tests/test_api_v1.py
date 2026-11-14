@@ -159,3 +159,38 @@ def test_v1_operations_are_documented():
             assert op.get("operationId"), f"{method} {path} has no operationId"
             assert op.get("summary"), f"{method} {path} has no summary"
     assert seen >= 4
+
+
+def test_uploads_streams_in_bounded_chunks(env, monkeypatch):
+    """Plan 06: the proxy never holds more than one chunk of the video."""
+    from foundry_api.blob import keys
+    from foundry_api.config import tunables as tunables_module
+
+    client, container = env
+    payload = bytes(range(256)) * 4096  # 1 MiB
+    container.blob_client.upload_bytes(
+        payload, container.settings.blob.video_container, keys.video_key(JOB, "clip.mp4")
+    )
+
+    calls = []
+    real = container.blob_client.download_range
+
+    def spy(c, k, offset, length):
+        calls.append(length)
+        return real(c, k, offset, length)
+
+    monkeypatch.setattr(container.blob_client, "download_range", spy)
+    monkeypatch.setattr(
+        tunables_module.get_tunables(), "media_stream_chunk_bytes", 64 * 1024, raising=False
+    )
+
+    full = client.get(f"/uploads/{JOB}/clip.mp4")
+    assert full.status_code == 200 and full.content == payload
+    assert max(calls) <= 64 * 1024 and len(calls) == 16
+
+    calls.clear()
+    part = client.get(f"/uploads/{JOB}/clip.mp4", headers={"Range": "bytes=1000-200999"})
+    assert part.status_code == 206
+    assert part.content == payload[1000:201000]
+    assert part.headers["content-range"] == f"bytes 1000-200999/{len(payload)}"
+    assert max(calls) <= 64 * 1024

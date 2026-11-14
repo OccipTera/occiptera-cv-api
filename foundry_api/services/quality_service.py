@@ -49,6 +49,7 @@ import numpy as np
 from PIL import Image
 
 from foundry_api.config.tunables import get_tunables
+from foundry_api.overrides import MASK_FOREGROUND_THRESHOLD
 from foundry_api.blob import keys
 from foundry_api.config.container import Container
 from foundry_api.storage import entities
@@ -81,12 +82,20 @@ def _read_mask(path: Path) -> dict[str, Any] | None:
     if arr.ndim != 2:
         arr = arr[..., 0]
 
-    mask = (arr > 127).astype(bool)
-    return {
-        "pixels": int(mask.sum()),
-        "total": int(arr.size),
-        "center": tuple(float(v) for v in np.argwhere(mask).mean(axis=0)) if mask.any() else None,
-    }
+    mask = arr > MASK_FOREGROUND_THRESHOLD
+    pixels = int(mask.sum())
+    center = None
+    if pixels:
+        # (row, col) centroid from per-axis sums: avoids the N x 2 int64 array
+        # that ``np.argwhere(mask).mean(axis=0)`` allocates for every
+        # foreground pixel.
+        row_counts = mask.sum(axis=1)
+        col_counts = mask.sum(axis=0)
+        center = (
+            float(row_counts @ np.arange(mask.shape[0]) / pixels),
+            float(col_counts @ np.arange(mask.shape[1]) / pixels),
+        )
+    return {"pixels": pixels, "total": int(arr.size), "center": center}
 
 
 def _build_objects_meta(objects: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:

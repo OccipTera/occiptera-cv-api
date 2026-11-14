@@ -156,5 +156,28 @@ def test_dangling_identity_mapping_raises_not_found(fake_container):
     svc = _service(fake_container)
     asyncio.run(svc.resolve_or_create(_identity(subject="ghost")))
     fake_container.user_repo._rows.clear()
+    svc._user_cache.clear()
     with pytest.raises(UserNotFoundError):
         asyncio.run(svc.resolve_or_create(_identity(subject="ghost")))
+
+
+def test_resolved_user_is_cached_and_status_change_invalidates(fake_container):
+    """Plan 06: a returning user costs no table reads inside the TTL."""
+    svc = _service(fake_container)
+    user = asyncio.run(svc.resolve_or_create(_identity(subject="cached")))
+
+    reads = {"n": 0}
+    real_get = fake_container.user_repo.get
+
+    def counting_get(user_id):
+        reads["n"] += 1
+        return real_get(user_id)
+
+    fake_container.user_repo.get = counting_get
+    for _ in range(5):
+        assert asyncio.run(svc.resolve_or_create(_identity(subject="cached"))).user_id == user.user_id
+    assert reads["n"] == 0
+
+    asyncio.run(svc.set_status(user.user_id, "suspended"))
+    with pytest.raises(UserSuspendedError):
+        asyncio.run(svc.resolve_or_create(_identity(subject="cached")))

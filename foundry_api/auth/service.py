@@ -13,6 +13,8 @@ id is discarded, leaving at most one harmless orphaned ``Users`` row).
 from __future__ import annotations
 
 import asyncio
+import time
+from dataclasses import replace
 import logging
 from datetime import datetime, timezone
 from typing import Any
@@ -27,6 +29,7 @@ from foundry_api.models import (
     User,
     _now_iso,
 )
+from foundry_api.config.tunables import get_tunables
 from foundry_api.storage import entities
 
 logger = logging.getLogger(__name__)
@@ -73,6 +76,10 @@ class UserService:
         self._identity_repo = container.user_identity_repo
         self._counter_repo = container.counter_repo
         self._settings = container.settings
+        # (issuer, subject) -> (user, monotonic expiry). Resolving a user is
+        # three table operations; doing it on every request (every video
+        # Range chunk and thumbnail included) dominated request cost.
+        self._user_cache: dict[tuple[str, str], tuple[User, float]] = {}
 
     # -- resolve / register ------------------------------------------------
 
@@ -81,7 +88,15 @@ class UserService:
 
         Raises ``UserSuspendedError`` when the resolved account is suspended.
         """
-        user = await asyncio.to_thread(self._resolve_or_create_sync, identity)
+        ttl = get_tunables().user_cache_ttl_seconds
+        key = (identity.issuer, identity.subject)
+        cached = self._user_cache.get(key) if ttl > 0 else None
+        if cached is not None and cached[1] > time.monotonic():
+            user = replace(cached[0])
+        else:
+            user = await asyncio.to_thread(self._resolve_or_create_sync, identity)
+            if ttl > 0:
+                self._user_cache[key] = (replace(user), time.monotonic() + ttl)
         if not user.is_active:
             raise UserSuspendedError(
                 f"User {user.user_id} is suspended"
@@ -159,10 +174,15 @@ class UserService:
 
     # -- profile / status --------------------------------------------------
 
+    def _invalidate_cached_user(self, user_id: int) -> None:
+        for key in [k for k, (u, _) in self._user_cache.items() if u.user_id == user_id]:
+            self._user_cache.pop(key, None)
+
     async def update_profile(
         self, user_id: int, display_name: str | None = None
     ) -> User:
         """Update the permitted profile fields (display name)."""
+        self._invalidate_cached_user(user_id)
         return await asyncio.to_thread(
             self._update_profile_sync, user_id, display_name
         )
@@ -187,6 +207,7 @@ class UserService:
         """Set the account status (``active`` / ``suspended``)."""
         if status not in (USER_STATUS_ACTIVE, USER_STATUS_SUSPENDED):
             raise ValueError(f"Invalid status: {status}")
+        self._invalidate_cached_user(user_id)
         return await asyncio.to_thread(self._set_status_sync, user_id, status)
 
     def _set_status_sync(self, user_id: int, status: str) -> User:

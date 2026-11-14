@@ -10,15 +10,13 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from azure.core.exceptions import ResourceExistsError
-from azure.data.tables import TableClient
+from azure.data.tables import UpdateMode, TableClient
 from azure.core.exceptions import HttpResponseError
 
 from foundry_api.storage.table_client import (
     TABLE_TRACKING_JOBS,
     TableClientFactory,
     entity_etag,
-    etag_update_kwargs,
 )
 
 logger = logging.getLogger(__name__)
@@ -64,42 +62,16 @@ class JobRepository:
         return [dict(e) for e in entities]
 
     def upsert(self, entity: dict[str, Any]) -> None:
-        """Create-or-update a job row with ETag optimistic concurrency.
+        """Create-or-update a job row in ONE round-trip (merge semantics).
 
-        On a lost update (HTTP 412) the row is re-read and the update retried
-        once; a second conflict is logged and re-raised.
+        This used to be GET + create/update with an ETag read a moment
+        earlier, which cost two requests and protected nothing: the ETag was
+        always fresh. State transitions that need real optimistic concurrency
+        use a conditional update (plan 03), not this path.
         """
-        row_key = str(entity["RowKey"])
-        existing = self.get(row_key)
-        if existing is None:
-            try:
-                self._factory.execute(lambda: self._client.create_entity(entity))
-                return
-            except ResourceExistsError:
-                # A concurrent create won the race — fall through to update.
-                existing = self.get(row_key)
-                if existing is None:
-                    raise
-
-        for attempt in range(2):
-            try:
-                self._factory.execute(
-                    lambda: self._client.update_entity(
-                        entity=entity, **etag_update_kwargs(existing)
-                    )
-                )
-                return
-            except HttpResponseError as exc:
-                if getattr(exc, "status_code", None) == 412 and attempt == 0:
-                    logger.warning(
-                        "ETag conflict upserting job %s — re-reading and retrying", row_key
-                    )
-                    existing = self.get(row_key)
-                    if existing is None:
-                        self._factory.execute(lambda: self._client.create_entity(entity))
-                        return
-                    continue
-                raise
+        self._factory.execute(
+            lambda: self._client.upsert_entity(entity=entity, mode=UpdateMode.MERGE)
+        )
 
     def delete(self, job_id: str) -> None:
         """Delete a job row (no-op when it does not exist)."""

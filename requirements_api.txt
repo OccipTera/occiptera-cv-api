@@ -9,6 +9,7 @@ opencv-python-headless==5.0.0.93
 PyYAML==6.0.3
 azure-data-tables==12.7.0
 azure-storage-blob==12.25.0
+azure-storage-queue==12.12.0
 azure-identity==1.25.1
 redis==8.1.0
 # Centralized logging pipeline (plan CENTRALIZED-LOGGING-PLAN.md): the API

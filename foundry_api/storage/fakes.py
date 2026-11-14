@@ -95,6 +95,58 @@ class FakeTrainingRepository:
         self._links.pop(str(job_id), None)
 
 
+class FakeRunRepository:
+    """In-memory ``JobRuns`` table with real ETag (version) semantics."""
+
+    def __init__(self) -> None:
+        self._rows: dict[tuple[str, str], dict[str, Any]] = {}
+        self._version = 0
+
+    def _key(self, entity: dict[str, Any]) -> tuple[str, str]:
+        return str(entity["PartitionKey"]), str(entity["RowKey"])
+
+    def _stamp(self, row: dict[str, Any]) -> dict[str, Any]:
+        self._version += 1
+        row["etag"] = f"v{self._version}"
+        return row
+
+    def get(self, job_id: str, attempt_id: str) -> dict[str, Any] | None:
+        row = self._rows.get((str(job_id), str(attempt_id)))
+        return copy.deepcopy(row) if row is not None else None
+
+    def create(self, entity: dict[str, Any]) -> bool:
+        key = self._key(entity)
+        if key in self._rows:
+            return False
+        self._rows[key] = self._stamp(copy.deepcopy(entity))
+        return True
+
+    def update_if_match(self, entity: dict[str, Any], etag: str | None) -> bool:
+        key = self._key(entity)
+        current = self._rows.get(key)
+        if current is None:
+            return False
+        if etag is not None and current.get("etag") != etag:
+            return False
+        merged = {**current, **copy.deepcopy(entity)}
+        merged.pop("etag", None)
+        self._rows[key] = self._stamp(merged)
+        return True
+
+    def list_for_job(self, job_id: str) -> list[dict[str, Any]]:
+        return [copy.deepcopy(r) for (pk, _), r in self._rows.items() if pk == str(job_id)]
+
+    def list_active(self) -> list[dict[str, Any]]:
+        terminal = {"COMPLETED", "FAILED", "CANCELLED", "DRAFT"}
+        return [copy.deepcopy(r) for r in self._rows.values() if r.get("state") not in terminal]
+
+    def delete_by_job(self, job_id: str) -> int:
+        keys = [k for k in self._rows if k[0] == str(job_id)]
+        for key in keys:
+            self._rows.pop(key, None)
+        return len(keys)
+
+
 class FakeVideoRepository:
     def __init__(self) -> None:
         self._rows: dict[str, dict[str, Any]] = {}
@@ -307,6 +359,7 @@ def build_fake_container(settings, blob_client=None, staging=None) -> "Container
     Azurite is required.
     """
     from foundry_api.config.container import build_container
+    from foundry_api.dispatch.job_queue import InMemoryJobQueue
 
     return build_container(
         settings,
@@ -323,10 +376,13 @@ def build_fake_container(settings, blob_client=None, staging=None) -> "Container
         steps_repo=FakeStepsRepository(),
         user_repo=FakeUserRepository(),
         user_identity_repo=FakeUserIdentitiesRepository(),
+        run_repo=FakeRunRepository(),
+        job_queue=InMemoryJobQueue(),
     )
 
 
 __all__ = [
+    "FakeRunRepository",
     "FakeJobRepository",
     "FakeReannotationRepository",
     "FakeReviewRepository",

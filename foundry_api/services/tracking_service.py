@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Any
 from common_logging import build_event, get_publisher
 from foundry_api.config.tunables import get_tunables
+from foundry_api.dispatch.messages import JobKind
+from foundry_api.jsonl_tail import JsonlTail
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.container import Container
@@ -375,9 +377,30 @@ def _write_atomic(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
+# ``reanchor-<26-char attempt id>-<job id>``: queue-dispatched re-anchors.
+_QUEUE_OPERATION = re.compile(r"reanchor-([0-9A-HJKMNP-TV-Z]{26})-(.+)")
+
+
+class _TrackingRunListener:
+    """Adapts RunService lifecycle hooks to TrackingService (queue dispatch)."""
+
+    def __init__(self, service: "TrackingService") -> None:
+        self._service = service
+
+    async def on_progress(self, run) -> None:
+        await self._service._on_run_progress(run)
+
+    async def on_completed(self, run) -> None:
+        await self._service._on_run_completed(run)
+
+    async def on_failed(self, run) -> None:
+        await self._service._on_run_failed(run)
+
+
 class TrackingService:
     def __init__(self, container: Container) -> None:
         self._c = container
+        self._last_progress_persist: dict[str, float] = {}
         self._jobs = container.services["job"]
         self._quality = container.services["quality"]
         self._dataset = container.services["dataset"]
@@ -478,6 +501,15 @@ class TrackingService:
             await self._jobs.persist(job)
             await self.publish_log(job_id, f"Queued tracking worker with model '{model_id}' in tracking container")
 
+            if self._queue_dispatch_enabled():
+                # Durable dispatch (plan 03): hand the request to the queue and
+                # return. Progress, completion and failure arrive through the
+                # worker API and the run listener below; this task holds no state.
+                await self._c.services["runs"].start_run(
+                    job_id, JobKind.TRACKING_RUN, job.user_id, request_payload
+                )
+                return
+
             worker_dir.mkdir(parents=True, exist_ok=True)
             job_file = worker_dir / f"{job_id}.job.json"
             result_file = worker_dir / f"{job_id}.result.json"
@@ -494,6 +526,7 @@ class TrackingService:
             started_at = loop.time()
             last_progress_at = started_at
             published_log_lines = 0
+            log_tail = JsonlTail(log_file)
 
             async def track_worker_progress() -> None:
                 """Read the worker's JSONL and update the job's progress.
@@ -504,14 +537,10 @@ class TrackingService:
                 side-effect) and emits throttled API-side progress ticks.
                 """
                 nonlocal published_log_lines
-                if not log_file.exists():
-                    return
-                lines = log_file.read_text(encoding="utf-8").splitlines(keepends=True)
-                complete_lines = [line for line in lines if line.endswith(("\n", "\r"))]
-                new_lines = complete_lines[published_log_lines:]
-                published_log_lines = len(complete_lines)
+                new_lines = log_tail.read_new_lines()
                 if not new_lines:
                     return
+                published_log_lines += len(new_lines)
 
                 emitted_a_line = False
                 for raw in new_lines:
@@ -566,25 +595,7 @@ class TrackingService:
                     error_msg = worker_result.get("stderr") or worker_result.get("stdout") or "Tracking worker exited with an error"
                     raise RuntimeError(f"Worker failed (exit code {worker_result.get('returncode')}): {error_msg}")
 
-                job.status = TrackingJobStatus.COMPLETED
-                job.progress = 100.0
-                job.output_dir = (
-                    f"blob://{self._c.settings.blob.dataset_container}/{job_id}/"
-                )
-                job.updated_at = datetime.now(timezone.utc).isoformat()
-                await self._steps.record_step(job_id, "annotate")
-                await self._steps.record_step(job_id, "tracking")
-                # A completed job now has a dataset: drop the derived dataset
-                # list so the "Use dataset" hub shows it (plan §5.3).
-                await self._c.cache.delete("dataset:list")
-                await self.publish_log(job_id, "Tracking completed successfully.", "success")
-
-                try:
-                    quality = await self._run_auto_quality_check(job_id)
-                except Exception:  # noqa: BLE001 - tracking itself succeeded
-                    logger.exception("Quality check phase crashed for job %s", job_id)
-                    quality = {"status": "failed"}
-                await self.publish_log(job_id, "", "info", done=True, quality=quality)
+                await self._finish_success(job_id)
             else:
                 logger.info("Job was stopped manually before completion", job_id)
 
@@ -597,13 +608,87 @@ class TrackingService:
                 self._signal_worker_stop(job_id)
             except OSError:
                 logger.warning("Could not signal worker stop for job %s", job_id, exc_info=True)
-            live = self._jobs.get_live(job_id)
-            if live is not None and live.status != TrackingJobStatus.CANCELLED:
-                live.status = TrackingJobStatus.FAILED
-                live.progress = 0.0
-                live.updated_at = datetime.now(timezone.utc).isoformat()
-                await self._jobs.persist(live)
-                await self.publish_log(job_id, TRACKING_FAILED, "error", done=True)
+            await self._finish_failure(job_id)
+
+    # -- completion handling shared by the file and queue paths -----------------
+
+    async def _finish_success(self, job_id: str) -> None:
+        """Mark the job COMPLETED and run the automated quality check."""
+        job = self._jobs.get_live(job_id)
+        if job is None or job.status == TrackingJobStatus.CANCELLED:
+            return
+        job.status = TrackingJobStatus.COMPLETED
+        job.progress = 100.0
+        job.output_dir = f"blob://{self._c.settings.blob.dataset_container}/{job_id}/"
+        job.updated_at = datetime.now(timezone.utc).isoformat()
+        await self._steps.record_step(job_id, "annotate")
+        await self._steps.record_step(job_id, "tracking")
+        # A completed job now has a dataset: drop the derived dataset list so
+        # the "Use dataset" hub shows it (plan §5.3).
+        await self._c.cache.delete("dataset:list")
+        await self.publish_log(job_id, "Tracking completed successfully.", "success")
+
+        try:
+            quality = await self._run_auto_quality_check(job_id)
+        except Exception:  # noqa: BLE001 - tracking itself succeeded
+            logger.exception("Quality check phase crashed for job %s", job_id)
+            quality = {"status": "failed"}
+        await self.publish_log(job_id, "", "info", done=True, quality=quality)
+        await self._jobs.persist(job)
+
+    async def _finish_failure(self, job_id: str) -> None:
+        live = self._jobs.get_live(job_id)
+        if live is not None and live.status != TrackingJobStatus.CANCELLED:
+            live.status = TrackingJobStatus.FAILED
+            live.progress = 0.0
+            live.updated_at = datetime.now(timezone.utc).isoformat()
+            await self._jobs.persist(live)
+            await self.publish_log(job_id, TRACKING_FAILED, "error", done=True)
+
+    # -- durable dispatch (plan 03) -----------------------------------------------
+
+    def _queue_dispatch_enabled(self) -> bool:
+        return self._c.settings.dispatch_mode == "queue" and self._c.services.get("runs") is not None
+
+    def register_run_listener(self) -> None:
+        runs = self._c.services.get("runs")
+        if runs is not None:
+            runs.add_listener(JobKind.TRACKING_RUN, _TrackingRunListener(self))
+
+    async def _on_run_progress(self, run) -> None:
+        job = self._jobs.get_live(run.job_id)
+        if job is None or job.status == TrackingJobStatus.CANCELLED:
+            return
+        job.progress = run.progress
+        job.current_frame = run.current_frame
+        job.total_frames = run.total_frames
+        # Persist at most every few seconds: progress ticks are frequent.
+        now = time.monotonic()
+        if now - self._last_progress_persist.get(run.job_id, 0.0) >= 5.0:
+            self._last_progress_persist[run.job_id] = now
+            job.updated_at = datetime.now(timezone.utc).isoformat()
+            await self._jobs.persist(job)
+
+    async def _on_run_completed(self, run) -> None:
+        self._last_progress_persist.pop(run.job_id, None)
+        await self._finish_success(run.job_id)
+
+    async def _on_run_failed(self, run) -> None:
+        self._last_progress_persist.pop(run.job_id, None)
+        await self._finish_failure(run.job_id)
+
+    async def _cancel_active_run(self, job_id: str) -> None:
+        runs = self._c.services.get("runs")
+        if runs is None:
+            return
+        from foundry_api.dispatch.service import RunConflict
+
+        for run in await runs.list_for_job(job_id):
+            if run.kind is JobKind.TRACKING_RUN and run.state.value in ("QUEUED", "RETRYING", "STARTING", "RUNNING", "FINALIZING"):
+                try:
+                    await runs.request_cancel(job_id, run.attempt_id)
+                except RunConflict:
+                    pass
 
     async def _run_auto_quality_check(self, job_id: str) -> dict[str, Any]:
         """Run the dataset quality check for a just-completed tracking job."""
@@ -683,8 +768,19 @@ class TrackingService:
         job = await self._jobs.get_job(job_id)
         if job is None:
             raise KeyError("job")
-        dataset_dir = self._dataset.dataset_dir_for(job_id)
-        if not job.video_file or dataset_dir is None:
+        queue_mode = self._queue_dispatch_enabled()
+        if queue_mode:
+            # The worker stages the dataset itself; the API only checks that
+            # one exists, without downloading it.
+            has_dataset = await asyncio.to_thread(
+                self._c.blob_client.list_blobs,
+                self._c.settings.blob.dataset_container,
+                blob_keys.dataset_prefix(job_id),
+            )
+            dataset_dir = True if has_dataset else None
+        else:
+            dataset_dir = self._dataset.dataset_dir_for(job_id)
+        if not job.video_file or not dataset_dir:
             raise KeyError("dataset")
         objects = await self._objects.list(job_id)
         target = next((obj for obj in objects if obj.object_id == object_id), None)
@@ -702,7 +798,8 @@ class TrackingService:
 
         operation_id = f"reanchor-{uuid.uuid4().hex}"
         worker_dir = Path(self._c.settings.tracking_jobs_dir)
-        worker_dir.mkdir(parents=True, exist_ok=True)
+        if not queue_mode:
+            worker_dir.mkdir(parents=True, exist_ok=True)
         request_payload = {
             "type": "reanchor",
             "job_id": operation_id,
@@ -722,6 +819,14 @@ class TrackingService:
             "bbox": {"x1": x1, "y1": y1, "x2": x2, "y2": y2},
             "modelId": job.model_id or "base_plus",
         }
+        if queue_mode:
+            run = await self._c.services["runs"].start_run(
+                job_id, JobKind.REANCHOR_RUN, job.user_id, request_payload
+            )
+            # The operation id carries the attempt and the job, so the status
+            # route can resolve and authorize it with no extra lookup table.
+            return {"operationId": f"reanchor-{run.attempt_id}-{job_id}", "status": "queued"}
+
         # Ownership sidecar: the worker deletes ``.job.json`` when it finishes,
         # but the status route must still resolve (and authorize) the
         # operation afterwards — otherwise the UI got a 404 instead of
@@ -739,6 +844,9 @@ class TrackingService:
     def reanchor_job_id(self, operation_id: str) -> str | None:
         """The dataset job a re-anchor operation belongs to (for ownership
         checks), or ``None`` when the operation is unknown."""
+        queued = _QUEUE_OPERATION.fullmatch(operation_id)
+        if queued:
+            return queued.group(2)
         if not re.fullmatch(r"reanchor-[0-9a-f]{32}", operation_id):
             return None
         worker_dir = Path(self._c.settings.tracking_jobs_dir)
@@ -756,6 +864,32 @@ class TrackingService:
             if job_id:
                 return str(job_id)
         return None
+
+    async def get_reanchor_status_async(self, operation_id: str) -> dict[str, Any] | None:
+        """Status for either dispatch mode (queue runs are read from the run table)."""
+        queued = _QUEUE_OPERATION.fullmatch(operation_id)
+        if not queued:
+            return self.get_reanchor_status(operation_id)
+        runs = self._c.services.get("runs")
+        if runs is None:
+            return None
+        from foundry_api.dispatch.service import RunNotFound
+        from foundry_api.dispatch.state_machine import RunState
+
+        try:
+            run = await runs.get(queued.group(2), queued.group(1))
+        except RunNotFound:
+            return None
+        if run.kind is not JobKind.REANCHOR_RUN:
+            return None
+        if run.state is RunState.COMPLETED:
+            return {"status": "completed", "error": None}
+        if run.state in (RunState.FAILED, RunState.CANCELLED):
+            logger.error("Re-anchor %s ended %s: %s", operation_id, run.state.value, run.error)
+            return {"status": "failed", "error": REANCHOR_FAILED}
+        if run.state in (RunState.RUNNING, RunState.FINALIZING, RunState.CANCELLING):
+            return {"status": "running"}
+        return {"status": "queued"}
 
     def get_reanchor_status(self, operation_id: str) -> dict[str, Any] | None:
         if not re.fullmatch(r"reanchor-[0-9a-f]{32}", operation_id):
@@ -791,6 +925,7 @@ class TrackingService:
         if job is None:
             raise KeyError(job_id)
 
+        await self._cancel_active_run(job_id)
         await self.publish_log(job_id, "Tracking job was manually stopped.", "warning", done=True)
 
         jobs_dir = Path(self._c.settings.tracking_jobs_dir)

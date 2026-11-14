@@ -1,0 +1,150 @@
+"""Worker-facing API (plan 03 §4.4): claim, heartbeat, complete, fail.
+
+Workers never touch Tables or Redis; every state change is validated here by
+the run state machine. Authentication is a shared secret (local/dev) compared
+in constant time; the cloud uses the ``Worker`` app role (plan 08). Excluded
+from the public OpenAPI.
+"""
+
+from __future__ import annotations
+
+import hmac
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import Field
+
+from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.config.tunables import get_tunables
+from foundry_api.dispatch.runs import RunRecord
+from foundry_api.dispatch.service import LeaseLost, RunConflict, RunNotFound, RunService
+
+INTERNAL_PREFIX = "/internal/v1/worker/"
+
+router = APIRouter(prefix="/internal/v1/worker", include_in_schema=False, tags=["Worker"])
+
+
+def require_worker(request: Request) -> None:
+    settings = request.app.state.container.settings
+    secret = settings.worker_shared_secret
+    if not secret:
+        raise HTTPException(status_code=503, detail="The worker API is not enabled.")
+    header = request.headers.get("authorization", "")
+    scheme, _, token = header.partition(" ")
+    if scheme.lower() != "bearer" or not hmac.compare_digest(token.encode(), secret.encode()):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+def get_run_service(request: Request) -> RunService:
+    service = request.app.state.container.services.get("runs")
+    if service is None:
+        raise HTTPException(status_code=503, detail="Job dispatch is not configured.")
+    return service
+
+
+class ClaimRequest(StrictRequest):
+    worker_id: str = Field(min_length=1, max_length=100)
+    dequeue_count: int = Field(default=1, ge=1)
+
+
+class HeartbeatRequest(StrictRequest):
+    worker_id: str = Field(min_length=1, max_length=100)
+    stage: str = Field(default="", max_length=60)
+    progress: float | None = Field(default=None, ge=0, le=100)
+    current_frame: int | None = Field(default=None, ge=0)
+    total_frames: int | None = Field(default=None, ge=0)
+    details: dict[str, Any] | None = None
+
+
+class CompleteRequest(StrictRequest):
+    worker_id: str = Field(min_length=1, max_length=100)
+    result: dict[str, Any] = Field(default_factory=dict)
+
+
+class FailRequest(StrictRequest):
+    worker_id: str = Field(min_length=1, max_length=100)
+    safe_message: str = Field(max_length=500)
+    retryable: bool = True
+    cancelled: bool = False
+
+
+class RunView(CamelModel):
+    job_id: str
+    attempt_id: str
+    kind: str
+    state: str
+    cancel_requested: bool
+    lease_expires_at: str | None = None
+    stage: str = ""
+    progress: float = 0.0
+
+
+class ClaimResponse(CamelModel):
+    run: RunView
+    request: dict[str, Any]
+    lease_seconds: int
+    heartbeat_seconds: int
+
+
+def _view(run: RunRecord) -> RunView:
+    return RunView(
+        job_id=run.job_id, attempt_id=run.attempt_id, kind=run.kind.value, state=run.state.value,
+        cancel_requested=run.cancel_requested,
+        lease_expires_at=run.lease_expires_at.isoformat() if run.lease_expires_at else None,
+        stage=run.stage, progress=run.progress,
+    )
+
+
+def _guard(call):
+    async def runner(*args, **kwargs):
+        try:
+            return await call(*args, **kwargs)
+        except RunNotFound as exc:
+            raise HTTPException(status_code=404, detail="Run not found") from exc
+        except LeaseLost as exc:
+            raise HTTPException(status_code=409, detail="lease_lost") from exc
+        except RunConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    return runner
+
+
+@router.post("/jobs/{job_id}/attempts/{attempt_id}/claim", response_model=ClaimResponse,
+             dependencies=[Depends(require_worker)])
+async def claim(job_id: str, attempt_id: str, body: ClaimRequest,
+                service: RunService = Depends(get_run_service)) -> ClaimResponse:
+    run = await _guard(service.claim)(job_id, attempt_id, body.worker_id, body.dequeue_count)
+    request_doc = await _guard(service.read_request)(run)
+    t = get_tunables()
+    return ClaimResponse(
+        run=_view(run), request=request_doc,
+        lease_seconds=t.dispatch_lease_seconds, heartbeat_seconds=t.dispatch_heartbeat_seconds,
+    )
+
+
+@router.post("/jobs/{job_id}/attempts/{attempt_id}/heartbeat", response_model=RunView,
+             dependencies=[Depends(require_worker)])
+async def heartbeat(job_id: str, attempt_id: str, body: HeartbeatRequest,
+                    service: RunService = Depends(get_run_service)) -> RunView:
+    run = await _guard(service.heartbeat)(
+        job_id, attempt_id, body.worker_id, stage=body.stage, progress=body.progress,
+        current_frame=body.current_frame, total_frames=body.total_frames, details=body.details,
+    )
+    return _view(run)
+
+
+@router.post("/jobs/{job_id}/attempts/{attempt_id}/complete", response_model=RunView,
+             dependencies=[Depends(require_worker)])
+async def complete(job_id: str, attempt_id: str, body: CompleteRequest,
+                   service: RunService = Depends(get_run_service)) -> RunView:
+    return _view(await _guard(service.complete)(job_id, attempt_id, body.worker_id, body.result))
+
+
+@router.post("/jobs/{job_id}/attempts/{attempt_id}/fail", response_model=RunView,
+             dependencies=[Depends(require_worker)])
+async def fail(job_id: str, attempt_id: str, body: FailRequest,
+               service: RunService = Depends(get_run_service)) -> RunView:
+    return _view(await _guard(service.fail)(
+        job_id, attempt_id, body.worker_id, safe_message=body.safe_message,
+        retryable=body.retryable, cancelled=body.cancelled,
+    ))

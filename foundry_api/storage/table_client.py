@@ -82,6 +82,8 @@ TABLE_USER_IDENTITIES = "UserIdentities"
 # Centralized logging (plan CENTRALIZED-LOGGING-PLAN.md §3.9): the archive
 # index. One row per archived log segment; retrieval is always per-job.
 TABLE_LOG_ARCHIVES = "LogArchives"
+# Durable dispatch (plan 03): one row per dispatched attempt of a job.
+TABLE_JOB_RUNS = "JobRuns"
 
 ALL_TABLES = (
     TABLE_TRACKING_JOBS,
@@ -97,6 +99,7 @@ ALL_TABLES = (
     TABLE_USERS,
     TABLE_USER_IDENTITIES,
     TABLE_LOG_ARCHIVES,
+    TABLE_JOB_RUNS,
 )
 
 
@@ -228,5 +231,6 @@ __all__ = [
     "TABLE_USERS",
     "TABLE_USER_IDENTITIES",
     "TABLE_LOG_ARCHIVES",
+    "TABLE_JOB_RUNS",
     "ALL_TABLES",
 ]

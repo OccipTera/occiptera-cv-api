@@ -203,6 +203,23 @@ class Settings:
     host: str = "0.0.0.0"
     port: int = 8000
     log_archiver_enabled: bool = True
+    # Durable dispatch (plan 03). Empty = dispatch disabled: the run endpoints
+    # answer 503 and the legacy file-based path stays in use.
+    queue_connection_string: str = ""
+    queue_account_url: str = ""
+    # Shared secret the workers present to /internal/v1/worker (local/dev; the
+    # cloud uses the Worker app role instead). Empty disables the worker API.
+    worker_shared_secret: str = ""
+    # How tracking work reaches the GPU worker: "file" (legacy shared-volume
+    # handoff, default) or "queue" (durable Storage Queue dispatch, plan 03).
+    dispatch_mode: str = "file"
+
+
+def _dispatch_mode() -> str:
+    value = os.environ.get("DISPATCH_MODE", "file").strip().lower() or "file"
+    if value not in ("file", "queue"):
+        raise ValueError(f"Environment variable DISPATCH_MODE must be 'file' or 'queue', got {value!r}")
+    return value
 
 
 def load_settings(path: Path | None = None) -> Settings:
@@ -465,6 +482,10 @@ def load_settings(path: Path | None = None) -> Settings:
         host=_env_str("API_HOST", "0.0.0.0"),
         port=_env_int("API_PORT", 8000),
         log_archiver_enabled=_env_bool("LOG_ARCHIVER_ENABLED", True),
+        queue_connection_string=os.environ.get("AZURE_QUEUE_CONNECTION_STRING", ""),
+        queue_account_url=os.environ.get("AZURE_QUEUE_ACCOUNT_URL", ""),
+        worker_shared_secret=os.environ.get("WORKER_SHARED_SECRET", ""),
+        dispatch_mode=_dispatch_mode(),
     )
 
 

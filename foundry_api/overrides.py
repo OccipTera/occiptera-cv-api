@@ -153,6 +153,13 @@ def save_box_overrides_bulk(
         raise
 
 
+# A mask pixel is foreground when its value is above this. The workers write
+# binary 0/255 masks and derive their YOLO boxes with ``> 0`` (workers/common.py
+# ``mask_to_bbox``); every reader here uses the same rule so a box, a quality
+# check and a training label always agree.
+MASK_FOREGROUND_THRESHOLD = 0
+
+
 def _mask_bbox(mask_path: Path) -> tuple[int, int, int, int] | None:
     """Pixel bbox ``(x1, y1, x2, y2)`` (x2/y2 exclusive) of a mask PNG.
 
@@ -160,7 +167,7 @@ def _mask_bbox(mask_path: Path) -> tuple[int, int, int, int] | None:
     """
     with Image.open(mask_path) as image:
         mask = np.asarray(image)
-    ys, xs = np.where(mask > 0)
+    ys, xs = np.where(mask > MASK_FOREGROUND_THRESHOLD)
     if len(xs) == 0:
         return None
     return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)

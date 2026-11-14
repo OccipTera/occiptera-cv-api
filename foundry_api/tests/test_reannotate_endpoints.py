@@ -1809,3 +1809,24 @@ def test_reanchor_status_survives_worker_deleting_its_request(env):
     assert res.json()["status"] == "completed"
     # No leftover temp file for the worker's glob to trip over.
     assert not list(worker_jobs_dir.glob("*.tmp"))
+
+
+def test_read_mask_centroid_matches_argwhere_and_threshold_is_shared(tmp_path):
+    """Plan 06: centroid without the N x 2 array, same value as before."""
+    import numpy as np
+    from PIL import Image
+
+    from foundry_api.services.quality_service import _read_mask
+
+    arr = np.zeros((40, 60), dtype=np.uint8)
+    arr[10:20, 30:50] = 255
+    path = tmp_path / "m.png"
+    Image.fromarray(arr).save(path)
+
+    stats = _read_mask(path)
+    expected = tuple(float(v) for v in np.argwhere(arr > 0).mean(axis=0))
+    assert stats["pixels"] == 200
+    assert stats["center"] == pytest.approx(expected)
+
+    Image.fromarray(np.zeros((8, 8), dtype=np.uint8)).save(path)
+    assert _read_mask(path)["center"] is None

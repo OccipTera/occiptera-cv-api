@@ -13,6 +13,7 @@ from foundry_api.storage.repositories.log_archive_repository import (
 from foundry_api.storage.repositories.object_repository import ObjectRepository
 from foundry_api.storage.repositories.reannotation_repository import ReannotationRepository
 from foundry_api.storage.repositories.review_repository import ReviewRepository
+from foundry_api.storage.repositories.run_repository import RunRepository
 from foundry_api.storage.repositories.steps_repository import StepsRepository
 from foundry_api.storage.repositories.training_repository import TrainingRepository
 from foundry_api.storage.repositories.user_identity_repository import (
@@ -22,6 +23,7 @@ from foundry_api.storage.repositories.user_repository import UserRepository
 from foundry_api.storage.repositories.video_repository import VideoRepository
 
 __all__ = [
+    "RunRepository",
     "JobRepository",
     "ReannotationRepository",
     "ReviewRepository",

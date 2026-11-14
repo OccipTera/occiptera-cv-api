@@ -61,8 +61,13 @@ DOCS_ROUTES: frozenset[str] = frozenset(
 )
 
 
+# Worker-facing routes authenticate with their own credential
+# (``api.internal.worker.require_worker``), not a user token.
+INTERNAL_PREFIX = "/internal/v1/worker/"
+
+
 def _is_public(path: str) -> bool:
-    return path in PUBLIC_ROUTES or path in DOCS_ROUTES
+    return path in PUBLIC_ROUTES or path in DOCS_ROUTES or path.startswith(INTERNAL_PREFIX)
 
 
 def _container_auth_config(container: Any):
