@@ -264,6 +264,29 @@ class DatasetService:
                 nodes.append({"name": name, "path": name, "type": "file", "size": direct})
         return nodes
 
+    def link_for(self, job_id: str, path: str) -> str | None:
+        """A short-lived signed read link to one dataset file, or None when the
+        path is not one of the previewable dataset entries.
+
+        Same rules as :meth:`read_file` (known top-level entries, no traversal,
+        previewable types) but the bytes go straight from storage to the
+        browser. Existence is not checked: a missing file's link simply 404s.
+        """
+        if not job_id or any(part in job_id for part in ("/", "\\", "..")):
+            return None
+        relative = PurePosixPath(path.replace("\\", "/"))
+        if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+            return None
+        if relative.parts[0] not in DATASET_ENTRIES:
+            return None
+        if PREVIEW_MEDIA_TYPES.get(Path(relative.name).suffix.lower()) is None:
+            return None
+        if self._c.blob_client is None:
+            raise BlobStorageError("Blob storage is not configured")
+        return self._c.blob_client.generate_download_sas(
+            self._c.settings.blob.dataset_container, keys.dataset_key(job_id, relative.as_posix())
+        )
+
     def read_file(self, job_id: str, path: str) -> tuple[bytes, str, str] | None:
         """Read one bounded, previewable dataset Blob without staging siblings."""
         if not job_id or any(part in job_id for part in ("/", "\\", "..")):

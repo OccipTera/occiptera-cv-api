@@ -196,6 +196,24 @@
         "title": "CreateUpload",
         "type": "object"
       },
+      "DatasetLinksRequest": {
+        "properties": {
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Paths",
+            "type": "array"
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "title": "DatasetLinksRequest",
+        "type": "object"
+      },
       "DeleteResult": {
         "properties": {
           "orphanedArtifacts": {
@@ -1585,6 +1603,74 @@
         "summary": "Replace a job's classes and objects",
         "tags": [
           "Jobs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/dataset-links": {
+      "post": {
+        "description": "Short-lived read links for dataset files (previews, masks, labels...), so\nimages load straight from storage without a bearer header. A path that is not\na previewable dataset file gets ``null``.",
+        "operationId": "datasetLinks_create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetLinksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "type": "object"
+                  },
+                  "title": "Response Datasetlinks Create",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Signed links for dataset files",
+        "tags": [
+          "Datasets",
+          "Datasets"
         ]
       }
     },

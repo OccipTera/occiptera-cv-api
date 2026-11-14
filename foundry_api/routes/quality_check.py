@@ -9,19 +9,15 @@ application, publishing, persistence) lives in ``QualityService``.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from starlette.responses import Response
 
 from foundry_api.auth.ownership import ensure_job_owner
-from foundry_api.blob.client import BlobStorageError
 from foundry_api.dependencies import (
     get_current_user,
-    get_dataset_service,
     get_quality_service,
 )
 from foundry_api.errors import QUALITY_CHECK_FAILED, log_exception
@@ -70,46 +66,6 @@ def _parse_object_id(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=400, detail="objectId must be an integer.") from exc
-
-
-@router.get("/quality-check/preview/{job_id}/{frame_id}")
-async def quality_frame_preview(
-    job_id: str,
-    frame_id: str,
-    request: Request,
-    user: User = Depends(get_current_user),
-) -> Response:
-    """Serve one annotated preview directly from the job's Blob dataset
-    (owner only)."""
-    if not job_id or any(part in job_id for part in ("/", "\\", "..")):
-        raise HTTPException(status_code=400, detail="Invalid job id.")
-    if not frame_id.isdigit():
-        raise HTTPException(status_code=400, detail="Frame id must contain only digits.")
-
-    # A missing job and a foreign job are both 404.
-    await ensure_job_owner(user, job_id, request)
-    dataset_service = get_dataset_service(request)
-    try:
-        resolved = await asyncio.to_thread(
-            dataset_service.read_file, job_id, f"previews/{frame_id}.jpg"
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except BlobStorageError as exc:
-        raise HTTPException(status_code=503, detail="Dataset storage is unavailable") from exc
-    if resolved is None:
-        raise HTTPException(status_code=404, detail="Frame preview not found.")
-
-    content, media_type, filename = resolved
-    return Response(
-        content=content,
-        media_type=media_type,
-        headers={
-            "Content-Disposition": f'inline; filename="{filename}"',
-            "Cache-Control": "private, max-age=60",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
 
 
 @router.post("/quality-check/run", response_model=QualityCheckRunResponse)

@@ -193,3 +193,27 @@ def test_preview_missing_file_404(client_and_jobs):
     client, _ = client_and_jobs
     res = client.get("/datasets/job-a/file", params={"path": "masks/does-not-exist.png"})
     assert res.status_code == 404
+
+
+def test_dataset_links_are_signed_and_only_for_previewable_dataset_files(client_and_jobs):
+    client, _ = client_and_jobs
+    res = client.post(
+        "/api/v1/jobs/job-a/dataset-links",
+        json={"paths": ["previews/000000.jpg", "labels/secret.bin", "../../uploads/video.mp4", "/etc/passwd",
+                        "other/file.png"]},
+    )
+    assert res.status_code == 200
+    links = res.json()["links"]
+    assert links["previews/000000.jpg"].endswith("job-a/previews/000000.jpg")
+    # Not previewable, traversal, absolute and unknown top-level folders get nothing.
+    assert links["labels/secret.bin"] is None
+    assert links["../../uploads/video.mp4"] is None
+    assert links["/etc/passwd"] is None
+    assert links["other/file.png"] is None
+
+
+def test_dataset_links_need_ownership_and_a_sane_request(client_and_jobs):
+    client, _ = client_and_jobs
+    assert client.post("/api/v1/jobs/nobody-job/dataset-links", json={"paths": ["previews/1.jpg"]}).status_code == 404
+    assert client.post("/api/v1/jobs/job-a/dataset-links", json={"paths": []}).status_code == 422
+    assert client.post("/api/v1/jobs/job-a/dataset-links", json={"paths": ["a"] * 201}).status_code == 422

@@ -18,6 +18,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 
 from foundry_api.auth.ownership import ensure_job_owner, job_ids_for_user
 from foundry_api.blob.client import BlobStorageError
@@ -101,3 +102,30 @@ async def dataset_file(
         media_type=media_type,
         headers={"Content-Disposition": f'inline; filename="{filename}"'},
     )
+
+
+class DatasetLinksRequest(BaseModel):
+    paths: list[str] = Field(min_length=1, max_length=200)
+
+
+@router.post("/api/v1/jobs/{job_id}/dataset-links", tags=["Datasets"], operation_id="datasetLinks_create",
+             summary="Signed links for dataset files")
+async def dataset_links(
+    job_id: str,
+    body: DatasetLinksRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+) -> dict[str, dict[str, str | None]]:
+    """Short-lived read links for dataset files (previews, masks, labels...), so
+    images load straight from storage without a bearer header. A path that is not
+    a previewable dataset file gets ``null``."""
+    await ensure_job_owner(user, job_id, request)
+    dataset_service = get_dataset_service(request)
+
+    def sign() -> dict[str, str | None]:
+        return {path: dataset_service.link_for(job_id, path) for path in body.paths}
+
+    try:
+        return {"links": await asyncio.to_thread(sign)}
+    except BlobStorageError as exc:
+        raise HTTPException(status_code=503, detail="Dataset storage is unavailable") from exc

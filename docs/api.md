@@ -18,6 +18,12 @@
 - **Limits**: `429` when you have too many runs or uploads in progress.
 
 
+## Datasets
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| POST | `/api/v1/jobs/{job_id}/dataset-links` | Signed links for dataset files | `datasetLinks_create` |
+
 ## Health
 
 | Method | Path | What it does | Operation id |
