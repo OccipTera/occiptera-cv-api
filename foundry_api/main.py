@@ -253,7 +253,16 @@ async def lifespan(app: FastAPI):
             "oidc (and set AUTH_REQUIRE_PRODUCTION=true)."
         )
     logger.info("CV Foundry API ready (auth mode: %s)", settings.auth.mode)
+    import asyncio as _asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
     from foundry_api.background import spawn as spawn_task
+
+    # Blocking storage calls run through asyncio.to_thread; size that pool from
+    # settings instead of the CPU count.
+    _asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=get_tunables().api_io_threads, thread_name_prefix="api-io")
+    )
     from foundry_api.loop_lag import LoopLagProbe
 
     app.state.loop_lag = LoopLagProbe()
