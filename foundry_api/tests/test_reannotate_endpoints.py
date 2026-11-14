@@ -1830,3 +1830,19 @@ def test_read_mask_centroid_matches_argwhere_and_threshold_is_shared(tmp_path):
 
     Image.fromarray(np.zeros((8, 8), dtype=np.uint8)).save(path)
     assert _read_mask(path)["center"] is None
+
+
+def test_v1_reanchor_start_and_status(env):
+    client, container, upload_root, worker_jobs_dir = env
+    _seed_completed_job(container, "job-v1", upload_root, OBJECTS)
+    body = {"objectId": 1, "startFrame": 5, "bbox": {"x1": 5, "y1": 5, "x2": 40, "y2": 40}}
+    res = client.post("/api/v1/jobs/job-v1/reanchors", json=body)
+    assert res.status_code == 202, res.text
+    op = res.json()["operationId"]
+    assert res.json()["status"] == "QUEUED"
+    assert res.headers["location"] == f"/api/v1/jobs/job-v1/reanchors/{op}"
+    (worker_jobs_dir / f"{op}.result.json").write_text(json.dumps({"returncode": 0, "stderr": ""}), encoding="utf-8")
+    assert client.get(res.headers["location"]).json()["status"] == "COMPLETED"
+    # An operation id is only valid under its own job.
+    assert client.get(f"/api/v1/jobs/other/reanchors/{op}").status_code == 404
+    assert client.post("/api/v1/jobs/job-v1/reanchors", json={**body, "extra": 1}).status_code == 422

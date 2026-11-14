@@ -1,0 +1,90 @@
+"""``/api/v1/jobs/{jobId}/reanchors`` — re-run tracking for one object from a frame.
+
+Replaces ``POST /tracking/jobs/{id}/reanchor`` and
+``GET /tracking/reanchors/{operationId}``. One request re-anchors one object;
+sending several objects as a single operation needs a worker change and is
+still to do (plan 05 §4).
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import Field
+
+from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.auth.ownership import ensure_job_owner
+from foundry_api.dependencies import get_current_user, get_tracking_service
+from foundry_api.dispatch.service import RunConflict, RunLimitReached
+from foundry_api.models import User
+
+router = APIRouter(prefix="/api/v1/jobs/{job_id}/reanchors", tags=["Re-anchors"])
+
+
+class BoxIn(StrictRequest):
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+
+
+class StartReanchor(StrictRequest):
+    object_id: int
+    start_frame: int = Field(ge=0)
+    bbox: BoxIn
+
+
+class ReanchorOperation(CamelModel):
+    operation_id: str
+    job_id: str
+    status: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("", status_code=202, response_model=ReanchorOperation, operation_id="reanchors_start",
+             summary="Re-anchor an object from a frame onward")
+async def start_reanchor(
+    job_id: str, body: StartReanchor, request: Request, response: Response,
+    user: User = Depends(get_current_user),
+):
+    await ensure_job_owner(user, job_id, request)
+    service = get_tracking_service(request)
+    try:
+        started = await service.start_reanchor(job_id, body.object_id, body.start_frame, body.bbox.model_dump())
+    except KeyError as exc:
+        key = exc.args[0] if exc.args else ""
+        if key == "object":
+            raise HTTPException(status_code=404, detail=f"Object {body.object_id} is not part of this job.")
+        if key == "dataset":
+            raise HTTPException(status_code=404, detail="Tracking video or annotated dataset not found.")
+        raise HTTPException(status_code=404, detail="Job not found.")
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid re-anchor request.")
+    except RunLimitReached as exc:
+        raise HTTPException(status_code=429, detail=str(exc))
+    except RunConflict:
+        raise HTTPException(status_code=409, detail="A re-anchor is already in progress for this job.")
+    operation_id = str(started.get("operation_id") or started.get("operationId") or "")
+    response.headers["Location"] = f"/api/v1/jobs/{job_id}/reanchors/{operation_id}"
+    return await _operation(request, job_id, operation_id)
+
+
+async def _operation(request: Request, job_id: str, operation_id: str) -> dict[str, Any]:
+    service = get_tracking_service(request)
+    if service.reanchor_job_id(operation_id) != job_id:
+        raise HTTPException(status_code=404, detail="Re-anchor operation not found.")
+    status = await service.get_reanchor_status_async(operation_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="Re-anchor operation not found.")
+    return {
+        "operationId": operation_id, "jobId": job_id,
+        "status": str(status.get("status", "UNKNOWN")).upper(), "detail": status,
+    }
+
+
+@router.get("/{operation_id}", response_model=ReanchorOperation, operation_id="reanchors_get",
+            summary="Get a re-anchor operation")
+async def get_reanchor(job_id: str, operation_id: str, request: Request, user: User = Depends(get_current_user)):
+    await ensure_job_owner(user, job_id, request)
+    return await _operation(request, job_id, operation_id)
