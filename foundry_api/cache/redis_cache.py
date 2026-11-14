@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import json
 import logging
+
+from foundry_api.config.tunables import get_tunables
 import time
 from typing import Any
 
@@ -63,9 +65,9 @@ class RedisCache:
                 # Small pool: the cache is a fast side-channel, not the main
                 # data path. Bounded timeouts keep a slow/dead server from
                 # stalling requests (degradation, not failure).
-                max_connections=8,
-                socket_connect_timeout=2.0,
-                socket_timeout=2.0,
+                max_connections=get_tunables().redis_pool_size,
+                socket_connect_timeout=get_tunables().redis_connect_timeout_seconds,
+                socket_timeout=get_tunables().redis_socket_timeout_seconds,
                 # Fail fast on a dead server: no client-side retry/backoff, so
                 # a Redis outage degrades to a single quick connection attempt
                 # per op (the table read proceeds) instead of stalling for the

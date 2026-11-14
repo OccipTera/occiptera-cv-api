@@ -15,6 +15,8 @@ from typing import Any, Callable
 
 import yaml
 
+from foundry_api.config.tunables import get_tunables
+
 
 def materialize_training_images(
     data_dir: Path,
@@ -100,12 +102,13 @@ def ensure_train_val_split(data_dir: Path, data_yaml: Path) -> tuple[int, bool]:
         pairs.append((image, label))
 
     indices = list(range(len(pairs)))
-    random.Random(42).shuffle(indices)
+    tunables = get_tunables()
+    random.Random(tunables.training_split_seed).shuffle(indices)
     if len(indices) == 1:
         train_indices = val_indices = indices
         independent_validation = False
     else:
-        val_count = min(len(indices) - 1, max(1, round(len(indices) * 0.2)))
+        val_count = min(len(indices) - 1, max(1, round(len(indices) * tunables.training_val_fraction)))
         val_indices = indices[:val_count]
         train_indices = indices[val_count:]
         independent_validation = True

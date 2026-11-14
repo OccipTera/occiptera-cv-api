@@ -11,6 +11,7 @@ from typing import Any
 from PIL import Image
 
 from foundry_api.config.container import Container
+from foundry_api.config.tunables import get_tunables
 from foundry_api.models import TrackingJobStatus
 from foundry_api.blob import keys
 from foundry_api.blob.client import BlobStorageError
@@ -306,7 +307,7 @@ class DatasetService:
         size = self._c.blob_client.get_size(container, key)
         if size is None:
             return None
-        if size > 10 * 1024 * 1024:
+        if size > get_tunables().dataset_preview_max_bytes:
             raise ValueError("File exceeds the preview size limit")
         return (
             self._c.blob_client.download_bytes(container, key),

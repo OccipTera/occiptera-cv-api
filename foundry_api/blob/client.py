@@ -29,6 +29,7 @@ from azure.core.exceptions import (
 from azure.storage.blob import BlobServiceClient, ContentSettings
 
 from foundry_api.config import BlobSettings
+from foundry_api.config.tunables import get_tunables
 
 logger = logging.getLogger(__name__)
 
@@ -431,7 +432,7 @@ class BlobClient:
             dest.start_copy_from_url(src.url)
             import time as _time
 
-            for _ in range(7200):  # up to an hour for very large blobs
+            for _ in range(max(1, int(get_tunables().blob_copy_timeout_seconds / 0.5))):
                 props = dest.get_blob_properties()
                 status = getattr(props.copy, "status", None) if getattr(props, "copy", None) else None
                 if status in (None, "success"):
@@ -463,7 +464,7 @@ class BlobClient:
             # copy_status as None/pending until the service flips it to success.
             import time as _time
 
-            for _ in range(120):
+            for _ in range(max(1, int(get_tunables().blob_copy_timeout_seconds / 0.5))):
                 props = dest.get_blob_properties()
                 status = getattr(props, "copy_status", None)
                 if status == "success":
