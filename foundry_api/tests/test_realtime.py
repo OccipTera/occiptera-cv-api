@@ -266,3 +266,31 @@ def time_after(seconds):
     import time
 
     return time.time() + seconds
+
+
+def test_a_worker_flood_stays_bounded_and_fast():
+    """10k events: the job stream is capped, the card feed only sees meaningful moves,
+    every call returns an id, and the whole burst takes well under the API's budget."""
+    import time
+
+    async def go():
+        backend = InMemoryStreams()
+        pub = EventPublisher(backend, stream_maxlen=2000, user_stream_maxlen=500)
+        started = time.perf_counter()
+        ids = []
+        for i in range(10_000):
+            ids.append(await pub.publish(7, {
+                "jobId": "J", "type": "progress", "event": "tracking.progress", "scope": "tracking",
+                "data": {"percent": i / 100.0, "stage": "propagating", "currentFrame": i},
+            }))
+        elapsed = time.perf_counter() - started
+        assert all(ids)
+        stored = await backend.range_after(job_events_key("cvf:", "J"), "0-0", 100_000)
+        assert len(stored) <= 2000
+        cards = await backend.range_after(user_updates_key("cvf:", 7), "0-0", 100_000)
+        assert 0 < len(cards) <= 500
+        assert elapsed < 5, f"10k events took {elapsed:.2f}s"
+        snap = (await pub.progress_snapshots(["J"]))["J"]
+        assert snap["currentFrame"] == "9999"
+
+    run(go())
