@@ -267,3 +267,54 @@ def test_job_logs_and_stream(fake_container):
         return out
 
     _check("job-events-stream.json", json.loads(stable(json.dumps(asyncio.run(frames())))))
+
+
+def test_dataset_browser(api, fake_container):
+    from foundry_api.tests.test_training_routes import _make_dataset
+
+    _seed_annotations(fake_container)
+    _make_dataset(fake_container, Path(fake_container.settings.upload_dir), "1001")
+    summary = api.get("/api/v1/jobs/1001/dataset")
+    assert summary.status_code == 200, summary.text
+    _check("dataset-summary.json", summary.json())
+    top = api.get("/api/v1/jobs/1001/dataset/files")
+    assert top.status_code == 200
+    _check("dataset-files-top.json", top.json())
+    folder = api.get("/api/v1/jobs/1001/dataset/files", params={"path": "previews", "limit": 2})
+    assert folder.status_code == 200, folder.text
+    _check("dataset-files-folder.json", folder.json())
+
+
+def test_training_runs(api, fake_container, monkeypatch):
+    """Training is dispatched to a GPU worker, so the service is stubbed with the data a real run reports."""
+    from foundry_api.services.training_service import TrainingService
+
+    runs = {"run-1": {
+        "runId": "run-1", "status": "TRAINING", "percent": 40.0, "jobId": "1001", "modelId": "yolo26n",
+        "modelPath": None, "error": None, "startedAt": "2026-11-14T00:00:00+00:00", "finishedAt": None,
+    }}
+
+    async def start(self, job_id, model_id, epochs, batch_size, image_size):
+        return "run-1"
+
+    async def list_runs(self, job_ids=None):
+        return [r for r in runs.values() if job_ids is None or r["jobId"] in job_ids]
+
+    async def run_job(self, run_id):
+        return "1001" if run_id in runs else None
+
+    async def metrics(self, run_id):
+        return {"runId": run_id, "status": "TRAINING", "modelPath": None, "error": None, "finalMetrics": None,
+                "epochs": [{"epoch": 1, "boxLoss": 1.2, "map5095": 0.1}, {"epoch": 2, "boxLoss": 0.9, "map5095": 0.25}]}
+
+    for name, fn in [("start_training", start), ("list_runs", list_runs), ("get_run_job_id", run_job),
+                     ("get_run_metrics", metrics)]:
+        monkeypatch.setattr(TrainingService, name, fn)
+    started = api.post("/api/v1/jobs/1001/training-runs", json={"modelId": "yolo26n", "epochs": 5})
+    assert started.status_code == 202, started.text
+    _check("training-run-started.json", started.json())
+    _check("training-runs-list.json", api.get("/api/v1/training-runs", params={"jobId": "1001"}).json())
+    detail = api.get("/api/v1/training-runs/run-1", params={"include": "metrics"})
+    assert detail.status_code == 200, detail.text
+    _check("training-run-detail.json", detail.json())
+    _check("training-models.json", api.get("/api/v1/catalog/training-models").json())

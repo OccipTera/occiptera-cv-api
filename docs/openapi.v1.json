@@ -4293,6 +4293,7 @@
     },
     "/api/v1/training-runs/{run_id}/artifacts/model": {
       "get": {
+        "description": "A browser link cannot send the bearer token, so a page asks with ``redirect=false`` and\nopens the returned short-lived link itself.",
         "operationId": "trainingRuns_model",
         "parameters": [
           {
@@ -4302,6 +4303,18 @@
             "schema": {
               "title": "Run Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "false: answer with the link as JSON instead of redirecting",
+            "in": "query",
+            "name": "redirect",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "false: answer with the link as JSON instead of redirecting",
+              "title": "Redirect",
+              "type": "boolean"
             }
           }
         ],

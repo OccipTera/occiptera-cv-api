@@ -123,6 +123,8 @@ def test_model_download_redirects_with_302(env):
     runs["run-1"]["modelPath"] = f"blob://{container}/{key}"
     res = client.get("/api/v1/training-runs/run-1/artifacts/model", follow_redirects=False)
     assert res.status_code == 302 and res.headers["location"]
+    as_json = client.get("/api/v1/training-runs/run-1/artifacts/model", params={"redirect": "false"})
+    assert as_json.status_code == 200 and as_json.json()["url"] == res.headers["location"]
 
 
 def test_catalog_lists_the_base_models(env):

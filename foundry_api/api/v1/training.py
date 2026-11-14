@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import Field
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
@@ -155,9 +155,18 @@ async def cancel_training_run(run_id: str, request: Request, user: User = Depend
              dependencies=[Depends(require_run_access)],
             operation_id="trainingRuns_model", summary="Download the trained weights",
             responses={302: {"description": "Redirect to a short-lived read-only link."}})
-async def download_model(run_id: str, request: Request, user: User = Depends(get_current_user)):
-    redirect = await legacy.download_training_model(run_id, request, user)
-    return RedirectResponse(redirect.headers["location"], status_code=302)
+async def download_model(
+    run_id: str,
+    request: Request,
+    redirect: bool = Query(default=True, description="false: answer with the link as JSON instead of redirecting"),
+    user: User = Depends(get_current_user),
+):
+    """A browser link cannot send the bearer token, so a page asks with ``redirect=false`` and
+    opens the returned short-lived link itself."""
+    target = await legacy.download_training_model(run_id, request, user)
+    if not redirect:
+        return JSONResponse({"url": target.headers["location"]}, headers={"Cache-Control": "no-store"})
+    return RedirectResponse(target.headers["location"], status_code=302)
 
 
 @router.get("/api/v1/catalog/training-models", response_model=list[CatalogModel],
