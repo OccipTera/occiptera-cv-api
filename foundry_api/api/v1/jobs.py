@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import Field
 from pydantic.alias_generators import to_camel
 
+from foundry_api.application.job_lock import JobBusy, job_write_lock
 from foundry_api.application.annotations import (
     AnnotationsRejected,
     ClassSpec,
@@ -509,26 +510,33 @@ async def replace_annotations(
 
     if if_match is None:
         raise HTTPException(status_code=428, detail="If-Match is required.")
-    current = annotations_etag(await classes_service.list(job_id), await objects_service.list(job_id))
-    if not _etag_matches(if_match, current):
-        raise HTTPException(status_code=412, detail="The annotations changed. Reload them and try again.")
-
+    container = request.app.state.container
     try:
-        outcome = await apply_annotations(
-            job_id,
-            None if payload.classes is None else [ClassSpec(c.id, c.name, c.color) for c in payload.classes],
-            [_to_track(o) for o in payload.objects],
-            classes_service=classes_service,
-            objects_service=objects_service,
-        )
-    except ClassStillInUse as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except AnnotationsRejected as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        # The check and the writes happen under one lock, so two saves cannot both pass the check.
+        async with job_write_lock(container.blob_client, get_tunables().job_requests_container, job_id):
+            current = annotations_etag(await classes_service.list(job_id), await objects_service.list(job_id))
+            if not _etag_matches(if_match, current):
+                raise HTTPException(status_code=412, detail="The annotations changed. Reload them and try again.")
+            try:
+                outcome = await apply_annotations(
+                    job_id,
+                    None if payload.classes is None else [ClassSpec(c.id, c.name, c.color) for c in payload.classes],
+                    [_to_track(o) for o in payload.objects],
+                    classes_service=classes_service,
+                    objects_service=objects_service,
+                )
+            except ClassStillInUse as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            except AnnotationsRejected as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    if outcome.changed:
-        await mark_modified_if_completed(job, get_job_service(request))
-    response.headers["ETag"] = annotations_etag(await classes_service.list(job_id), await objects_service.list(job_id))
+            if outcome.changed:
+                await mark_modified_if_completed(job, get_job_service(request))
+            response.headers["ETag"] = annotations_etag(
+                await classes_service.list(job_id), await objects_service.list(job_id)
+            )
+    except JobBusy as exc:
+        raise HTTPException(status_code=429, detail="Another save of this job is in progress; try again.") from exc
     return AnnotationsResult(
         classes_created=outcome.classes_created, classes_updated=outcome.classes_updated,
         classes_deleted=outcome.classes_deleted, objects_written=outcome.objects_written,
