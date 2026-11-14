@@ -48,6 +48,7 @@ REASONS = {
     "upload.too_many_frames": "The video has more frames than allowed.",
     "upload.probe_failed": "The video could not be checked. Please try again.",
     "upload.processing_unavailable": "Video processing is not available right now.",
+    "upload.quota_exceeded": "Too many uploads are in progress. Finish or cancel one and try again.",
     "upload.not_found": "Upload not found.",
     "upload.expired": "This upload has expired. Please start it again.",
     "upload.already_complete": "This upload is already complete.",
@@ -124,7 +125,9 @@ class VideoUploadService:
 
     # -- commands -----------------------------------------------------------------
 
-    async def create(self, job_id: str, file_name: str, size_bytes: int) -> dict[str, Any]:
+    async def create(
+        self, job_id: str, file_name: str, size_bytes: int, owned_job_ids: set[str] | None = None,
+    ) -> dict[str, Any]:
         t = get_tunables()
         if not _JOB_ID.fullmatch(job_id):
             raise UploadError("upload.not_found", 404)
@@ -142,7 +145,8 @@ class VideoUploadService:
 
         # Resume: the same file for the same job while an upload is in progress
         # returns the existing upload (works from another tab or after a reload).
-        for row in await asyncio.to_thread(self._c.video_repo.list):
+        rows = await asyncio.to_thread(self._c.video_repo.list)
+        for row in rows:
             if (
                 str(row.get("jobId") or "") == job_id
                 and row.get("stagingBlob")
@@ -152,6 +156,16 @@ class VideoUploadService:
                 and not self._expired(row)
             ):
                 return await self._started(row, resumed=True)
+
+        # Quota: bytes this user already has in unfinished uploads.
+        if owned_job_ids is not None:
+            pending = sum(
+                int(r.get("sizeBytes") or 0) for r in rows
+                if r.get("stagingBlob") and r.get("status") == STATUS_UPLOADING
+                and str(r.get("jobId") or "") in owned_job_ids and not self._expired(r)
+            )
+            if pending + size_bytes > t.upload_max_pending_bytes:
+                raise UploadError("upload.quota_exceeded", 429)
 
         video_id = f"{uuid.uuid4().hex}{extension}"
         entity = entities.video_to_entity(

@@ -98,6 +98,8 @@ TUNABLES: tuple[Tunable, ...] = (
             "How many blocks a browser uploads in parallel.", 1, 32, "api"),
     Tunable("upload_sas_ttl_minutes", "UPLOAD_SAS_TTL_MINUTES", "int", 60,
             "Lifetime of an upload link. The browser renews it while an upload is in progress.", 5, 1440, "api"),
+    Tunable("upload_max_pending_bytes", "UPLOAD_MAX_PENDING_BYTES", "int", 100 * 1024**3,
+            "Most bytes one user can have in unfinished uploads at once. New uploads beyond this are refused until others finish or expire.", 1024, 10 * 1024**4, "api"),
     Tunable("upload_max_hours", "UPLOAD_MAX_HOURS", "int", 48,
             "How long an unfinished upload can be resumed.", 1, 720, "api"),
     Tunable("media_allowed_codecs", "MEDIA_ALLOWED_CODECS", "list", ("h264", "hevc", "vp9", "av1", "mpeg4", "vp8", "mjpeg"),

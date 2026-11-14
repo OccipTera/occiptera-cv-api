@@ -193,3 +193,18 @@ def test_without_the_queue_the_start_is_refused_up_front(env):
     del c.services["runs"]
     res = create(client)
     assert res.status_code == 503 and res.json()["code"] == "upload.processing_unavailable"
+
+
+def test_a_user_cannot_hold_more_than_the_pending_quota(env, monkeypatch):
+    from foundry_api.config import tunables
+
+    client, _ = env
+    monkeypatch.setenv("UPLOAD_MAX_PENDING_BYTES", str(2 * SIZE))
+    tunables.reset_tunables_cache()
+    assert create(client, name="a.mp4").status_code == 201
+    assert create(client, name="b.mp4").status_code == 201
+    over = create(client, name="c.mp4")
+    assert over.status_code == 429 and over.json()["code"] == "upload.quota_exceeded"
+    # Asking again for an upload already in progress is a resume, not new load.
+    assert create(client, name="a.mp4").status_code == 200
+    tunables.reset_tunables_cache()

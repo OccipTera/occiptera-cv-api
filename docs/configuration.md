@@ -40,6 +40,7 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `UPLOAD_BLOCK_SIZE_BYTES` | int | `16777216` | ≥ 1.04858e+06 and ≤ 1.04858e+08 | Size of each uploaded block. Azure allows at most 50,000 blocks per file. |
 | `UPLOAD_MAX_CONCURRENCY` | int | `6` | ≥ 1 and ≤ 32 | How many blocks a browser uploads in parallel. |
 | `UPLOAD_SAS_TTL_MINUTES` | int | `60` | ≥ 5 and ≤ 1440 | Lifetime of an upload link. The browser renews it while an upload is in progress. |
+| `UPLOAD_MAX_PENDING_BYTES` | int | `107374182400` | ≥ 1024 and ≤ 1.09951e+13 | Most bytes one user can have in unfinished uploads at once. New uploads beyond this are refused until others finish or expire. |
 | `UPLOAD_MAX_HOURS` | int | `48` | ≥ 1 and ≤ 720 | How long an unfinished upload can be resumed. |
 | `MEDIA_ALLOWED_CODECS` | list | `h264,hevc,vp9,av1,mpeg4,vp8,mjpeg` | — | Video codecs the probe accepts. |
 | `MEDIA_ALLOWED_CONTAINERS` | list | `mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi` | — | Container formats (ffprobe format names) the probe accepts. |

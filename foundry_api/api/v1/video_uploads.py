@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
-from foundry_api.auth.ownership import ensure_job_owner
+from foundry_api.auth.ownership import ensure_job_owner, job_ids_for_user
 from foundry_api.dependencies import get_current_user
 from foundry_api.models import User
 from foundry_api.services.video_upload_service import VideoUploadService
@@ -67,7 +67,9 @@ async def create_upload(
     an upload is in progress returns the existing upload, so a reload or another
     tab can resume it."""
     await ensure_job_owner(user, job_id, request)
-    ticket = await service.create(job_id, body.file_name, body.size_bytes)
+    ticket = await service.create(
+        job_id, body.file_name, body.size_bytes, await job_ids_for_user(user, request),
+    )
     # 200 for a resumed upload, 201 for a new one.
     if ticket["resumed"]:
         return JSONResponse(UploadTicket(**ticket).model_dump(by_alias=True), status_code=200)
