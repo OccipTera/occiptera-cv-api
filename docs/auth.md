@@ -54,8 +54,10 @@ token (plan 11), set it to `false`; ID tokens are then rejected with 401.
 
 ## Not done yet
 
-- **MSAL sign-in with access tokens and silent renewal** (plan 11). Until then the
-  client keeps an ID token in `localStorage` and signs the user out when it expires.
+- **Cutover to access tokens.** The new web app (`web/`) signs in with MSAL (authorisation
+  code + PKCE, tokens in `sessionStorage`), sends an access token for the API scope, renews it
+  silently, and shows a "session ended" prompt instead of redirecting mid-work. The old client
+  still sends an ID token, so `AUTH_ACCEPT_ID_TOKEN` stays `true` until it is retired.
 - Entra app registrations (API app with `access_as_user`, SPA app, worker role) are not
   scripted; create them by hand and set the variables above.
 - One shared auth package for all services, and audit events for sign-in, denied
