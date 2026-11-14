@@ -277,7 +277,9 @@ class FakeUserRepository:
         self._rows[key] = copy.deepcopy(entity)
 
     def update(self, entity: dict[str, Any]) -> None:
-        self._rows[str(entity["RowKey"])] = copy.deepcopy(entity)
+        # Like the real table: a partial update keeps the columns it does not mention.
+        key = str(entity["RowKey"])
+        self._rows[key] = {**self._rows.get(key, {}), **copy.deepcopy(entity)}
 
     def list_recent(self, limit: int = 10) -> list[dict[str, Any]]:
         rows = [copy.deepcopy(r) for r in self._rows.values()]

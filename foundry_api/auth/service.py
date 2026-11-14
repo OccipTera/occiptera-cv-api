@@ -13,6 +13,7 @@ id is discarded, leaving at most one harmless orphaned ``Users`` row).
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from dataclasses import replace
 import logging
@@ -186,6 +187,29 @@ class UserService:
         return await asyncio.to_thread(
             self._update_profile_sync, user_id, display_name
         )
+
+    async def get_preferences(self, user_id: int) -> dict[str, Any]:
+        """The user's saved interface preferences (empty when none were saved)."""
+        row = await asyncio.to_thread(self._user_repo.get, user_id)
+        if row is None:
+            raise UserNotFoundError(f"User {user_id} does not exist")
+        try:
+            value = json.loads(row.get("preferences") or "{}")
+        except (TypeError, ValueError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    async def set_preferences(self, user_id: int, preferences: dict[str, Any]) -> dict[str, Any]:
+        """Replace the user's preferences with ``preferences`` (the caller merges)."""
+        text = json.dumps(preferences, separators=(",", ":"), sort_keys=True)
+        if len(text) > 16_000:
+            raise ValueError("preferences are too large")
+        row = await asyncio.to_thread(self._user_repo.get, user_id)
+        if row is None:
+            raise UserNotFoundError(f"User {user_id} does not exist")
+        entity = {"PartitionKey": row["PartitionKey"], "RowKey": row["RowKey"], "preferences": text}
+        await asyncio.to_thread(self._user_repo.update, entity)
+        return preferences
 
     def _update_profile_sync(
         self, user_id: int, display_name: str | None

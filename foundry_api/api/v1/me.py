@@ -47,6 +47,31 @@ class AuthConfig(CamelModel):
     scopes: list[str] = Field(default_factory=list)
 
 
+class TrainingDefaults(StrictRequest):
+    epochs: int | None = Field(default=None, ge=1, le=1000)
+    batch_size: int | None = Field(default=None, ge=1, le=256)
+    image_size: int | None = Field(default=None, ge=32, le=2048)
+
+
+class Preferences(StrictRequest):
+    """Interface choices that follow you between browsers. Every field is optional;
+    ``PATCH`` changes only the fields you send."""
+
+    theme: str | None = Field(default=None, pattern="^(light|dark|system)$")
+    class_palette: list[str] | None = Field(default=None, max_length=32)
+    training_defaults: TrainingDefaults | None = None
+    terminal_dock_collapsed: bool | None = None
+
+    @field_validator("class_palette")
+    @classmethod
+    def _colours(cls, value: list[str] | None) -> list[str] | None:
+        import re
+
+        if value is not None and any(not re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in value):
+            raise ValueError("class_palette entries must be #rrggbb colours")
+        return value
+
+
 def _me(user: User) -> Me:
     return Me(**user.to_public_dict())
 
@@ -62,6 +87,23 @@ async def update_me(body: UpdateMe, request: Request, user: User = Depends(get_c
         user.user_id, display_name=body.display_name
     )
     return _me(updated)
+
+
+@router.get("/me/preferences", response_model=Preferences, response_model_exclude_none=True,
+            operation_id="me_preferencesGet", summary="Your saved interface preferences")
+async def get_preferences(request: Request, user: User = Depends(get_current_user)) -> Preferences:
+    saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
+    return Preferences.model_validate(saved)
+
+
+@router.patch("/me/preferences", response_model=Preferences, response_model_exclude_none=True,
+              operation_id="me_preferencesUpdate", summary="Change some of your interface preferences")
+async def update_preferences(body: Preferences, request: Request,
+                             user: User = Depends(get_current_user)) -> Preferences:
+    service = request.app.state.container.services["user"]
+    merged = {**await service.get_preferences(user.user_id),
+              **body.model_dump(exclude_none=True, by_alias=True)}
+    return Preferences.model_validate(await service.set_preferences(user.user_id, merged))
 
 
 @router.put("/me/recent-jobs/{job_id}", status_code=204, dependencies=[Depends(require_job_access)],

@@ -18,6 +18,14 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `QC_AREA_CHANGE_RATIO` | float | `0.6` | ≥ 0.01 and ≤ 10 | Quality check: area change above this fraction between frames is a jump. |
 | `THUMBNAIL_MAX_WIDTH` | int | `640` | ≥ 64 and ≤ 4096 | Maximum width of generated video thumbnails (pixels). |
 | `AUTH_USER_CACHE_TTL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How long a resolved user is cached per API process. A suspension takes effect within this time (0 disables the cache). |
+| `REDIS_POOL_SIZE` | int | `8` | ≥ 1 and ≤ 256 | Connections the API keeps to Redis for caching. Raise it for many replicas' worth of traffic per process. |
+| `REDIS_CONNECT_TIMEOUT_SECONDS` | float | `2.0` | ≥ 0.1 and ≤ 60 | How long to wait to connect to Redis before treating it as down (the API keeps working without it). |
+| `REDIS_SOCKET_TIMEOUT_SECONDS` | float | `2.0` | ≥ 0.1 and ≤ 60 | How long a cache read or write may take before it is skipped. |
+| `BLOB_COPY_TIMEOUT_SECONDS` | int | `3600` | ≥ 5 and ≤ 86400 | How long to wait for a server-side blob copy (moving a finished upload into place) before failing. |
+| `DATASET_PREVIEW_MAX_BYTES` | int | `10485760` | ≥ 1024 and ≤ 2.68435e+08 | Largest dataset file the API will send for in-page preview (bigger files get 413). |
+| `TRAINING_VAL_FRACTION` | float | `0.2` | ≥ 0.05 and ≤ 0.5 | Share of annotated frames held out to validate a training run. |
+| `TRAINING_SPLIT_SEED` | int | `42` | ≥ 0 and ≤ 2.14748e+09 | Seed for the train/validation split, so the same dataset always splits the same way. |
+| `TRAINING_MAX_DATALOADER_WORKERS` | int | `4` | ≥ 0 and ≤ 64 | Most data-loading processes the training worker starts (it uses fewer when CPUs or shared memory are scarce). |
 | `DISPATCH_LEASE_SECONDS` | int | `300` | ≥ 30 and ≤ 3600 | How long a worker owns a job (queue visibility timeout and run lease) between heartbeats. |
 | `DISPATCH_HEARTBEAT_SECONDS` | int | `60` | ≥ 5 and ≤ 600 | How often a running worker extends its lease and reports progress. Must be well below the lease. |
 | `DISPATCH_MAX_DEQUEUE` | int | `3` | ≥ 1 and ≤ 20 | Attempts before a job is failed and its message moved to the poison queue. |

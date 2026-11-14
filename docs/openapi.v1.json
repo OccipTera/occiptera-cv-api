@@ -832,6 +832,62 @@
         "title": "PatchJob",
         "type": "object"
       },
+      "Preferences": {
+        "additionalProperties": false,
+        "description": "Interface choices that follow you between browsers. Every field is optional;\n``PATCH`` changes only the fields you send.",
+        "properties": {
+          "classPalette": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 32,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classpalette"
+          },
+          "terminalDockCollapsed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Terminaldockcollapsed"
+          },
+          "theme": {
+            "anyOf": [
+              {
+                "pattern": "^(light|dark|system)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Theme"
+          },
+          "trainingDefaults": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrainingDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "Preferences",
+        "type": "object"
+      },
       "QualityCheckResult": {
         "properties": {
           "issueCount": {
@@ -1347,6 +1403,52 @@
           "state"
         ],
         "title": "TrackingRun",
+        "type": "object"
+      },
+      "TrainingDefaults": {
+        "additionalProperties": false,
+        "properties": {
+          "batchSize": {
+            "anyOf": [
+              {
+                "maximum": 256.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batchsize"
+          },
+          "epochs": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Epochs"
+          },
+          "imageSize": {
+            "anyOf": [
+              {
+                "maximum": 2048.0,
+                "minimum": 32.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imagesize"
+          }
+        },
+        "title": "TrainingDefaults",
         "type": "object"
       },
       "TrainingRunDetail": {
@@ -3865,6 +3967,66 @@
         "summary": "Live card updates for my jobs (SSE)",
         "tags": [
           "Realtime"
+        ]
+      }
+    },
+    "/api/v1/me/preferences": {
+      "get": {
+        "operationId": "me_preferencesGet",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Your saved interface preferences",
+        "tags": [
+          "Me"
+        ]
+      },
+      "patch": {
+        "operationId": "me_preferencesUpdate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change some of your interface preferences",
+        "tags": [
+          "Me"
         ]
       }
     },

@@ -60,6 +60,8 @@
 | GET | `/api/v1/auth/config` | How to sign in (public) | `auth_config` |
 | GET | `/api/v1/me` | The signed-in user | `me_get` |
 | PATCH | `/api/v1/me` | Change your display name | `me_update` |
+| GET | `/api/v1/me/preferences` | Your saved interface preferences | `me_preferencesGet` |
+| PATCH | `/api/v1/me/preferences` | Change some of your interface preferences | `me_preferencesUpdate` |
 | PUT | `/api/v1/me/recent-jobs/{job_id}` | Record that you opened a job | `me_openJob` |
 
 ## Quality
