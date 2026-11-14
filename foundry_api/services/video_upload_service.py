@@ -258,7 +258,8 @@ class VideoUploadService:
         pinned = await asyncio.to_thread(self._blob.get_properties, self._video_container, canonical)
         await asyncio.to_thread(self._blob.delete, self._staging_container, staging_key)
 
-        row = {**row, "status": STATUS_PROBING, "etag": (pinned or {}).get("etag", "")}
+        row = {**row, "status": STATUS_PROBING, "etag": (pinned or {}).get("etag", ""),
+               "blobEtag": (pinned or {}).get("etag", "")}
         await asyncio.to_thread(self._c.video_repo.upsert, row)
 
         job = await self._c.services["job"].get_job(job_id)
@@ -329,6 +330,9 @@ class VideoUploadService:
         )
         ready.update({
             "displayName": row.get("displayName"), "etag": meta.get("etag") or row.get("etag", ""),
+            # The blob's version the probe checked. Kept apart from "etag": reading a row replaces
+            # "etag" with the table row's own concurrency tag, which is a different thing.
+            "blobEtag": meta.get("etag") or row.get("blobEtag", ""),
             "durationSeconds": meta.get("durationSeconds"), "codec": meta.get("codec"),
             "container": meta.get("container"), "stagingBlob": row.get("stagingBlob"),
         })

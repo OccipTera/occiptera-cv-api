@@ -293,7 +293,7 @@ class TrackingService:
             row = await asyncio.to_thread(self._c.video_repo.get, blob_keys.normalize_video_id(video_file))
         except Exception:  # noqa: BLE001 - pinning is defence in depth, never a reason to fail a start
             return None
-        return (row or {}).get("etag") or None
+        return (row or {}).get("blobEtag") or None
 
     async def _finish_success(self, job_id: str) -> None:
         """Mark the job COMPLETED and run the automated quality check."""
