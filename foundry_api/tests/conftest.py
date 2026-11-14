@@ -1,0 +1,70 @@
+"""Pytest path setup + shared fixtures for the foundry_api test suite.
+
+Puts the backend root on ``sys.path`` so ``foundry_api`` is importable.
+
+The ``fake_container`` fixture wires the FastAPI app to in-memory fake
+repositories (no Azurite required) so the full service + route stack can be
+exercised in unit tests. It overrides the app's lifespan-built container by
+patching ``build_container`` before the ``TestClient`` context enters.
+"""
+
+import sys
+import os
+from pathlib import Path
+
+import pytest
+
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+_AZURITE_CONNECTION_STRING = (
+    "DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;"
+    "AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;"
+    "BlobEndpoint=http://azurite:10000/devstoreaccount1;"
+    "TableEndpoint=http://azurite:10002/devstoreaccount1;"
+)
+os.environ.setdefault("AZURE_STORAGE_CONNECTION_STRING", _AZURITE_CONNECTION_STRING)
+os.environ.setdefault("AZURE_BLOB_CONNECTION_STRING", _AZURITE_CONNECTION_STRING)
+
+
+@pytest.fixture()
+def fake_container(tmp_path, monkeypatch):
+    """Build the app against in-memory fake repositories.
+
+    Sets ``UPLOAD_DIR`` / ``TRACKING_JOBS_DIR`` to the temp tree and patches
+    ``foundry_api.config.container.build_container`` so the app's lifespan wires
+    fakes instead of a live table service. Yields the fake container.
+    """
+    upload_root = tmp_path / "uploads"
+    (upload_root / "tracking").mkdir(parents=True)
+    worker_dir = tmp_path / "tracking_jobs"
+    worker_dir.mkdir(parents=True)
+    monkeypatch.setenv("UPLOAD_DIR", str(upload_root))
+    monkeypatch.setenv("TRACKING_JOBS_DIR", str(worker_dir))
+
+    from foundry_api.blob.fake import FakeBlobClient
+    from foundry_api.blob.staging import StagingArea
+    from foundry_api.config import load_settings
+    from foundry_api.storage.fakes import build_fake_container
+
+    settings = load_settings()
+    # Blob-backed video flow: a FakeBlobClient over a temp dir (no Azurite).
+    fake_blob = FakeBlobClient(tmp_path / "blob")
+    fake_blob.ensure_containers(
+        (
+            settings.blob.video_container,
+            settings.blob.dataset_container,
+            settings.blob.training_container,
+        )
+    )
+    staging = StagingArea(fake_blob, settings)
+    container = build_fake_container(settings, blob_client=fake_blob, staging=staging)
+
+    import foundry_api.config.container as container_module
+    import foundry_api.main as main_module
+
+    monkeypatch.setattr(container_module, "build_container", lambda s: container)
+    monkeypatch.setattr(main_module, "build_container", lambda s: container)
+
+    yield container

@@ -1,0 +1,149 @@
+"""Validated, documented tunables (plan 09).
+
+Every deployment-dependent or business-tunable value that used to be a literal
+in the code is declared once here: environment variable, type, default, bounds
+and description. ``get_tunables()`` reads the environment (failing fast with the
+variable name on a bad or out-of-range value). ``render_reference()`` builds
+``docs/configuration.md`` from the same list, so the docs cannot drift.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any, Callable
+
+
+@dataclass(frozen=True)
+class Tunable:
+    key: str  # attribute name on ``Tunables``
+    env: str
+    kind: str  # "int" | "float" | "csv"
+    default: Any
+    doc: str
+    minimum: float | None = None
+    maximum: float | None = None
+    used_by: str = "api"
+
+
+TUNABLES: tuple[Tunable, ...] = (
+    Tunable("first_job_id", "JOBS_FIRST_ID", "int", 1001,
+            "First numeric job id handed out by the job counter.", 1, None, "api"),
+    Tunable("jobs_page_default", "JOBS_PAGE_DEFAULT", "int", 20,
+            "Default page size of the job list.", 1, 1000, "api"),
+    Tunable("jobs_page_max", "JOBS_PAGE_MAX", "int", 100,
+            "Largest page size the job list accepts.", 1, 1000, "api"),
+    Tunable("tracking_stall_timeout_seconds", "TRACKING_STALL_TIMEOUT_SECONDS", "float", 300.0,
+            "Fail a tracking run that logs no progress for this long.", 30, 86400, "api"),
+    Tunable("tracking_max_run_seconds", "TRACKING_MAX_RUN_SECONDS", "float", 6 * 3600.0,
+            "Safety cap on one tracking run.", 60, 7 * 86400, "api"),
+    Tunable("training_deadline_seconds", "TRAINING_DEADLINE_SECONDS", "float", 6 * 3600.0,
+            "Safety cap on one training run.", 60, 7 * 86400, "api"),
+    Tunable("training_heartbeat_seconds", "TRAINING_HEARTBEAT_SECONDS", "float", 30.0,
+            "Interval of training progress heartbeats.", 1, 600, "api"),
+    Tunable("qc_min_mask_pixels", "QC_MIN_MASK_PIXELS", "int", 200,
+            "Quality check: masks smaller than this many pixels are suspect.", 1, None, "api"),
+    Tunable("qc_max_mask_area_ratio", "QC_MAX_MASK_AREA_RATIO", "float", 0.70,
+            "Quality check: a single mask covering more of the frame than this is suspect.", 0.01, 1.0, "api"),
+    Tunable("qc_center_jump_ratio", "QC_CENTER_JUMP_RATIO", "float", 0.35,
+            "Quality check: centre movement above this fraction of the frame diagonal is a jump.", 0.01, 1.0, "api"),
+    Tunable("qc_area_change_ratio", "QC_AREA_CHANGE_RATIO", "float", 0.60,
+            "Quality check: area change above this fraction between frames is a jump.", 0.01, 10.0, "api"),
+    Tunable("thumbnail_max_width", "THUMBNAIL_MAX_WIDTH", "int", 640,
+            "Maximum width of generated video thumbnails (pixels).", 64, 4096, "api"),
+    Tunable("thumbnail_jpeg_quality", "THUMBNAIL_JPEG_QUALITY", "int", 80,
+            "JPEG quality of generated thumbnails.", 1, 100, "api"),
+    Tunable("allowed_video_extensions", "ALLOWED_VIDEO_EXTENSIONS", "csv", (".mp4", ".webm", ".mov"),
+            "Comma-separated video file extensions accepted for upload.", None, None, "api"),
+)
+
+
+class Tunables:
+    """Attribute access to the resolved values (``tunables.thumbnail_max_width``)."""
+
+    def __init__(self, values: dict[str, Any]) -> None:
+        self.__dict__.update(values)
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return f"Tunables({self.__dict__!r})"
+
+
+def _parse(spec: Tunable, raw: str) -> Any:
+    convert: Callable[[str], Any]
+    if spec.kind == "int":
+        convert = int
+    elif spec.kind == "float":
+        convert = float
+    elif spec.kind == "csv":
+        items = tuple(
+            ("." + p.strip().lstrip(".")).lower() for p in raw.split(",") if p.strip()
+        )
+        if not items:
+            raise ValueError(f"Environment variable {spec.env} must list at least one value")
+        return items
+    else:  # pragma: no cover - programming error
+        raise ValueError(f"Unknown tunable kind {spec.kind!r}")
+    try:
+        value = convert(raw.strip())
+    except ValueError:
+        raise ValueError(f"Environment variable {spec.env} must be a {spec.kind}, got {raw!r}") from None
+    if spec.minimum is not None and value < spec.minimum:
+        raise ValueError(f"Environment variable {spec.env}={value} is below the minimum {spec.minimum}")
+    if spec.maximum is not None and value > spec.maximum:
+        raise ValueError(f"Environment variable {spec.env}={value} is above the maximum {spec.maximum}")
+    return value
+
+
+def load_tunables(environ: dict[str, str] | None = None) -> Tunables:
+    env = os.environ if environ is None else environ
+    values: dict[str, Any] = {}
+    for spec in TUNABLES:
+        raw = env.get(spec.env)
+        values[spec.key] = spec.default if raw in (None, "") else _parse(spec, raw)
+    if values["jobs_page_default"] > values["jobs_page_max"]:
+        raise ValueError("JOBS_PAGE_DEFAULT must not exceed JOBS_PAGE_MAX")
+    return Tunables(values)
+
+
+@lru_cache(maxsize=1)
+def get_tunables() -> Tunables:
+    return load_tunables()
+
+
+def reset_tunables_cache() -> None:
+    get_tunables.cache_clear()
+
+
+def _default_text(spec: Tunable) -> str:
+    if spec.kind == "csv":
+        return ",".join(spec.default)
+    return str(spec.default)
+
+
+def render_reference() -> str:
+    lines = [
+        "# Configuration reference (tunables)",
+        "",
+        "Generated by `python -m foundry_api.config.tunables` — do not edit by hand.",
+        "Connection, auth and storage variables are documented in `backend/.env.example`.",
+        "",
+        "| Environment variable | Type | Default | Allowed range | Description |",
+        "|---|---|---|---|---|",
+    ]
+    for s in TUNABLES:
+        lo = "" if s.minimum is None else f"≥ {s.minimum:g}"
+        hi = "" if s.maximum is None else f"≤ {s.maximum:g}"
+        rng = " and ".join(p for p in (lo, hi) if p) or "—"
+        lines.append(f"| `{s.env}` | {s.kind} | `{_default_text(s)}` | {rng} | {s.doc} |")
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":  # pragma: no cover
+    import sys
+    from pathlib import Path
+
+    target = Path(__file__).resolve().parents[3] / "docs" / "configuration.md"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(render_reference(), encoding="utf-8")
+    sys.stdout.write(f"Wrote {target}\n")

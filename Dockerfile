@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir -r /tmp/requirements_api.txt
 # independent service, see Dockerfile.log-gateway).
 COPY common_logging/ /opt/common_logging/
 COPY auth_core/ /opt/auth_core/
-COPY tracking_api/ /opt/tracking_api/
+COPY foundry_api/ /opt/foundry_api/
 
 EXPOSE 8000
-CMD ["python", "-m", "tracking_api.main"]
+CMD ["python", "-m", "foundry_api.main"]
