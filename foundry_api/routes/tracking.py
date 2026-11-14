@@ -12,10 +12,11 @@ import re
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from foundry_api.background import spawn
+from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from foundry_api.dispatch.service import RunConflict
 from foundry_api.config.tunables import get_tunables
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
@@ -158,9 +159,32 @@ async def create_tracking_job(
     payload: dict[str, Any],
     request: Request,
     user: User = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     """Create a tracking job (owned by the caller) and dispatch the SAM 2
-    worker."""
+    worker.
+
+    Send an ``Idempotency-Key`` to make retries safe: repeating the request
+    with the same key and body returns the job already created.
+    """
+    key = validate_key(idempotency_key)
+    blob = request.app.state.container.blob_client
+    if key is None or blob is None:
+        return await _create_tracking_job(payload, request, user)
+    store = IdempotencyStore(blob, get_tunables().job_requests_container)
+    body_fp = fingerprint(payload)
+    async with store.lock(user.user_id, key):
+        existing = await store.lookup(user.user_id, key, body_fp)
+        if existing is not None:
+            job = await get_job_service(request).get_job(existing)
+            if job is not None:
+                return job.to_dict()
+        result = await _create_tracking_job(payload, request, user)
+        await store.remember(user.user_id, key, body_fp, str(result["job_id"]))
+        return result
+
+
+async def _create_tracking_job(payload: dict[str, Any], request: Request, user: User):
     job_service = get_job_service(request)
     tracking_service = get_tracking_service(request)
     counter_repo = request.app.state.container.counter_repo
