@@ -14,7 +14,6 @@ The legacy routes stay until the new client ships.
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import json
 from typing import Annotated, Any
@@ -23,6 +22,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import Field
 from pydantic.alias_generators import to_camel
 
+from foundry_api.api.pagination import decode_cursor, encode_cursor
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.blob import keys as blob_keys
@@ -160,22 +160,6 @@ class CreateJob(StrictRequest):
     classes: list[ClassIn] = Field(default_factory=list, max_length=MAX_CLASSES)
 
 
-def _encode_cursor(page: int) -> str:
-    return base64.urlsafe_b64encode(json.dumps({"p": page}).encode()).decode()
-
-
-def _decode_cursor(cursor: str | None) -> int:
-    if not cursor:
-        return 1
-    try:
-        page = int(json.loads(base64.urlsafe_b64decode(cursor.encode()))["p"])
-    except Exception as exc:  # noqa: BLE001 - any malformed cursor is the caller's error
-        raise HTTPException(status_code=400, detail="Invalid cursor.") from exc
-    if page < 1:
-        raise HTTPException(status_code=400, detail="Invalid cursor.")
-    return page
-
-
 @router.get(
     "",
     response_model=JobList,
@@ -197,7 +181,7 @@ async def list_jobs(
         raise HTTPException(status_code=400, detail=f"status must be one of: {', '.join(sorted(LIST_STATUSES))}.")
     t = get_tunables()
     limit = min(limit or t.jobs_page_default, t.jobs_page_max)
-    page = _decode_cursor(cursor)
+    page = decode_cursor(cursor)
     job_service = get_job_service(request)
     jobs, total = await job_service.list_jobs_paged(
         page=page, limit=limit, status=status, search=search, user_id=user.user_id
@@ -223,7 +207,7 @@ async def list_jobs(
     stats = await job_service.get_stats(user_id=user.user_id) if page == 1 else None
     return JobList(
         items=items, total=total, stats=stats,
-        next_cursor=_encode_cursor(page + 1) if page * limit < total else None,
+        next_cursor=encode_cursor(page + 1) if page * limit < total else None,
     )
 
 

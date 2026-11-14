@@ -43,6 +43,14 @@
 | GET | `/api/v1/jobs/{job_id}/annotations` | Get a job's classes and objects | `annotations_get` |
 | PUT | `/api/v1/jobs/{job_id}/annotations` | Replace a job's classes and objects | `annotations_replace` |
 
+## Quality
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| POST | `/api/v1/jobs/{job_id}/quality-checks` | Run the quality check | `qualityChecks_start` |
+| GET | `/api/v1/jobs/{job_id}/quality-issues` | List the flagged frames | `qualityIssues_list` |
+| PATCH | `/api/v1/jobs/{job_id}/quality-issues` | Accept, ignore, mark not visible, restore or reset flagged frames | `qualityIssues_update` |
+
 ## Re-anchors
 
 | Method | Path | What it does | Operation id |

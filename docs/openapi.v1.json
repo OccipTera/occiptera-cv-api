@@ -637,6 +637,140 @@
         "title": "PatchJob",
         "type": "object"
       },
+      "QualityCheckResult": {
+        "properties": {
+          "issueCount": {
+            "title": "Issuecount",
+            "type": "integer"
+          },
+          "summary": {
+            "additionalProperties": true,
+            "title": "Summary",
+            "type": "object"
+          }
+        },
+        "required": [
+          "summary",
+          "issueCount"
+        ],
+        "title": "QualityCheckResult",
+        "type": "object"
+      },
+      "QualityIssueAction": {
+        "additionalProperties": false,
+        "description": "What to do with the listed frames.",
+        "properties": {
+          "action": {
+            "enum": [
+              "accept",
+              "ignore",
+              "mark-not-visible",
+              "restore",
+              "reset"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "frameIds": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 5000,
+            "title": "Frameids",
+            "type": "array"
+          },
+          "objectId": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Objectid"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "QualityIssueAction",
+        "type": "object"
+      },
+      "QualityIssueChange": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "applied": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applied",
+            "type": "array"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Skipped",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "applied"
+        ],
+        "title": "QualityIssueChange",
+        "type": "object"
+      },
+      "QualityIssuePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "QualityIssuePage",
+        "type": "object"
+      },
       "ReanchorIn": {
         "additionalProperties": false,
         "properties": {
@@ -1996,6 +2130,195 @@
         "summary": "History of a job's events",
         "tags": [
           "Realtime"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/quality-checks": {
+      "post": {
+        "description": "Checks the job's tracking output frame by frame. The flagged frames are then\nlisted at ``quality-issues``.",
+        "operationId": "qualityChecks_start",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityCheckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run the quality check",
+        "tags": [
+          "Quality"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/quality-issues": {
+      "get": {
+        "operationId": "qualityIssues_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only issues in this state",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending",
+                    "accepted",
+                    "reannotated",
+                    "ignored",
+                    "not_visible"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only issues in this state",
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityIssuePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List the flagged frames",
+        "tags": [
+          "Quality"
+        ]
+      },
+      "patch": {
+        "description": "One endpoint for every reviewer action.\n\n* ``accept`` / ``ignore`` apply to the listed frames; ``ignore`` removes them from the dataset.\n* ``mark-not-visible`` needs ``objectId``: that object is left out of those frames.\n* ``restore`` puts the listed frames back to pending.\n* ``reset`` clears every exclusion and returns all issues to pending (no frames needed).",
+        "operationId": "qualityIssues_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QualityIssueAction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QualityIssueChange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept, ignore, mark not visible, restore or reset flagged frames",
+        "tags": [
+          "Quality"
         ]
       }
     },

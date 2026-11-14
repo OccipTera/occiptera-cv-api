@@ -311,6 +311,9 @@ app.include_router(v1_training_router)
 from foundry_api.api.v1.reanchors import router as v1_reanchors_router  # noqa: E402
 
 app.include_router(v1_reanchors_router)
+from foundry_api.api.v1.quality import router as v1_quality_router  # noqa: E402
+
+app.include_router(v1_quality_router)
 app.include_router(auth_router, tags=["Auth"])
 app.include_router(datasets_router, tags=["Datasets"])
 app.include_router(frames_router, tags=["Frames"])

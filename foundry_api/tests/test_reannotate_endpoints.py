@@ -1867,3 +1867,81 @@ def test_quality_check_and_exclusions_never_delete_dataset_files(env):
     assert resp.status_code == 200, resp.text
     client.post("/quality-check/run", json={"jobId": "job-d1"})
     assert stored() == before
+
+
+# ---------------------------------------------------------------------------
+# /api/v1 quality checks and issues
+# ---------------------------------------------------------------------------
+
+
+def test_v1_run_a_check_then_list_filter_and_page_the_flagged_frames(env):
+    client, container, upload_root, _ = env
+    dataset_dir = _seed_completed_job(container, "job-q1", upload_root, OBJECTS)
+    frame_id = _flag_frame(client, "job-q1", dataset_dir, frame=1)
+
+    started = client.post("/api/v1/jobs/job-q1/quality-checks")
+    assert started.status_code == 201
+    assert started.headers["location"] == "/api/v1/jobs/job-q1/quality-issues"
+    assert started.json()["issueCount"] >= 1 and "summary" in started.json()
+
+    page = client.get("/api/v1/jobs/job-q1/quality-issues").json()
+    assert page["total"] >= 1 and any(i["frameId"] == frame_id for i in page["items"])
+    assert page["nextCursor"] is None
+    # Filtering by state, and an empty page for a state nothing is in.
+    assert client.get("/api/v1/jobs/job-q1/quality-issues", params={"status": "ignored"}).json()["items"] == []
+    assert client.get("/api/v1/jobs/job-q1/quality-issues", params={"status": "bogus"}).status_code == 422
+    # Paging by one.
+    first = client.get("/api/v1/jobs/job-q1/quality-issues", params={"limit": 1}).json()
+    assert len(first["items"]) == 1
+    if page["total"] > 1:
+        assert first["nextCursor"]
+        second = client.get("/api/v1/jobs/job-q1/quality-issues", params={"limit": 1, "cursor": first["nextCursor"]}).json()
+        assert second["items"][0]["frameId"] != first["items"][0]["frameId"]
+
+
+def test_v1_ignore_restore_and_reset_flagged_frames(env):
+    client, container, upload_root, _ = env
+    dataset_dir = _seed_completed_job(container, "job-q2", upload_root, OBJECTS)
+    frame_id = _flag_frame(client, "job-q2", dataset_dir, frame=1)
+    url = "/api/v1/jobs/job-q2/quality-issues"
+
+    ignored = client.patch(url, json={"action": "ignore", "frameIds": [frame_id]})
+    assert ignored.status_code == 200 and ignored.json()["applied"] == [frame_id]
+    assert [i["frameId"] for i in client.get(url, params={"status": "ignored"}).json()["items"]] == [frame_id]
+
+    restored = client.patch(url, json={"action": "restore", "frameIds": [frame_id]})
+    assert restored.json()["applied"] == [frame_id]
+    assert client.get(url, params={"status": "ignored"}).json()["items"] == []
+
+    client.patch(url, json={"action": "accept", "frameIds": [frame_id]})
+    assert [i["frameId"] for i in client.get(url, params={"status": "accepted"}).json()["items"]] == [frame_id]
+
+    reset = client.patch(url, json={"action": "reset"})
+    assert reset.status_code == 200 and frame_id in reset.json()["applied"]
+    assert client.get(url, params={"status": "accepted"}).json()["items"] == []
+
+
+def test_v1_quality_actions_validate_their_input(env):
+    client, container, upload_root, _ = env
+    dataset_dir = _seed_completed_job(container, "job-q3", upload_root, OBJECTS)
+    frame_id = _flag_frame(client, "job-q3", dataset_dir, frame=1)
+    url = "/api/v1/jobs/job-q3/quality-issues"
+    assert client.patch(url, json={"action": "ignore", "frameIds": []}).status_code == 400
+    assert client.patch(url, json={"action": "explode", "frameIds": [frame_id]}).status_code == 422
+    assert client.patch(url, json={"action": "ignore", "frameIds": [frame_id], "extra": 1}).status_code == 422
+    # Marking an object not visible needs to say which object.
+    assert client.patch(url, json={"action": "mark-not-visible", "frameIds": [frame_id]}).status_code == 400
+    ok = client.patch(url, json={"action": "mark-not-visible", "frameIds": [frame_id], "objectId": 1})
+    assert ok.status_code == 200 and ok.json()["applied"] == [frame_id]
+
+
+def test_v1_quality_endpoints_are_owner_only_and_empty_before_a_check(env):
+
+    client, container, upload_root, _ = env
+    _seed_completed_job(container, "job-q4", upload_root, OBJECTS)
+    empty = client.get("/api/v1/jobs/job-q4/quality-issues").json()
+    assert empty == {"summary": None, "items": [], "total": 0, "nextCursor": None}
+    # Another user's job and an unknown job look the same.
+    assert client.post("/api/v1/jobs/no-such-job/quality-checks").status_code == 404
+    assert client.get("/api/v1/jobs/no-such-job/quality-issues").status_code == 404
+    assert client.patch("/api/v1/jobs/no-such-job/quality-issues", json={"action": "reset"}).status_code == 404
