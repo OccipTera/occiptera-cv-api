@@ -320,6 +320,12 @@ app.include_router(v1_review_router)
 from foundry_api.api.v1.me import router as v1_me_router  # noqa: E402
 
 app.include_router(v1_me_router)
+from foundry_api.api.v1.datasets import router as v1_datasets_router  # noqa: E402
+
+app.include_router(v1_datasets_router)
+from foundry_api.api.v1.datasets import collection as v1_datasets_collection  # noqa: E402
+
+app.include_router(v1_datasets_collection)
 app.include_router(auth_router, tags=["Auth"])
 app.include_router(datasets_router, tags=["Datasets"])
 app.include_router(frames_router, tags=["Frames"])

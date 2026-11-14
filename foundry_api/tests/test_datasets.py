@@ -217,3 +217,82 @@ def test_dataset_links_need_ownership_and_a_sane_request(client_and_jobs):
     assert client.post("/api/v1/jobs/nobody-job/dataset-links", json={"paths": ["previews/1.jpg"]}).status_code == 404
     assert client.post("/api/v1/jobs/job-a/dataset-links", json={"paths": []}).status_code == 422
     assert client.post("/api/v1/jobs/job-a/dataset-links", json={"paths": ["a"] * 201}).status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# /api/v1 dataset browsing and the job's video
+# ---------------------------------------------------------------------------
+
+def test_v1_dataset_summary_and_folder_listing(client_and_jobs):
+    client, _ = client_and_jobs
+    summary = client.get("/api/v1/jobs/job-a/dataset").json()
+    assert summary["jobId"] == "job-a" and summary["fileCount"] >= 5
+    assert {"masks", "labels", "previews", "objects.json", "annotations.xml"} <= set(summary["entries"])
+
+    top = client.get("/api/v1/jobs/job-a/dataset/files").json()
+    kinds = {e["name"]: e["kind"] for e in top["items"]}
+    assert kinds["masks"] == "directory" and kinds["objects.json"] == "file"
+    assert next(e for e in top["items"] if e["name"] == "masks")["childCount"] == 2
+
+    masks = client.get("/api/v1/jobs/job-a/dataset/files", params={"path": "masks"}).json()
+    assert [e["name"] for e in masks["items"]] == ["000000_obj1.png", "000001_obj1.png"]
+    assert all(e["kind"] == "file" for e in masks["items"])
+
+
+def test_v1_folder_listing_is_paged_and_validates_the_path(client_and_jobs):
+    client, _ = client_and_jobs
+    first = client.get("/api/v1/jobs/job-a/dataset/files", params={"path": "masks", "limit": 1}).json()
+    assert len(first["items"]) == 1 and first["total"] == 2 and first["nextCursor"]
+    second = client.get(
+        "/api/v1/jobs/job-a/dataset/files", params={"path": "masks", "limit": 1, "cursor": first["nextCursor"]}
+    ).json()
+    assert second["items"][0]["name"] == "000001_obj1.png" and second["nextCursor"] is None
+    assert client.get("/api/v1/jobs/job-a/dataset/files", params={"path": "nope"}).status_code == 404
+    assert client.get("/api/v1/jobs/job-a/dataset/files", params={"path": "../x"}).status_code in (400, 404)
+
+
+def test_v1_file_content_has_a_type_a_safe_name_and_limits(client_and_jobs):
+    client, container = client_and_jobs
+    res = client.get("/api/v1/jobs/job-a/dataset/files/content", params={"path": "objects.json"})
+    assert res.status_code == 200 and "application/json" in res.headers["content-type"]
+    assert res.headers["content-disposition"] == "inline; filename*=UTF-8''objects.json"
+    assert res.headers["x-content-type-options"] == "nosniff"
+    # Not previewable, missing and outside the dataset.
+    assert client.get("/api/v1/jobs/job-a/dataset/files/content", params={"path": "labels/secret.bin"}).status_code == 415
+    assert client.get("/api/v1/jobs/job-a/dataset/files/content", params={"path": "masks/none.png"}).status_code == 404
+    assert client.get("/api/v1/jobs/job-a/dataset/files/content", params={"path": "/etc/passwd"}).status_code == 404
+    # Too large to preview.
+    from foundry_api.blob import keys
+
+    container.blob_client.upload_bytes(
+        b"x" * (11 * 1024 * 1024), container.settings.blob.dataset_container, keys.dataset_key("job-a", "labels/huge.txt"),
+    )
+    assert client.get("/api/v1/jobs/job-a/dataset/files/content", params={"path": "labels/huge.txt"}).status_code == 413
+
+
+def test_v1_dataset_routes_are_owner_only_and_404_without_a_dataset(client_and_jobs):
+    client, _ = client_and_jobs
+    assert client.get("/api/v1/jobs/unknown/dataset").status_code == 404
+    assert client.get("/api/v1/jobs/job-inflight/dataset").status_code == 404  # a job with no output yet
+
+
+def test_v1_lists_your_datasets(client_and_jobs):
+    client, _ = client_and_jobs
+    assert {d["id"] for d in client.get("/api/v1/datasets").json()} == {"job-a", "job-b"}
+
+
+def test_v1_deleting_the_video_clears_it_from_the_job(client_and_jobs):
+    client, container = client_and_jobs
+    from foundry_api.blob import keys
+
+    bucket = container.settings.blob.video_container
+    container.blob_client.upload_bytes(b"v", bucket, keys.video_key("job-b", "video-b.mp4"))
+    assert client.delete("/api/v1/jobs/job-b/video").status_code == 204
+    assert not container.blob_client.exists(bucket, keys.video_key("job-b", "video-b.mp4"))
+    assert client.get("/api/v1/jobs/job-b").json()["job"]["video_file"] == ""
+    assert client.delete("/api/v1/jobs/job-b/video").status_code == 404   # nothing left to delete
+
+
+def test_v1_a_running_job_keeps_its_video(client_and_jobs):
+    client, _ = client_and_jobs
+    assert client.delete("/api/v1/jobs/job-inflight/video").status_code == 409
