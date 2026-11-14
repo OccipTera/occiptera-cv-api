@@ -106,6 +106,26 @@ class FakeBlobClient:
         src = self._blob_path(container, key)
         return src.stat().st_size if src.is_file() else None
 
+    def get_properties(self, container: str, key: str) -> dict[str, Any] | None:
+        self._check(f"get_properties {container}/{key}")
+        path = self._blob_path(container, key)
+        if not path.is_file():
+            return None
+        import hashlib
+
+        stat = path.stat()
+        etag = hashlib.md5(f"{stat.st_size}-{stat.st_mtime_ns}".encode()).hexdigest()
+        return {"size": stat.st_size, "etag": etag, "content_type": None}
+
+    def copy(self, src_container: str, src_key: str, dest_container: str, dest_key: str) -> None:
+        self._check(f"copy {src_container}/{src_key}")
+        src = self._blob_path(src_container, src_key)
+        if not src.is_file():
+            raise FileNotFoundError(src_key)
+        dest = self._blob_path(dest_container, dest_key)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dest)
+
     def download_range(self, container: str, key: str, offset: int, length: int) -> bytes:
         self._check(f"download_range {container}/{key}")
         src = self._blob_path(container, key)
@@ -173,7 +193,7 @@ class FakeBlobClient:
     # -- SAS (presigned) URLs ----------------------------------------------
 
     def generate_upload_sas(
-        self, container: str, key: str, expiry_seconds: int | None = None
+        self, container: str, key: str, expiry_seconds: int | None = None, *, allow_read: bool = False
     ) -> str:
         # The fake has no real HTTP endpoint; return a deterministic URL the
         # tests can assert on. The browser-PUT leg is only exercised in the
@@ -182,7 +202,7 @@ class FakeBlobClient:
         return f"fake://blob/{container}/{key}"
 
     def generate_download_sas(
-        self, container: str, key: str, expiry_seconds: int | None = None
+        self, container: str, key: str, expiry_seconds: int | None = None, *, internal: bool = False
     ) -> str:
         self._check(f"generate_download_sas {container}/{key}")
         return f"fake://blob/{container}/{key}"

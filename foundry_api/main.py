@@ -216,6 +216,7 @@ async def lifespan(app: FastAPI):
                     settings.blob.training_container,
                     settings.blob.logs_container,
                     get_tunables().job_requests_container,
+                    get_tunables().uploads_staging_container,
                 )
             )
             # Best-effort CORS for the presigned direct-to-blob upload (the
@@ -370,6 +371,16 @@ from foundry_api.api.health import router as health_router  # noqa: E402
 from foundry_api.api.v1.jobs import router as v1_jobs_router  # noqa: E402
 
 app.include_router(health_router)
+from foundry_api.api.v1.video_uploads import router as v1_video_uploads_router  # noqa: E402
+from foundry_api.services.video_upload_service import UploadError  # noqa: E402
+
+app.include_router(v1_video_uploads_router)
+
+
+@app.exception_handler(UploadError)
+async def upload_error_handler(request: Request, exc: UploadError):
+    return problem_response(exc.status, exc.message, code=exc.code)
+
 from foundry_api.api.v1.realtime import router as v1_realtime_router  # noqa: E402
 
 app.include_router(v1_realtime_router)

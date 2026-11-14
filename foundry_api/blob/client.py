@@ -327,6 +327,47 @@ class BlobClient:
 
     # -- move ---------------------------------------------------------------
 
+    def get_properties(self, container: str, key: str) -> dict[str, Any] | None:
+        """``{size, etag, content_type}`` of a blob, or None when it does not exist."""
+        try:
+            props = self._execute(
+                lambda: self._container(container).get_blob_client(key).get_blob_properties(),
+                f"get_properties {container}/{key}",
+            )
+        except BlobStorageError as exc:
+            if _is_missing(exc.__cause__ or exc):
+                return None
+            raise
+        content = getattr(props, "content_settings", None)
+        return {
+            "size": int(props.size),
+            "etag": str(props.etag).strip('"'),
+            "content_type": getattr(content, "content_type", None),
+        }
+
+    def copy(self, src_container: str, src_key: str, dest_container: str, dest_key: str) -> None:
+        """Server-side copy between containers of this account (no bytes pass
+        through the API). Waits for completion; a failed copy raises and leaves
+        the source intact."""
+
+        def _op() -> None:
+            src = self._container(src_container).get_blob_client(src_key)
+            dest = self._container(dest_container).get_blob_client(dest_key)
+            dest.start_copy_from_url(src.url)
+            import time as _time
+
+            for _ in range(7200):  # up to an hour for very large blobs
+                props = dest.get_blob_properties()
+                status = getattr(props.copy, "status", None) if getattr(props, "copy", None) else None
+                if status in (None, "success"):
+                    return
+                if status in ("failed", "aborted"):
+                    raise BlobStorageError(f"copy failed for {dest_key}")
+                _time.sleep(0.5)
+            raise BlobStorageError(f"copy did not complete for {dest_key}")
+
+        self._execute(_op, f"copy {src_container}/{src_key} -> {dest_container}/{dest_key}")
+
     def move(self, container: str, src_key: str, dest_key: str) -> bool:
         """Relocate a blob within a container (``src_key`` → ``dest_key``).
 
@@ -500,7 +541,7 @@ class BlobClient:
         return url
 
     def generate_upload_sas(
-        self, container: str, key: str, expiry_seconds: int | None = None
+        self, container: str, key: str, expiry_seconds: int | None = None, *, allow_read: bool = False
     ) -> str:
         """A presigned URL the browser can ``PUT`` the file body to directly.
 
@@ -514,7 +555,7 @@ class BlobClient:
         sas = self._blob_sas(
             container,
             key,
-            BlobSasPermissions(write=True, create=True),
+            BlobSasPermissions(write=True, create=True, read=allow_read),
             datetime.now(timezone.utc) + timedelta(seconds=ttl),
         )
         url = self._container(container).get_blob_client(key).url
@@ -522,7 +563,7 @@ class BlobClient:
         return self._public_url(f"{url}{sep}{sas}")
 
     def generate_download_sas(
-        self, container: str, key: str, expiry_seconds: int | None = None
+        self, container: str, key: str, expiry_seconds: int | None = None, *, internal: bool = False
     ) -> str:
         """A presigned read URL for a blob (dataset previews / video serving)."""
         from azure.storage.blob import BlobSasPermissions
@@ -536,7 +577,10 @@ class BlobClient:
         )
         url = self._container(container).get_blob_client(key).url
         sep = "&" if "?" in url else "?"
-        return self._public_url(f"{url}{sep}{sas}")
+        full = f"{url}{sep}{sas}"
+        # ``internal`` links are for workers on the same network: the browser
+        # facing host rewrite would point them somewhere they cannot reach.
+        return full if internal else self._public_url(full)
 
 
 __all__ = ["BlobClient", "BlobStorageError"]

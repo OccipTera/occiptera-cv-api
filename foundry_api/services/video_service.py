@@ -211,6 +211,8 @@ class VideoService:
             if not isinstance(row_key, str) or not row_key:
                 logger.warning("Skipping malformed upload row for job %s", job_id)
                 continue
+            if row.get("stagingBlob"):
+                continue  # a block upload in progress (its blob is in the staging container)
             try:
                 if self._blob.get_size(self._video_container, keys.video_key(job_id, row_key)) is not None:
                     continue  # a real upload — keep it
