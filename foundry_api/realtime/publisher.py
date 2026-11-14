@@ -81,6 +81,9 @@ class EventPublisher:
         self._retention = retention_seconds
         self._last_card_percent: dict[str, float] = {}
         self._last_card_stage: dict[str, str] = {}
+        # Called with (user_id, job_id) when a job reaches a terminal status; the
+        # archive uses it to copy the stream to Blob Storage.
+        self.on_terminal = None
 
     @property
     def backend(self) -> StreamBackend:
@@ -133,6 +136,11 @@ class EventPublisher:
         if terminal:
             await self._backend.expire(job_events_key(self._prefix, job_id), self._retention)
             await self._backend.expire(progress_key, self._retention)
+            if self.on_terminal is not None:
+                try:
+                    self.on_terminal(user_id, job_id)
+                except Exception:  # noqa: BLE001 - never fail the producer
+                    logger.warning("Terminal hook failed for job %s", job_id, exc_info=True)
 
         if user_id is None:
             return

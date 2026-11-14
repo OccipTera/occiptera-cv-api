@@ -152,9 +152,27 @@ async def job_logs(
     has_older = bool(
         first_returned and oldest_in_stream and id_key(first_returned) > id_key(oldest_in_stream)
     )
+    source = "live"
+    archive = container.services.get("log_archive")
+    if archive is not None and not rows:
+        # Redis no longer has this range (expired or trimmed): use the copy in Blob Storage.
+        job = await ensure_job_owner(user, job_id, request)
+        try:
+            rows = await archive.read(job.user_id, job_id, after=after_id, before=before_id, limit=limit)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=503, detail="History is unavailable.") from exc
+        if rows:
+            source = "archive"
+            for stream_id, event in rows:
+                if keep(event):
+                    items.append(event)
+            first_returned = rows[0][0]
+            first_archived = await archive.first_id(job.user_id, job_id)
+            has_older = bool(first_archived and id_key(first_returned) > id_key(first_archived))
     return LogPage(
         items=items,
         next_cursor=rows[-1][0] if rows else None,
         prev_cursor=first_returned,
         has_older=has_older,
+        source=source,
     )

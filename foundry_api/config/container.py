@@ -242,6 +242,15 @@ def build_container(
             user_stream_maxlen=t.realtime_user_stream_maxlen, retention_seconds=t.realtime_retention_seconds,
         )
         container.realtime_hub = RealtimeHub(stream_backend, queue_size=t.realtime_subscriber_queue)
+        if container.log_archive_repo is not None and container.blob_client is not None:
+            from foundry_api.realtime.archive import LogArchive
+
+            archive = LogArchive(
+                stream_backend, container.log_archive_repo, container.blob_client,
+                settings.blob.logs_container, t.realtime_key_prefix,
+            )
+            container.services["log_archive"] = archive
+            container.events.on_terminal = archive.schedule
 
     # Durable dispatch (plan 03): wired only when a queue is configured, so
     # deployments that have not enabled it keep the legacy path untouched.
