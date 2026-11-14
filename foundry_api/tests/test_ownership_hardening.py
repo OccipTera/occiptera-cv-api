@@ -389,7 +389,7 @@ def test_delete_job_cascades_training_runs_and_log_archives(fake_container):
     from foundry_api.auth.service import USER_ID_BASE
 
     _seed_job(fake_container, "job-del", USER_ID_BASE)
-    from foundry_api.storage.fakes import FakeLogArchiveRepository
+    from foundry_api.tests.fakes.tables import FakeLogArchiveRepository
 
     c = fake_container
     c.log_archive_repo = FakeLogArchiveRepository()

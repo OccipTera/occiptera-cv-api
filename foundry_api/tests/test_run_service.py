@@ -5,13 +5,13 @@ from datetime import timedelta
 
 import pytest
 
-from foundry_api.blob.fake import FakeBlobClient
+from foundry_api.tests.fakes.blob import FakeBlobClient
 from foundry_api.dispatch.job_queue import InMemoryJobQueue
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import utcnow
 from foundry_api.dispatch.service import LeaseLost, RunConflict, RunService
 from foundry_api.dispatch.state_machine import RunState
-from foundry_api.storage.fakes import FakeRunRepository
+from foundry_api.tests.fakes.tables import FakeRunRepository
 
 REQUEST = {"objects": [1, 2], "modelId": "base_plus"}
 

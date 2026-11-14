@@ -23,7 +23,7 @@ def env(fake_container):
     from foundry_api.auth.service import USER_ID_BASE
     from foundry_api.main import app
 
-    from foundry_api.storage.fakes import FakeLogArchiveRepository
+    from foundry_api.tests.fakes.tables import FakeLogArchiveRepository
 
     c = fake_container
     c.log_archive_repo = FakeLogArchiveRepository()

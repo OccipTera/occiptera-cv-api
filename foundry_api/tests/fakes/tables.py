@@ -365,7 +365,7 @@ def build_fake_container(settings, blob_client=None, staging=None) -> "Container
     from foundry_api.config.container import build_container
     from foundry_api.dispatch.job_queue import InMemoryJobQueue
 
-    return build_container(
+    container = build_container(
         settings,
         blob_client=blob_client,
         staging=staging,
@@ -383,6 +383,8 @@ def build_fake_container(settings, blob_client=None, staging=None) -> "Container
         run_repo=FakeRunRepository(),
         job_queue=InMemoryJobQueue(),
     )
+    container.provision_storage = False
+    return container
 
 
 __all__ = [

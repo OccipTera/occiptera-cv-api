@@ -40,6 +40,8 @@ class Container:
 
     settings: Settings
     table_factory: TableClientFactory | None = None
+    # False when storage is injected (tests): startup then creates no containers or CORS rules.
+    provision_storage: bool = True
     # Blob storage (None when fakes are injected in tests).
     blob_client: BlobClient | None = None
     staging: StagingArea | None = None

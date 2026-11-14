@@ -10,7 +10,6 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from foundry_api.auth.pipeline import AuthPipelineMiddleware
-from foundry_api.blob.fake import FakeBlobClient
 from foundry_api.config import load_settings
 from foundry_api.config.container import build_container
 from foundry_api.api.hardening import BodySizeLimitMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware
@@ -168,8 +167,8 @@ async def lifespan(app: FastAPI):
             logger.error("Could not ensure dispatch queues (%s: %s)", type(exc).__name__, exc)
 
     # Create every blob container (idempotent) and clean up expired staging.
-    # ``blob_client`` is a fake in unit tests — skip container creation there.
-    if container.blob_client is not None and not isinstance(container.blob_client, FakeBlobClient):
+    # Unit tests inject stand-ins and turn provisioning off.
+    if container.blob_client is not None and container.provision_storage:
         try:
             container.blob_client.ensure_containers(
                 (

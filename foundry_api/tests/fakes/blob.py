@@ -3,7 +3,7 @@
 Implements the same method surface as :class:`BlobClient` but stores blobs as
 plain files under a temp root, so the existing unit-test suite keeps working
 without Azurite (mirrors the existing table-fake pattern in
-``storage/fakes.py``).
+``tests/fakes/tables.py``).
 
 The fake honours the same error contract: a missing blob raises
 ``FileNotFoundError`` from ``download``/``download_bytes`` and returns False /

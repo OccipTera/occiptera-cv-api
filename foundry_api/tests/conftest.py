@@ -45,10 +45,10 @@ def fake_container(tmp_path, monkeypatch):
     # These suites exercise the legacy file handoff; queue dispatch has its own tests.
     monkeypatch.setenv("DISPATCH_MODE", "file")
 
-    from foundry_api.blob.fake import FakeBlobClient
+    from foundry_api.tests.fakes.blob import FakeBlobClient
     from foundry_api.blob.staging import StagingArea
     from foundry_api.config import load_settings
-    from foundry_api.storage.fakes import build_fake_container
+    from foundry_api.tests.fakes.tables import build_fake_container
 
     settings = load_settings()
     # Blob-backed video flow: a FakeBlobClient over a temp dir (no Azurite).

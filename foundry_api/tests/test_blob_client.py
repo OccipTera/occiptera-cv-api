@@ -69,7 +69,7 @@ def test_pinned_download_refuses_a_changed_file(tmp_path):
     import pytest
 
     from foundry_api.blob.client import BlobModifiedError
-    from foundry_api.blob.fake import FakeBlobClient
+    from foundry_api.tests.fakes.blob import FakeBlobClient
 
     blob = FakeBlobClient(tmp_path / "blob")
     blob.upload_bytes(b"validated", "videos", "1/a.mp4")
@@ -84,7 +84,7 @@ def test_pinned_download_refuses_a_changed_file(tmp_path):
 
 
 def test_a_lock_has_one_holder_until_released(tmp_path):
-    from foundry_api.blob.fake import FakeBlobClient
+    from foundry_api.tests.fakes.blob import FakeBlobClient
 
     blob = FakeBlobClient(tmp_path)
     first = blob.acquire_lock("job-requests", "locks/reconciler", 30)
