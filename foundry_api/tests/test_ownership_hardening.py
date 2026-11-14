@@ -133,7 +133,7 @@ def test_complete_upload_unknown_session_is_404(env):
 def test_media_routes_for_foreign_or_missing_job_are_404(env):
     client, _ = env
     for job_id in (FOREIGN_JOB, GHOST_JOB):
-        assert client.get(f"/uploads/{job_id}/victim.mp4").status_code == 404
+        assert client.get(f"/tracking/jobs/{job_id}/media-url", params={"kind": "video"}).status_code == 404
         assert client.get(f"/frames/metadata/{job_id}/victim.mp4").status_code == 404
         assert client.get(f"/quality-check/preview/{job_id}/000001").status_code == 404
         assert (
@@ -145,11 +145,10 @@ def test_media_routes_for_foreign_or_missing_job_are_404(env):
         )
 
 
-def test_uploads_rejects_deep_or_traversal_paths(env):
+def test_the_uploads_proxy_no_longer_exists(env):
     client, _ = env
-    # Middle segments used to be dropped silently (uploads.py segments[0]/[-1]).
-    assert client.get(f"/uploads/{GHOST_JOB}/x/victim.mp4").status_code == 404
-    assert client.get("/uploads/../victim.mp4").status_code == 404
+    assert client.get(f"/uploads/{FOREIGN_JOB}/victim.mp4").status_code == 404
+    assert client.get("/uploads/victim.mp4").status_code == 404
 
 
 def test_delete_unknown_video_is_404(env):

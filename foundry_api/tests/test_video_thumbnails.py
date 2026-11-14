@@ -182,7 +182,7 @@ def test_reupload_replaces_thumbnail(client, monkeypatch):
     )
 
 
-def test_job_payload_exposes_derived_thumbnail_url(client, monkeypatch):
+def test_job_lists_expose_a_signed_thumbnail_link(client, monkeypatch):
     test_client, container = client
     job_id = _allocate_job(test_client)
     _metadata_capture(monkeypatch)
@@ -192,7 +192,11 @@ def test_job_payload_exposes_derived_thumbnail_url(client, monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert body["video_file"] == video_id
-    assert body["thumbnail_url"] == f"/uploads/{job_id}/{video_id}.jpg"
+    # Lists carry the signed link; the single-job payload leaves it out.
+    assert body["thumbnail_url"] is None
+    listed = test_client.get("/tracking/jobs").json()["items"]
+    mine = next(item for item in listed if item["job_id"] == job_id)
+    assert f"{job_id}/{video_id}.jpg" in mine["thumbnail_url"]
 
     # A draft job with no video has no thumbnail.
     draft_id = _allocate_job(test_client)
@@ -201,15 +205,13 @@ def test_job_payload_exposes_derived_thumbnail_url(client, monkeypatch):
     assert draft["thumbnail_url"] is None
 
 
-def test_serve_upload_streams_thumbnail_as_jpeg(client):
+def test_thumbnail_link_points_at_the_stored_jpeg(client):
     test_client, container = client
     from foundry_api.blob import keys
 
     job_id, video_file = _allocate_job(test_client), "abc.mp4"
     container.blob_client.upload_bytes(
-        b"video-bytes",
-        container.settings.blob.video_container,
-        keys.video_key(job_id, video_file),
+        b"video-bytes", container.settings.blob.video_container, keys.video_key(job_id, video_file)
     )
     container.blob_client.upload_bytes(
         b"\xff\xd8jpeg\xff\xd9",
@@ -217,46 +219,37 @@ def test_serve_upload_streams_thumbnail_as_jpeg(client):
         keys.thumbnail_key(job_id, video_file),
         content_type="image/jpeg",
     )
+    job = container.services["job"].get_live(job_id)
+    job.video_file = video_file
+    import asyncio
 
-    response = test_client.get(f"/uploads/{job_id}/{video_file}.jpg")
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("image/jpeg")
-    assert response.content == b"\xff\xd8jpeg\xff\xd9"
+    asyncio.run(container.services["job"].persist(job))
+    url = test_client.get(f"/tracking/jobs/{job_id}/media-url", params={"kind": "thumbnail"}).json()["url"]
+    assert f"{job_id}/{video_file}.jpg" in url
 
 
-def test_serve_upload_backfills_missing_legacy_thumbnail(client, monkeypatch):
-    """A legacy job (video present, no thumbnail) gets a one-time backfill."""
+def test_thumbnail_link_backfills_a_missing_legacy_thumbnail(client, monkeypatch):
+    """A legacy job (video present, no thumbnail) gets its thumbnail made on first request."""
     test_client, container = client
     from foundry_api.blob import keys
 
     job_id, video_file = _allocate_job(test_client), "abc.mp4"
     container.blob_client.upload_bytes(
-        b"video-bytes",
-        container.settings.blob.video_container,
-        keys.video_key(job_id, video_file),
+        b"video-bytes", container.settings.blob.video_container, keys.video_key(job_id, video_file)
     )
+    job = container.services["job"].get_live(job_id)
+    job.video_file = video_file
+    import asyncio
 
-    # _backfill_thumbnail imports the extractor from the video service at call
-    # time, so patch it at the source.
+    asyncio.run(container.services["job"].persist(job))
+
     import foundry_api.services.video_service as video_service_module
 
     monkeypatch.setattr(
-        video_service_module,
-        "_extract_first_frame_jpeg",
-        lambda path: b"\xff\xd8backfilled\xff\xd9",
+        video_service_module, "_extract_first_frame_jpeg", lambda path: b"\xff\xd8backfilled\xff\xd9"
     )
-
-    response = test_client.get(f"/uploads/{job_id}/{video_file}.jpg")
+    response = test_client.get(f"/tracking/jobs/{job_id}/media-url", params={"kind": "thumbnail"})
     assert response.status_code == 200
-    assert response.content == b"\xff\xd8backfilled\xff\xd9"
-    # The backfill is durable: the JPEG now lives in blob.
     assert container.blob_client.download_bytes(
         container.settings.blob.video_container, keys.thumbnail_key(job_id, video_file)
     ) == b"\xff\xd8backfilled\xff\xd9"
-
-
-def test_serve_upload_404_when_no_video_for_missing_thumbnail(client):
-    """No sibling video -> no backfill -> plain 404."""
-    test_client, container = client
-    response = test_client.get("/uploads/9999/missing.mp4.jpg")
-    assert response.status_code == 404

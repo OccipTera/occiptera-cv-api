@@ -39,6 +39,7 @@ from foundry_api.dependencies import (
 )
 from foundry_api.errors import STORAGE_UNAVAILABLE
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
+from foundry_api.media_links import media_links
 from foundry_api.models import BoundingBox, ObjectTrack, Reanchor, User
 from foundry_api.services.job_classes_service import ClassInUseError
 
@@ -200,11 +201,14 @@ async def list_jobs(
         page=page, limit=limit, status=status, search=search, user_id=user.user_id
     )
     active = [j.job_id for j in jobs if not j.draft and j.status in ACTIVE_JOB_STATUSES]
-    events = request.app.state.container.events
+    container = request.app.state.container
+    events = container.events
     snapshots = await events.progress_snapshots(active) if (active and events is not None) else {}
     items = []
+    links = await media_links(container, [(j.job_id, j.video_file) for j in jobs], "thumbnail")
     for job in jobs:
         card = job.to_summary_dict()
+        card["thumbnail_url"] = links.get(job.job_id)
         if job.job_id in active:
             snap = snapshots.get(job.job_id, {})
             card["live"] = {

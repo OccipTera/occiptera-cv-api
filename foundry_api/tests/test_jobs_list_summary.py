@@ -96,7 +96,8 @@ def test_list_returns_paginated_envelope(env):
     assert entry["draft"] is True
     assert entry["objects_count"] == 0
     assert entry["review"] is None
-    assert entry["thumbnail_url"] == "/uploads/job-s1/clip.mp4.jpg"
+    # A signed link straight to storage, not a route on the API.
+    assert entry["thumbnail_url"].endswith("source-videos/job-s1/clip.mp4.jpg")
 
 
 def test_list_summary_param_is_ignored(env):

@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import BaseModel
 
 from foundry_api.background import spawn
+from foundry_api.media_links import media_links
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from foundry_api.dispatch.service import RunConflict, RunLimitReached
 from foundry_api.config.tunables import get_tunables
@@ -31,6 +32,7 @@ from foundry_api.dependencies import (
     get_objects_service,
     get_steps_service,
     get_tracking_service,
+    get_video_service,
 )
 from foundry_api.models import (
     WORKFLOW_STEP_NAMES,
@@ -379,6 +381,11 @@ async def list_tracking_jobs(
         page=page, limit=limit, status=status, search=search, user_id=user.user_id
     )
     items = [job.to_summary_dict() for job in jobs]
+    links = await media_links(
+        request.app.state.container, [(j.job_id, j.video_file) for j in jobs], "thumbnail"
+    )
+    for item in items:
+        item["thumbnail_url"] = links.get(item["job_id"])
     active = [j.job_id for j in jobs if not j.draft and j.status in ACTIVE_JOB_STATUSES]
     if active:
         # Live progress for running jobs, so cards render correctly before
@@ -881,7 +888,7 @@ async def get_job_media_url(
     The browser's ``<video>``/``<img>`` elements cannot send an
     ``Authorization`` header, so media is delivered via a presigned read URL
     (TTL from the existing ``signed_url_ttl_seconds`` setting) instead of
-    the protected ``/uploads`` route.
+    a proxy route.
     """
     job = await ensure_job_owner(user, job_id, request)
     if kind not in ("video", "thumbnail"):
@@ -900,6 +907,15 @@ async def get_job_media_url(
         else blob_keys.thumbnail_key(job_id, job.video_file)
     )
     import asyncio
+
+    if kind == "thumbnail":
+        # Jobs uploaded before thumbnails existed get theirs made on first request.
+        bucket = container.settings.blob.video_container
+        try:
+            if await asyncio.to_thread(container.blob_client.get_size, bucket, key) is None:
+                await asyncio.to_thread(get_video_service(request).backfill_thumbnail, key)
+        except BlobStorageError as exc:
+            raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
 
     try:
         url = await asyncio.to_thread(

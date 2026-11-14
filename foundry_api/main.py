@@ -36,7 +36,6 @@ try:
     from .routes.review import router as review_router
     from .routes.tracking import router as tracking_router
     from .routes.training import router as training_router
-    from .routes.uploads import router as uploads_router
 except ImportError as e:
     print(f"Failed to import routes: {e}")
     raise
@@ -321,7 +320,6 @@ app.include_router(quality_check_router, tags=["Quality Check"])
 app.include_router(review_router, tags=["Review"])
 app.include_router(tracking_router, tags=["Tracking"])
 app.include_router(training_router, tags=["Training"])
-app.include_router(uploads_router, tags=["Uploads"])
 
 
 if __name__ == "__main__":

@@ -19,7 +19,6 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `THUMBNAIL_MAX_WIDTH` | int | `640` | ≥ 64 and ≤ 4096 | Maximum width of generated video thumbnails (pixels). |
 | `THUMBNAIL_JPEG_QUALITY` | int | `80` | ≥ 1 and ≤ 100 | JPEG quality of generated thumbnails. |
 | `AUTH_USER_CACHE_TTL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How long a resolved user is cached per API process. A suspension takes effect within this time (0 disables the cache). |
-| `MEDIA_STREAM_CHUNK_BYTES` | int | `4194304` | ≥ 65536 and ≤ 6.71089e+07 | Chunk size when the API proxies video bytes. Bounds API memory per request regardless of file size. |
 | `DISPATCH_LEASE_SECONDS` | int | `300` | ≥ 30 and ≤ 3600 | How long a worker owns a job (queue visibility timeout and run lease) between heartbeats. |
 | `DISPATCH_HEARTBEAT_SECONDS` | int | `60` | ≥ 5 and ≤ 600 | How often a running worker extends its lease and reports progress. Must be well below the lease. |
 | `DISPATCH_MAX_DEQUEUE` | int | `3` | ≥ 1 and ≤ 20 | Attempts before a job is failed and its message moved to the poison queue. |

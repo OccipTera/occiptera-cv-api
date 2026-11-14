@@ -232,12 +232,6 @@ class TrackingJob:
     # (field absent) load as 0 and are invisible to every user.
     user_id: int = 0
 
-    @property
-    def thumbnail_url(self) -> str | None:
-        # Derived, never persisted: the thumbnail lives next to the video in
-        # blob storage at ``{job_id}/{video_file}.jpg`` (see ``blob.keys``).
-        return f"/uploads/{self.job_id}/{self.video_file}.jpg" if self.video_file else None
-
     def to_dict(self) -> dict[str, Any]:
         """Slim job payload (jobs-endpoint decomposition).
 
@@ -254,7 +248,7 @@ class TrackingJob:
             "job_id": self.job_id,
             "user_id": self.user_id,
             "video_file": self.video_file,
-            "thumbnail_url": self.thumbnail_url,
+            "thumbnail_url": None,  # filled in by list endpoints with a signed link
             "output_dir": self.output_dir,
             "status": self.status.value,
             "progress": self.progress,
@@ -283,7 +277,7 @@ class TrackingJob:
         return {
             "job_id": self.job_id,
             "video_file": self.video_file,
-            "thumbnail_url": self.thumbnail_url,
+            "thumbnail_url": None,  # filled in by list endpoints with a signed link
             "status": self.status.value,
             "created_at": self.created_at,
             "last_accessed_at": self.last_accessed_at,

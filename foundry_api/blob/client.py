@@ -565,14 +565,7 @@ class BlobClient:
                 protocol=protocol,
             )
 
-        now = datetime.now(timezone.utc)
-        delegation_key = self._execute(
-            lambda: self._service_client.get_user_delegation_key(
-                key_start_time=now - timedelta(minutes=5),
-                key_expiry_time=expiry,
-            ),
-            f"get user delegation key for {container}/{key}",
-        )
+        delegation_key = self._delegation_key(expiry)
         return generate_blob_sas(
             account_name=account_name,
             container_name=container,
@@ -583,6 +576,28 @@ class BlobClient:
             start=start,
             protocol=protocol,
         )
+
+    def _delegation_key(self, expiry: datetime):
+        """A user-delegation key valid at least until ``expiry``.
+
+        Asking storage for a key is a network call, and a job list mints a link
+        per card, so one key (valid for an hour) is reused until it can no longer
+        cover the requested expiry.
+        """
+        cached = getattr(self, "_delegation_cache", None)
+        if cached is not None and cached[1] >= expiry:
+            return cached[0]
+        now = datetime.now(timezone.utc)
+        key_expiry = max(expiry, now + timedelta(hours=1))
+        fetched = self._execute(
+            lambda: self._service_client.get_user_delegation_key(
+                key_start_time=now - timedelta(minutes=5),
+                key_expiry_time=key_expiry,
+            ),
+            "get user delegation key",
+        )
+        self._delegation_cache = (fetched, key_expiry)
+        return fetched
 
     def _public_url(self, url: str) -> str:
         """Rewrite a blob URL's host to the browser-reachable public host.

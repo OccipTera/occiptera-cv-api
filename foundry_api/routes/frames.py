@@ -24,6 +24,7 @@ from foundry_api.config.tunables import get_tunables
 from foundry_api.errors import STORAGE_UNAVAILABLE
 from foundry_api.auth.ownership import ensure_job_owner, ensure_legacy_access, job_ids_for_user
 from foundry_api.blob import keys
+from foundry_api.media_links import media_links
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.dependencies import get_current_user, get_video_service
 from foundry_api.models import User
@@ -72,7 +73,6 @@ async def list_frames(
     ownership and are listed in ``disabled`` mode only (same rule as
     unowned jobs)."""
     video_service = get_video_service(request)
-    base_url = str(request.base_url)
     videos = await video_service.list_videos()
     owned_jobs = await job_ids_for_user(user, request)
     legacy_visible = request.app.state.container.settings.auth.mode == "disabled"
@@ -82,15 +82,22 @@ async def list_frames(
         if (video.get("jobId") in owned_jobs)
         or (not video.get("jobId") and legacy_visible)
     ]
+    container = request.app.state.container
+    links: dict[str, str | None] = {v["fileName"]: None for v in videos}
+    anchored = [(v["jobId"], v["fileName"]) for v in videos if v.get("jobId")]
+    by_job = await media_links(container, anchored, "video")
+    legacy = [v["fileName"] for v in videos if not v.get("jobId")]
+    if legacy and container.blob_client is not None:
+        bucket = container.settings.blob.video_container
+        for name in legacy:
+            links[name] = await asyncio.to_thread(
+                container.blob_client.generate_download_sas, bucket, keys.legacy_video_key(name)
+            )
     result = []
     for video in videos:
         job_id = video.get("jobId")
-        # Job-anchored videos are served from /uploads/{job_id}/{file}; legacy
-        # (job-less) uploads keep the flat /uploads/{file} shape.
-        if job_id:
-            src = f"{base_url}uploads/{job_id}/{video['fileName']}"
-        else:
-            src = f"{base_url}uploads/{video['fileName']}"
+        # A short-lived signed link straight to storage (no proxy through the API).
+        src = by_job.get(job_id) if job_id else links.get(video["fileName"])
         result.append(
             {
                 "id": video["fileName"],

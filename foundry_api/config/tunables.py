@@ -56,8 +56,6 @@ TUNABLES: tuple[Tunable, ...] = (
             "JPEG quality of generated thumbnails.", 1, 100, "api"),
     Tunable("user_cache_ttl_seconds", "AUTH_USER_CACHE_TTL_SECONDS", "int", 60,
             "How long a resolved user is cached per API process. A suspension takes effect within this time (0 disables the cache).", 0, 3600, "api"),
-    Tunable("media_stream_chunk_bytes", "MEDIA_STREAM_CHUNK_BYTES", "int", 4 * 1024 * 1024,
-            "Chunk size when the API proxies video bytes. Bounds API memory per request regardless of file size.", 65536, 64 * 1024 * 1024, "api"),
     Tunable("dispatch_lease_seconds", "DISPATCH_LEASE_SECONDS", "int", 300,
             "How long a worker owns a job (queue visibility timeout and run lease) between heartbeats.", 30, 3600, "api,worker"),
     Tunable("dispatch_heartbeat_seconds", "DISPATCH_HEARTBEAT_SECONDS", "int", 60,
