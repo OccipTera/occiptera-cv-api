@@ -1,0 +1,82 @@
+# CV Foundry API (v1)
+
+> Generated from the running app by `python -m foundry_api.export_api_docs`. Do not edit by hand.
+> The machine-readable contract is [`openapi.v1.json`](openapi.v1.json); in a running
+> development server the interactive reference is at `/docs`.
+
+## Conventions
+
+- **Base path** `/api/v1`. JSON is camelCase. Timestamps are ISO 8601 UTC.
+- **Errors** are `application/problem+json` (RFC 9457) with a stable `code` and a `traceId`.
+- **Auth** is a bearer access token in the `Authorization` header, never in the URL. Someone
+  else's resource and a missing one both return `404`.
+- **Starting work** returns `202` with a `Location` for the run. Retrying with the same
+  `Idempotency-Key` returns the run already started; reusing a key with a different body is `422`.
+- **Changing a job** needs `If-Match` with the `ETag` from the last read (`428` when missing,
+  `412` when stale).
+- **Lists** return `nextCursor`; pass it back as `cursor` to continue.
+- **Limits**: `429` when you have too many runs or uploads in progress.
+
+
+## Health
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/health/live` | Liveness probe | `health_live` |
+| GET | `/health/ready` | Readiness probe | `health_ready` |
+
+## Jobs
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/jobs` | List your jobs, most recently opened first | `jobs_list` |
+| POST | `/api/v1/jobs` | Create a draft job | `jobs_create` |
+| GET | `/api/v1/jobs/{job_id}` | Get a job, optionally with its workspace data | `jobs_get` |
+| PATCH | `/api/v1/jobs/{job_id}` | Update a job | `jobs_update` |
+| DELETE | `/api/v1/jobs/{job_id}` | Delete a job and all of its data | `jobs_delete` |
+| PUT | `/api/v1/jobs/{job_id}/annotations` | Replace a job's classes and objects | `annotations_replace` |
+
+## Re-anchors
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| POST | `/api/v1/jobs/{job_id}/reanchors` | Re-anchor an object from a frame onward | `reanchors_start` |
+| GET | `/api/v1/jobs/{job_id}/reanchors/{operation_id}` | Get a re-anchor operation | `reanchors_get` |
+
+## Realtime
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/jobs/{job_id}/events` | Live events for one job (SSE) | `events_stream` |
+| GET | `/api/v1/jobs/{job_id}/logs` | History of a job's events | `logs_list` |
+| GET | `/api/v1/me/job-updates` | Live card updates for my jobs (SSE) | `jobUpdates_stream` |
+
+## Tracking runs
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/jobs/{job_id}/tracking-runs` | List a job's tracking runs, newest first | `trackingRuns_list` |
+| POST | `/api/v1/jobs/{job_id}/tracking-runs` | Start tracking | `trackingRuns_start` |
+| GET | `/api/v1/jobs/{job_id}/tracking-runs/{run_id}` | Get a tracking run | `trackingRuns_get` |
+| POST | `/api/v1/jobs/{job_id}/tracking-runs/{run_id}/cancel` | Cancel a tracking run | `trackingRuns_cancel` |
+
+## Training runs
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/catalog/training-models` | Base models available for training | `catalog_trainingModels` |
+| POST | `/api/v1/jobs/{job_id}/training-runs` | Start training on a job's dataset | `trainingRuns_start` |
+| GET | `/api/v1/training-runs` | List your training runs, newest first | `trainingRuns_list` |
+| GET | `/api/v1/training-runs/{run_id}` | Get a training run | `trainingRuns_get` |
+| GET | `/api/v1/training-runs/{run_id}/artifacts/model` | Download the trained weights | `trainingRuns_model` |
+| POST | `/api/v1/training-runs/{run_id}/cancel` | Cancel a training run | `trainingRuns_cancel` |
+
+## Video uploads
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| POST | `/api/v1/jobs/{job_id}/video-uploads` | Start (or resume) a video upload | `videoUploads_create` |
+| GET | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}` | Status of an upload | `videoUploads_get` |
+| DELETE | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}` | Cancel an upload | `videoUploads_cancel` |
+| POST | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/complete` | Finish an upload and queue its check | `videoUploads_complete` |
+| POST | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/sas` | Renew the upload link | `videoUploads_renew` |

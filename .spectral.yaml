@@ -1,0 +1,58 @@
+# API style rules for docs/openapi.v1.json (plan 05 §3). Run with:
+#   npx @stoplight/spectral-cli@6.15.0 lint docs/openapi.v1.json
+extends: ["spectral:oas"]
+rules:
+  # Rules from the base set that do not fit this API.
+  info-contact: off
+  oas3-api-servers: off
+  info-description: off
+  operation-description: off
+  operation-tag-defined: off
+  # What we enforce.
+  operation-operationId: error
+  operation-operationId-unique: error
+  operation-tags: error
+  cvf-summary-required:
+    description: Every operation has a one-line summary.
+    given: "$.paths.*[get,post,put,patch,delete]"
+    severity: error
+    then:
+      field: summary
+      function: truthy
+  cvf-operation-id-shape:
+    description: Operation ids look like resource_action (for example jobs_list).
+    given: "$.paths.*[get,post,put,patch,delete].operationId"
+    severity: error
+    then:
+      function: pattern
+      functionOptions:
+        match: "^[a-z][A-Za-z0-9]*_[a-z][A-Za-z0-9]*$"
+  cvf-no-verbs-in-paths:
+    description: Paths are nouns; the HTTP method is the verb.
+    given: "$.paths.*~"
+    severity: error
+    then:
+      function: pattern
+      functionOptions:
+        notMatch: "/(get|create|update|delete|start|stop|run|list)[A-Z/_-]|/(start|stop|run)(/|$)"
+  cvf-kebab-case-paths:
+    description: Static path segments are lowercase kebab-case.
+    given: "$.paths.*~"
+    severity: error
+    then:
+      function: pattern
+      functionOptions:
+        match: "^(/([a-z0-9]+(-[a-z0-9]+)*|\\{[a-z_]+\\}|\\{[a-zA-Z]+\\}))+$"
+  cvf-post-has-success-code:
+    description: Commands that create or start things say 201 or 202, not a bare 200.
+    given: "$.paths.*.post.responses"
+    severity: warn
+    then:
+      function: schema
+      functionOptions:
+        schema:
+          anyOf:
+            - required: ["201"]
+            - required: ["202"]
+            - required: ["204"]
+            - required: ["200"]

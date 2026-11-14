@@ -194,3 +194,18 @@ def test_uploads_streams_in_bounded_chunks(env, monkeypatch):
     assert part.content == payload[1000:201000]
     assert part.headers["content-range"] == f"bytes 1000-200999/{len(payload)}"
     assert max(calls) <= 64 * 1024
+
+
+def test_committed_api_docs_match_the_app():
+    """docs/api.md and docs/openapi.v1.json are generated; regenerate them with
+    ``python -m foundry_api.export_api_docs`` after changing a route."""
+    import json
+    from pathlib import Path
+
+    from foundry_api.export_api_docs import render
+    from foundry_api.export_openapi import build_schema
+
+    docs = Path(__file__).resolve().parents[3] / "docs"
+    assert (docs / "api.md").read_text(encoding="utf-8").replace("\r\n", "\n") == render().replace("\r\n", "\n")
+    committed = json.loads((docs / "openapi.v1.json").read_text(encoding="utf-8"))
+    assert committed == build_schema(public=True)
