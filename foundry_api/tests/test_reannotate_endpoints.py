@@ -1835,7 +1835,7 @@ def test_read_mask_centroid_matches_argwhere_and_threshold_is_shared(tmp_path):
 def test_v1_reanchor_start_and_status(env):
     client, container, upload_root, worker_jobs_dir = env
     _seed_completed_job(container, "job-v1", upload_root, OBJECTS)
-    body = {"objectId": 1, "startFrame": 5, "bbox": {"x1": 5, "y1": 5, "x2": 40, "y2": 40}}
+    body = {"items": [{"objectId": 1, "startFrame": 5, "bbox": {"x1": 5, "y1": 5, "x2": 40, "y2": 40}}]}
     res = client.post("/api/v1/jobs/job-v1/reanchors", json=body)
     assert res.status_code == 202, res.text
     op = res.json()["operationId"]
@@ -1945,3 +1945,56 @@ def test_v1_quality_endpoints_are_owner_only_and_empty_before_a_check(env):
     assert client.post("/api/v1/jobs/no-such-job/quality-checks").status_code == 404
     assert client.get("/api/v1/jobs/no-such-job/quality-issues").status_code == 404
     assert client.patch("/api/v1/jobs/no-such-job/quality-issues", json={"action": "reset"}).status_code == 404
+
+
+TWO_OBJECTS = OBJECTS + [{
+    "object_id": 2, "class_id": 1, "class_name": "ball", "start_frame": 0, "end_frame": 9,
+    "initial_bbox": {"x1": 60, "y1": 20, "x2": 90, "y2": 50},
+}]
+
+
+def _item(object_id, frame=5):
+    return {"objectId": object_id, "startFrame": frame, "bbox": {"x1": 5, "y1": 5, "x2": 40, "y2": 40}}
+
+
+def test_v1_reanchoring_several_objects_is_one_queued_operation(env):
+    import asyncio
+    import dataclasses
+
+    from foundry_api.dispatch.job_queue import InMemoryJobQueue
+    from foundry_api.dispatch.messages import JobKind
+    from foundry_api.dispatch.service import RunService
+
+    client, container, upload_root, _ = env
+    container.settings = dataclasses.replace(container.settings, dispatch_mode="queue")
+    container.blob_client.ensure_containers(["job-requests"])
+    runs = RunService(container.run_repo, InMemoryJobQueue(), container.blob_client, "job-requests")
+    container.services["runs"] = runs
+    _seed_completed_job(container, "job-b1", upload_root, TWO_OBJECTS)
+
+    res = client.post("/api/v1/jobs/job-b1/reanchors", json={"items": [_item(1), _item(2, 7)]})
+    assert res.status_code == 202, res.text
+    assert res.json()["status"] == "QUEUED"
+    queued = [r for r in asyncio.run(runs.list_for_job("job-b1")) if r.kind is JobKind.REANCHOR_RUN]
+    assert len(queued) == 1  # one operation, not one per object
+    request = asyncio.run(runs.read_request(queued[0]))
+    assert [(i["object_id"], i["start_frame"]) for i in request["items"]] == [(1, 5), (2, 7)]
+    assert [i["class_id"] for i in request["items"]] == [0, 1]
+    # The single-object fields still describe the first item, for older workers.
+    assert request["object_id"] == 1 and request["start_frame"] == 5
+
+
+def test_v1_reanchor_batch_rules(env):
+    client, container, upload_root, _ = env
+    _seed_completed_job(container, "job-b2", upload_root, TWO_OBJECTS)
+    url = "/api/v1/jobs/job-b2/reanchors"
+    assert client.post(url, json={"items": []}).status_code == 422
+    assert client.post(url, json={"items": [_item(1)] * 51}).status_code == 422
+    assert client.post(url, json={"items": [_item(1), _item(1, 6)]}).status_code == 422
+    assert client.post(url, json={"items": [_item(99)]}).status_code == 404
+    # Without queue dispatch only a single object can be re-anchored.
+    several = client.post(url, json={"items": [_item(1), _item(2)]})
+    assert several.status_code == 400 and "queue" in several.json()["detail"]
+    bad_box = _item(1)
+    bad_box["bbox"] = {"x1": 10, "y1": 10, "x2": 5, "y2": 5}
+    assert client.post(url, json={"items": [bad_box]}).status_code == 400

@@ -43,6 +43,15 @@
 | GET | `/api/v1/jobs/{job_id}/annotations` | Get a job's classes and objects | `annotations_get` |
 | PUT | `/api/v1/jobs/{job_id}/annotations` | Replace a job's classes and objects | `annotations_replace` |
 
+## Me
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/auth/config` | How to sign in (public) | `auth_config` |
+| GET | `/api/v1/me` | The signed-in user | `me_get` |
+| PATCH | `/api/v1/me` | Change your display name | `me_update` |
+| PUT | `/api/v1/me/recent-jobs/{job_id}` | Record that you opened a job | `me_openJob` |
+
 ## Quality
 
 | Method | Path | What it does | Operation id |
@@ -55,7 +64,7 @@
 
 | Method | Path | What it does | Operation id |
 |---|---|---|---|
-| POST | `/api/v1/jobs/{job_id}/reanchors` | Re-anchor an object from a frame onward | `reanchors_start` |
+| POST | `/api/v1/jobs/{job_id}/reanchors` | Re-anchor objects from a frame onward | `reanchors_start` |
 | GET | `/api/v1/jobs/{job_id}/reanchors/{operation_id}` | Get a re-anchor operation | `reanchors_get` |
 
 ## Realtime

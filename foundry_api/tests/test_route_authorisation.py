@@ -8,7 +8,7 @@ from foundry_api.auth.access import require_job_access, require_run_access
 from foundry_api.dependencies import get_current_user
 
 # Routes that are deliberately open. Keep this list short and justified.
-OPEN = set()
+OPEN = {"/api/v1/auth/config"}  # the browser asks how to sign in before it has a token
 
 
 def _calls(dependant):

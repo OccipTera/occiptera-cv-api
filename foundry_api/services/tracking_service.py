@@ -760,10 +760,27 @@ class TrackingService:
         start_frame: int,
         bbox: dict[str, float],
     ) -> dict[str, str]:
+        """Re-anchor one object (see :meth:`start_reanchors`)."""
+        return await self.start_reanchors(
+            job_id, [{"object_id": object_id, "start_frame": start_frame, "bbox": bbox}]
+        )
+
+    async def start_reanchors(self, job_id: str, items: list[dict[str, Any]]) -> dict[str, str]:
+        """Queue one operation that re-anchors every object in ``items``.
+
+        Each item is ``{object_id, start_frame, bbox}``. Several objects in one
+        operation need queue dispatch; the deprecated file hand-off takes one.
+        """
+        if not items:
+            raise ValueError("items")
+        if len({int(i["object_id"]) for i in items}) != len(items):
+            raise ValueError("duplicate-object")
         job = await self._jobs.get_job(job_id)
         if job is None:
             raise KeyError("job")
         queue_mode = self._queue_dispatch_enabled()
+        if len(items) > 1 and not queue_mode:
+            raise ValueError("batch-needs-queue")
         if queue_mode:
             # The worker stages the dataset itself; the API only checks that
             # one exists, without downloading it.
@@ -778,18 +795,25 @@ class TrackingService:
         if not job.video_file or not dataset_dir:
             raise KeyError("dataset")
         objects = await self._objects.list(job_id)
-        target = next((obj for obj in objects if obj.object_id == object_id), None)
-        if target is None:
-            raise KeyError("object")
-        if start_frame < 0:
-            raise ValueError("frame")
-
-        try:
-            x1, y1, x2, y2 = (float(bbox[key]) for key in ("x1", "y1", "x2", "y2"))
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ValueError("bbox") from exc
-        if not (x2 > x1 and y2 > y1):
-            raise ValueError("bbox")
+        by_id = {obj.object_id: obj for obj in objects}
+        prepared: list[dict[str, Any]] = []
+        for item in items:
+            target = by_id.get(int(item["object_id"]))
+            if target is None:
+                raise KeyError("object")
+            if int(item["start_frame"]) < 0:
+                raise ValueError("frame")
+            try:
+                x1, y1, x2, y2 = (float(item["bbox"][key]) for key in ("x1", "y1", "x2", "y2"))
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError("bbox") from exc
+            if not (x2 > x1 and y2 > y1):
+                raise ValueError("bbox")
+            prepared.append({
+                "object_id": target.object_id, "class_id": target.class_id,
+                "start_frame": int(item["start_frame"]), "bbox": {"x1": x1, "y1": y1, "x2": x2, "y2": y2},
+            })
+        first = prepared[0]
 
         operation_id = f"reanchor-{uuid.uuid4().hex}"
         worker_dir = Path(self._c.settings.tracking_jobs_dir)
@@ -809,10 +833,12 @@ class TrackingService:
             "output_dir": str(Path(self._c.settings.upload_dir) / "tracking" / job_id),
             "objects": [{"id": item.object_id, "class_id": item.class_id} for item in objects],
             "classes": {str(item.class_id): item.class_name for item in objects},
-            "object_id": target.object_id,
-            "class_id": target.class_id,
-            "start_frame": start_frame,
-            "bbox": {"x1": x1, "y1": y1, "x2": x2, "y2": y2},
+            # The first object also fills the single-object fields older workers read.
+            "object_id": first["object_id"],
+            "class_id": first["class_id"],
+            "start_frame": first["start_frame"],
+            "bbox": first["bbox"],
+            "items": prepared,
             "modelId": job.model_id or "base_plus",
         }
         if queue_mode:

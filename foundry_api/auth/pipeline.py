@@ -48,6 +48,7 @@ PUBLIC_ROUTES: frozenset[str] = frozenset(
         "/health/live",
         "/health/ready",
         "/api/auth/mode",
+        "/api/v1/auth/config",
         "/models",
         "/training/models",
     }

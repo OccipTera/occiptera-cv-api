@@ -92,6 +92,49 @@
         "title": "AnnotationsView",
         "type": "object"
       },
+      "AuthConfig": {
+        "description": "What a browser needs to sign in. Nothing here is secret.",
+        "properties": {
+          "authority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authority"
+          },
+          "clientId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clientid"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "AuthConfig",
+        "type": "object"
+      },
       "BoxIn": {
         "additionalProperties": false,
         "properties": {
@@ -563,6 +606,51 @@
         "title": "LogPage",
         "type": "object"
       },
+      "Me": {
+        "properties": {
+          "createdAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Createdat"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "userId": {
+            "title": "Userid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "userId",
+          "displayName",
+          "status"
+        ],
+        "title": "Me",
+        "type": "object"
+      },
       "ObjectIn": {
         "additionalProperties": false,
         "properties": {
@@ -790,6 +878,30 @@
         "title": "ReanchorIn",
         "type": "object"
       },
+      "ReanchorItem": {
+        "additionalProperties": false,
+        "properties": {
+          "bbox": {
+            "$ref": "#/components/schemas/BoxIn"
+          },
+          "objectId": {
+            "title": "Objectid",
+            "type": "integer"
+          },
+          "startFrame": {
+            "minimum": 0.0,
+            "title": "Startframe",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "objectId",
+          "startFrame",
+          "bbox"
+        ],
+        "title": "ReanchorItem",
+        "type": "object"
+      },
       "ReanchorOperation": {
         "properties": {
           "detail": {
@@ -912,24 +1024,20 @@
       },
       "StartReanchor": {
         "additionalProperties": false,
+        "description": "One or more objects to restart from a corrected box, as one operation.",
         "properties": {
-          "bbox": {
-            "$ref": "#/components/schemas/BoxIn"
-          },
-          "objectId": {
-            "title": "Objectid",
-            "type": "integer"
-          },
-          "startFrame": {
-            "minimum": 0.0,
-            "title": "Startframe",
-            "type": "integer"
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReanchorItem"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
           }
         },
         "required": [
-          "objectId",
-          "startFrame",
-          "bbox"
+          "items"
         ],
         "title": "StartReanchor",
         "type": "object"
@@ -1324,6 +1432,22 @@
         "title": "TrainingRunSummary",
         "type": "object"
       },
+      "UpdateMe": {
+        "additionalProperties": false,
+        "properties": {
+          "displayName": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Displayname",
+            "type": "string"
+          }
+        },
+        "required": [
+          "displayName"
+        ],
+        "title": "UpdateMe",
+        "type": "object"
+      },
       "UploadStatus": {
         "properties": {
           "fileName": {
@@ -1495,6 +1619,28 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/auth/config": {
+      "get": {
+        "description": "The sign-in mode and, when sign-in is on, the identity provider details the\nbrowser needs. Public, because the browser asks before it has a token.",
+        "operationId": "auth_config",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "How to sign in (public)",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
     "/api/v1/catalog/tracking-models": {
       "get": {
         "operationId": "catalog_trackingModels",
@@ -2460,7 +2606,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Re-anchor an object from a frame onward",
+        "summary": "Re-anchor objects from a frame onward",
         "tags": [
           "Re-anchors"
         ]
@@ -3256,6 +3402,66 @@
         ]
       }
     },
+    "/api/v1/me": {
+      "get": {
+        "operationId": "me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The signed-in user",
+        "tags": [
+          "Me"
+        ]
+      },
+      "patch": {
+        "operationId": "me_update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMe"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change your display name",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
     "/api/v1/me/job-updates": {
       "get": {
         "operationId": "jobUpdates_stream",
@@ -3300,6 +3506,42 @@
         "summary": "Live card updates for my jobs (SSE)",
         "tags": [
           "Realtime"
+        ]
+      }
+    },
+    "/api/v1/me/recent-jobs/{job_id}": {
+      "put": {
+        "description": "Moves the job to the top of your recent list. Safe to repeat.",
+        "operationId": "me_openJob",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record that you opened a job",
+        "tags": [
+          "Me"
         ]
       }
     },

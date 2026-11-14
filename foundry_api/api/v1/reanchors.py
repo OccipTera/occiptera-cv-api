@@ -19,6 +19,8 @@ from foundry_api.dependencies import get_current_user, get_tracking_service
 from foundry_api.dispatch.service import RunConflict, RunLimitReached
 from foundry_api.models import User
 
+MAX_ITEMS = 50
+
 router = APIRouter(prefix="/api/v1/jobs/{job_id}/reanchors", tags=["Re-anchors"], dependencies=[Depends(require_job_access)])
 
 
@@ -29,10 +31,16 @@ class BoxIn(StrictRequest):
     y2: float
 
 
-class StartReanchor(StrictRequest):
+class ReanchorItem(StrictRequest):
     object_id: int
     start_frame: int = Field(ge=0)
     bbox: BoxIn
+
+
+class StartReanchor(StrictRequest):
+    """One or more objects to restart from a corrected box, as one operation."""
+
+    items: list[ReanchorItem] = Field(min_length=1, max_length=MAX_ITEMS)
 
 
 class ReanchorOperation(CamelModel):
@@ -43,22 +51,30 @@ class ReanchorOperation(CamelModel):
 
 
 @router.post("", status_code=202, response_model=ReanchorOperation, operation_id="reanchors_start",
-             summary="Re-anchor an object from a frame onward")
+             summary="Re-anchor objects from a frame onward")
 async def start_reanchor(
     job_id: str, body: StartReanchor, request: Request, response: Response,
     user: User = Depends(get_current_user),
 ):
     service = get_tracking_service(request)
     try:
-        started = await service.start_reanchor(job_id, body.object_id, body.start_frame, body.bbox.model_dump())
+        started = await service.start_reanchors(job_id, [
+            {"object_id": i.object_id, "start_frame": i.start_frame, "bbox": i.bbox.model_dump()}
+            for i in body.items
+        ])
     except KeyError as exc:
         key = exc.args[0] if exc.args else ""
         if key == "object":
-            raise HTTPException(status_code=404, detail=f"Object {body.object_id} is not part of this job.")
+            raise HTTPException(status_code=404, detail="One of the objects is not part of this job.")
         if key == "dataset":
             raise HTTPException(status_code=404, detail="Tracking video or annotated dataset not found.")
         raise HTTPException(status_code=404, detail="Job not found.")
-    except ValueError:
+    except ValueError as exc:
+        reason = str(exc)
+        if reason == "batch-needs-queue":
+            raise HTTPException(status_code=400, detail="Re-anchoring several objects at once needs queue dispatch.")
+        if reason == "duplicate-object":
+            raise HTTPException(status_code=422, detail="Each object can appear only once per operation.")
         raise HTTPException(status_code=400, detail="Invalid re-anchor request.")
     except RunLimitReached as exc:
         raise HTTPException(status_code=429, detail=str(exc))
