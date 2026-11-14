@@ -74,6 +74,42 @@ def build_review_index(dataset_dir: Path | str) -> dict[str, Any]:
     }
 
 
+def update_review_index(dataset_dir: Path | str, first: int, last: int) -> Path | None:
+    """Refresh the boxes of frames ``first..last`` in an existing index, from the masks on disk.
+
+    For a dataset that was only partly downloaded (a re-anchor of a late range).
+    Returns the index path, or ``None`` when there is no index to update.
+    """
+    root = Path(dataset_dir)
+    target = root / INDEX_KEY
+    try:
+        index = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(index, dict) or index.get("version") != VERSION:
+        return None
+    class_by_object = _class_by_object(root)
+    frames: dict[str, list[dict[str, Any]]] = index.setdefault("frames", {})
+    for key in [k for k in frames if first <= int(k) <= last]:
+        del frames[key]
+    for mask_path in sorted((root / "masks").glob("*_obj*.png")):
+        match = _MASK_NAME.match(mask_path.name)
+        if match is None or not first <= int(match.group(1)) <= last:
+            continue
+        object_id = int(match.group(2))
+        if class_by_object.get(object_id) is None:
+            continue
+        bbox = _mask_bbox(mask_path)
+        if bbox is None:
+            continue
+        x1, y1, x2, y2 = bbox
+        frames.setdefault(match.group(1), []).append({"objectId": object_id, "bbox": [x1, y1, x2 - x1, y2 - y1]})
+    temporary = target.with_name(target.name + ".tmp")
+    temporary.write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
+    temporary.replace(target)
+    return target
+
+
 def write_review_index(dataset_dir: Path | str) -> Path:
     """Build the index and write it to ``review/index.json`` under the dataset."""
     root = Path(dataset_dir)

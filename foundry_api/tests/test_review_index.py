@@ -94,3 +94,39 @@ def test_a_dataset_without_an_index_still_works_the_old_way(fake_container):
     assert review.get_frame("job-old", 0)["boxes"][0] == {"objectId": 1, "bbox": [10, 20, 30, 40]}
     review.sync_box_overrides("job-old", {"000001": {"1": [1, 1, 9, 9]}})
     assert review.get_box_overrides("job-old") == {"000001": {"1": [1.0, 1.0, 9.0, 9.0]}}
+
+
+def test_a_partial_stage_fetches_only_the_files_asked_for(fake_container, tmp_path):
+    c = fake_container
+    _make_dataset(c, Path(c.settings.upload_dir), JOB)
+    dest = tmp_path / "partial"
+    got = c.staging.stage_prefix(
+        c.settings.blob.dataset_container, f"{JOB}/", dest,
+        include=lambda rel: rel == "objects.json" or rel.startswith("masks/000001"),
+    )
+    assert got == 2
+    assert sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()) == [
+        "masks/000001_obj1.png", "objects.json"]
+
+
+def test_updating_the_index_for_a_range_leaves_other_frames_alone(fake_container, tmp_path):
+    from PIL import Image
+    import numpy as np
+
+    from foundry_api.review_index import update_review_index
+
+    c = fake_container
+    dataset_dir = _make_dataset(c, Path(c.settings.upload_dir), JOB)
+    write_review_index(dataset_dir)
+    before = json.loads((dataset_dir / "review" / "index.json").read_text())
+    # Re-track frame 1: object 1 moved.
+    moved = np.zeros((240, 320), dtype=np.uint8)
+    moved[100:140, 200:260] = 255
+    Image.fromarray(moved).save(dataset_dir / "masks" / "000001_obj1.png")
+
+    update_review_index(dataset_dir, 1, 1)
+
+    after = json.loads((dataset_dir / "review" / "index.json").read_text())
+    assert after["frames"]["000001"] == [{"objectId": 1, "bbox": [200, 100, 60, 40]}]
+    assert after["frames"]["000000"] == before["frames"]["000000"]
+    assert update_review_index(tmp_path, 0, 1) is None  # nothing to update

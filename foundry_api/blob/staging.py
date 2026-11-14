@@ -22,6 +22,7 @@ import mimetypes
 import os
 import shutil
 import time
+from collections.abc import Callable
 from pathlib import Path
 from pathlib import PurePosixPath
 
@@ -144,8 +145,15 @@ class StagingArea:
         self.stage_prefix(container, prefix, dest_dir)
         return dest_dir
 
-    def stage_prefix(self, container: str, prefix: str, dest_dir: Path) -> int:
-        """Synchronize a Blob prefix into bounded scratch and return file count."""
+    def stage_prefix(
+        self, container: str, prefix: str, dest_dir: Path, include: Callable[[str], bool] | None = None
+    ) -> int:
+        """Synchronize a Blob prefix into bounded scratch and return file count.
+
+        ``include`` (a test on the path relative to ``prefix``) limits the copy to
+        the files a job really needs; files it skips are neither downloaded nor
+        removed locally.
+        """
         root = dest_dir.resolve()
         root.mkdir(parents=True, exist_ok=True)
         blobs = self._client.list_blobs(container, prefix)
@@ -160,6 +168,8 @@ class StagingArea:
             target = root.joinpath(*relative.parts)
             if not target.resolve().is_relative_to(root):
                 continue
+            if include is not None and not include(relative.as_posix()):
+                continue
             remote_names.add(relative.as_posix())
             modified = blob.get("last_modified")
             remote_mtime = modified.timestamp() if modified is not None else None
@@ -172,9 +182,10 @@ class StagingArea:
             if remote_mtime is not None:
                 os.utime(target, (remote_mtime, remote_mtime))
 
-        for local in root.rglob("*"):
-            if local.is_file() and local.relative_to(root).as_posix() not in remote_names:
-                local.unlink()
+        if include is None:
+            for local in root.rglob("*"):
+                if local.is_file() and local.relative_to(root).as_posix() not in remote_names:
+                    local.unlink()
         return len(remote_names)
 
     def publish_directory(
