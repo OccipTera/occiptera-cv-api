@@ -253,7 +253,13 @@ async def lifespan(app: FastAPI):
             "oidc (and set AUTH_REQUIRE_PRODUCTION=true)."
         )
     logger.info("CV Foundry API ready (auth mode: %s)", settings.auth.mode)
+    from foundry_api.background import spawn as spawn_task
+    from foundry_api.loop_lag import LoopLagProbe
+
+    app.state.loop_lag = LoopLagProbe()
+    lag_task = spawn_task(app.state.loop_lag.run(), name="loop-lag-probe")
     yield
+    lag_task.cancel()
     if reconciler_task is not None:
         reconciler_task.cancel()
     if container.realtime_hub is not None:
