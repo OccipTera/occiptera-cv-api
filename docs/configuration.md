@@ -28,6 +28,13 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `DISPATCH_RECONCILE_INTERVAL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How often the reconciler repairs expired leases and lost messages. 0 disables it. |
 | `JOB_REQUESTS_CONTAINER` | str | `job-requests` | — | Blob container holding the full request document of each dispatched run. |
 | `DISPATCH_QUEUE_PREFIX` | str | `(empty)` | — | Prefix for storage queue names (separates environments sharing one account). |
+| `REALTIME_STREAM_MAXLEN` | int | `20000` | ≥ 100 and ≤ 1e+06 | Events kept per job stream (approximate trim). Bounds Redis memory per active job. |
+| `REALTIME_USER_STREAM_MAXLEN` | int | `1000` | ≥ 50 and ≤ 100000 | Card-update events kept per user. |
+| `REALTIME_RETENTION_SECONDS` | int | `259200` | ≥ 60 and ≤ 7.776e+06 | How long a finished job's stream and progress snapshot stay in Redis. |
+| `REALTIME_SUBSCRIBER_QUEUE` | int | `500` | ≥ 10 and ≤ 100000 | Per-connection buffer of the live stream; overflow is reported as a gap, never dropped silently. |
+| `REALTIME_HEARTBEAT_SECONDS` | float | `15.0` | ≥ 1 and ≤ 120 | Interval of SSE keep-alive comments (keep below any proxy idle timeout). |
+| `REALTIME_CATCHUP_MAX` | int | `2000` | ≥ 10 and ≤ 100000 | Most events replayed to a reconnecting client; beyond this it is told to page through /logs. |
+| `REALTIME_KEY_PREFIX` | str | `cvf:` | — | Prefix for realtime keys in Redis. |
 | `MAX_REQUEST_BODY_BYTES` | int | `10485760` | ≥ 0 and ≤ 1.07374e+09 | Largest accepted request body (all API requests are JSON; videos upload straight to blob). 0 disables. |
 | `RATE_LIMIT_READ_PER_MINUTE` | int | `1200` | ≥ 0 and ≤ 1e+06 | Per-user (else per-IP) read requests allowed per minute. 0 disables the limit. |
 | `RATE_LIMIT_WRITE_PER_MINUTE` | int | `600` | ≥ 0 and ≤ 1e+06 | Per-user (else per-IP) command requests (POST/PUT/PATCH/DELETE) allowed per minute. 0 disables the limit. |

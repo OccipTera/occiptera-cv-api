@@ -348,8 +348,27 @@ async def list_tracking_jobs(
     jobs, total = await job_service.list_jobs_paged(
         page=page, limit=limit, status=status, search=search, user_id=user.user_id
     )
+    items = [job.to_summary_dict() for job in jobs]
+    active = [j.job_id for j in jobs if not j.draft and j.status in ACTIVE_JOB_STATUSES]
+    if active:
+        # Live progress for running jobs, so cards render correctly before
+        # the update stream connects (plan 04). The job row is the baseline;
+        # the Redis snapshot adds the stage when live updates are enabled.
+        events = request.app.state.container.events
+        snapshots = await events.progress_snapshots(active) if events is not None else {}
+        by_id = {j.job_id: j for j in jobs}
+        for item in items:
+            job = by_id[item["job_id"]]
+            if job.job_id in active:
+                snap = snapshots.get(job.job_id, {})
+                item["live"] = {
+                    "percent": float(snap.get("percent", job.progress)),
+                    "stage": snap.get("stage") or ("queued" if job.status.value == "QUEUED" else "tracking"),
+                    "currentFrame": job.current_frame,
+                    "totalFrames": job.total_frames,
+                }
     return {
-        "items": [job.to_summary_dict() for job in jobs],
+        "items": items,
         "total": total,
         "page": page,
         "limit": limit,

@@ -238,6 +238,26 @@ class TrainingService:
             run_id, level, message, source, extra,
             percent=percent, status=status,
         )
+        await self._publish_realtime(run_id, run, message, level, done, progress_only, percent, status)
+
+    async def _publish_realtime(self, run_id, run, message, level, done, progress_only, percent, status) -> None:
+        """Mirror the event into the parent job's live stream (plan 04)."""
+        events = self._c.events
+        job_id = run.get("annotationJobId") if run else None
+        if events is None or not job_id:
+            return
+        tenant = await self._resolve_run_tenant(run_id)
+        event_type = "progress" if progress_only else "log"
+        name = "training.progress" if progress_only else (
+            ("training.failed" if level == "error" else "training.completed") if done else "training.output"
+        )
+        data: dict[str, Any] = {"percent": percent, "stage": "training", "runId": run_id}
+        if status:
+            data["trainingStatus"] = str(status)
+        await events.publish(int(tenant) if tenant and str(tenant).isdigit() else None, {
+            "jobId": str(job_id), "attemptId": run_id, "scope": "training", "type": event_type,
+            "level": level, "event": name, "message": message, "data": data,
+        })
 
     async def _resolve_run_tenant(self, run_id: str) -> str | None:
         """The owning job's user_id for a run, cached per run (no table read

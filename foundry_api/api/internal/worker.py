@@ -56,6 +56,11 @@ class HeartbeatRequest(StrictRequest):
     details: dict[str, Any] | None = None
 
 
+class EventsBatchRequest(StrictRequest):
+    worker_id: str = Field(min_length=1, max_length=100)
+    events: list[dict[str, Any]] = Field(max_length=200)
+
+
 class CompleteRequest(StrictRequest):
     worker_id: str = Field(min_length=1, max_length=100)
     result: dict[str, Any] = Field(default_factory=dict)
@@ -131,6 +136,31 @@ async def heartbeat(job_id: str, attempt_id: str, body: HeartbeatRequest,
         current_frame=body.current_frame, total_frames=body.total_frames, details=body.details,
     )
     return _view(run)
+
+
+@router.post("/jobs/{job_id}/attempts/{attempt_id}/events:batch", status_code=202,
+             dependencies=[Depends(require_worker)])
+async def events_batch(job_id: str, attempt_id: str, body: EventsBatchRequest, request: Request,
+                       service: RunService = Depends(get_run_service)) -> dict[str, int]:
+    """Ingest a worker's batched log/progress events into the job's stream.
+
+    The caller must own the run's lease. Events are re-sanitised and bounded
+    by the publisher; with realtime disabled the batch is accepted and dropped
+    so workers never fail because live updates are off.
+    """
+    run = await _guard(service.get)(job_id, attempt_id)
+    if run.lease_owner != body.worker_id:
+        raise HTTPException(status_code=409, detail="lease_lost")
+    events = request.app.state.container.events
+    accepted = 0
+    if events is not None:
+        for raw in body.events:
+            event = dict(raw)
+            event["jobId"] = job_id            # never trust the worker's job id
+            event["attemptId"] = attempt_id
+            if await events.publish(run.user_id, event) is not None:
+                accepted += 1
+    return {"accepted": accepted, "received": len(body.events)}
 
 
 @router.post("/jobs/{job_id}/attempts/{attempt_id}/complete", response_model=RunView,

@@ -654,6 +654,7 @@ def test_training_service_terminates_worker_when_stop_marker_appears(tmp_path, m
 
     class FakeProcess:
         returncode = None
+        pid = 4242  # POSIX terminates the whole process group by pid
 
         def poll(self):
             return self.returncode

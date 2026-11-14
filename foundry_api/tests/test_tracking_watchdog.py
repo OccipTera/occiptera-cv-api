@@ -72,16 +72,26 @@ def test_tracking_routes_have_progress_watchdog():
 def test_tracking_routes_publish_live_speed_and_eta():
     """The client's run card shows a live frames/s + ETA.
 
-    The published job-log payload must carry framesPerSecond and
-    etaSeconds once a smoothed rate exists, and the job must expose the
-    rate so the log curator can read it.
+    Once the worker has a smoothed rate, its progress metadata carries
+    frames_per_second and eta_seconds, and the event sink forwards them to the
+    live stream as framesPerSecond / etaSeconds.
     """
-    source = TRACKING_SERVICE.read_text(encoding="utf-8")
-    assert 'payload["framesPerSecond"]' in source
-    assert 'payload["etaSeconds"]' in source
-    assert "self.job.frames_per_second" in source, (
-        "the log curator must mirror the smoothed frames/s onto the job"
-    )
+    from common_logging.worker_log import WorkerEventMapper
+    from workers.events import legacy_sink
+
+    mapper = WorkerEventMapper()
+    mapper.process("Video: 100 frames, 640x360 at 30 FPS")
+    mapper.process("Frame 10: 1 objects", ts=100.0)
+    mapper.process("Frame 20: 1 objects", ts=101.0)  # 10 frames in 1 s
+    meta = mapper.progress_metadata()
+    assert meta["frames_per_second"] > 0 and meta["eta_seconds"] >= 0
+
+    sent = []
+    legacy_sink(sent.append, "tracking")("info", "tracking.progress", "Progress", None, 1, meta)
+    data = sent[0]["data"]
+    assert data["framesPerSecond"] == meta["frames_per_second"]
+    assert data["etaSeconds"] == meta["eta_seconds"]
+    assert sent[0]["type"] == "progress"
 
 
 def test_tracking_job_model_carries_transient_fps():

@@ -67,6 +67,9 @@ class Container:
     services: dict[str, Any] = field(default_factory=dict)
     # Durable dispatch queue (None when dispatch is not configured).
     job_queue: Any = None
+    # Realtime (plan 04): the event publisher and the SSE fan-out hub, or None.
+    events: Any = None
+    realtime_hub: Any = None
 
 
 def build_container(
@@ -89,6 +92,7 @@ def build_container(
     log_archive_repo: LogArchiveRepository | None = None,
     run_repo: RunRepository | None = None,
     job_queue: Any = None,
+    stream_backend: Any = None,
     cache: Cache | None = None,
 ) -> Container:
     """Build the container, wiring repositories (or accepting fakes) + services.
@@ -215,6 +219,26 @@ def build_container(
             container.blob_client,
             container=settings.blob.logs_container,
         )
+
+    # Realtime logs/progress (plan 04): wired only when enabled (or a backend
+    # is injected by tests). Redis being down degrades live updates, not jobs.
+    if stream_backend is None and settings.realtime_enabled:
+        from foundry_api.realtime.streams import RedisStreams
+
+        stream_backend = RedisStreams.from_settings(
+            settings.cache.host, settings.cache.port, settings.cache.db
+        )
+    if stream_backend is not None:
+        from foundry_api.config.tunables import get_tunables
+        from foundry_api.realtime.hub import RealtimeHub
+        from foundry_api.realtime.publisher import EventPublisher
+
+        t = get_tunables()
+        container.events = EventPublisher(
+            stream_backend, key_prefix=t.realtime_key_prefix, stream_maxlen=t.realtime_stream_maxlen,
+            user_stream_maxlen=t.realtime_user_stream_maxlen, retention_seconds=t.realtime_retention_seconds,
+        )
+        container.realtime_hub = RealtimeHub(stream_backend, queue_size=t.realtime_subscriber_queue)
 
     # Durable dispatch (plan 03): wired only when a queue is configured, so
     # deployments that have not enabled it keep the legacy path untouched.
