@@ -960,6 +960,7 @@
               "accept",
               "ignore",
               "mark-not-visible",
+              "mark-reannotated",
               "restore",
               "reset"
             ],
@@ -3026,7 +3027,7 @@
         ]
       },
       "patch": {
-        "description": "One endpoint for every reviewer action.\n\n* ``accept`` / ``ignore`` apply to the listed frames; ``ignore`` removes them from the dataset.\n* ``mark-not-visible`` needs ``objectId``: that object is left out of those frames.\n* ``restore`` puts the listed frames back to pending.\n* ``reset`` clears every exclusion and returns all issues to pending (no frames needed).",
+        "description": "One endpoint for every reviewer action.\n\n* ``accept`` / ``ignore`` apply to the listed frames; ``ignore`` removes them from the dataset.\n* ``mark-not-visible`` needs ``objectId``: that object is left out of those frames.\n* ``mark-reannotated`` records that the listed frames were re-anchored (they leave the to-check list).\n* ``restore`` puts the listed frames back to pending.\n* ``reset`` clears every exclusion and returns all issues to pending (no frames needed).",
         "operationId": "qualityIssues_update",
         "parameters": [
           {

@@ -1955,3 +1955,18 @@ def test_v1_quality_check_without_a_dataset_is_a_404_and_does_not_queue(env):
     res = client.post("/api/v1/jobs/job-q9/quality-checks")
     assert res.status_code == 404
     assert asyncio.run(runs.list_for_job("job-q9")) == []
+
+
+def test_v1_a_reanchored_frame_leaves_the_to_check_list(env):
+    client, container, upload_root, _ = env
+    dataset_dir = _seed_completed_job(container, "job-q3", upload_root, OBJECTS)
+    frame_id = _flag_frame(client, "job-q3", dataset_dir, frame=1)
+    url = "/api/v1/jobs/job-q3/quality-issues"
+    pending = lambda: [i["frameId"] for i in client.get(url, params={"status": "pending"}).json()["items"]]
+    before = pending()
+    assert frame_id in before
+
+    done = client.patch(url, json={"action": "mark-reannotated", "frameIds": [frame_id]})
+    assert done.status_code == 200 and done.json()["applied"] == [frame_id]
+    assert pending() == [f for f in before if f != frame_id]
+    assert [i["frameId"] for i in client.get(url, params={"status": "reannotated"}).json()["items"]] == [frame_id]

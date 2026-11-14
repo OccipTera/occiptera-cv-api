@@ -49,7 +49,7 @@ class QualityIssuePage(CamelModel):
 class QualityIssueAction(StrictRequest):
     """What to do with the listed frames."""
 
-    action: Literal["accept", "ignore", "mark-not-visible", "restore", "reset"]
+    action: Literal["accept", "ignore", "mark-not-visible", "mark-reannotated", "restore", "reset"]
     frame_ids: list[str] = Field(default_factory=list, max_length=MAX_FRAMES_PER_ACTION)
     object_id: int | None = Field(default=None, ge=0)
 
@@ -149,6 +149,7 @@ async def change_quality_issues(
 
     * ``accept`` / ``ignore`` apply to the listed frames; ``ignore`` removes them from the dataset.
     * ``mark-not-visible`` needs ``objectId``: that object is left out of those frames.
+    * ``mark-reannotated`` records that the listed frames were re-anchored (they leave the to-check list).
     * ``restore`` puts the listed frames back to pending.
     * ``reset`` clears every exclusion and returns all issues to pending (no frames needed).
     """
@@ -163,7 +164,7 @@ async def change_quality_issues(
         if body.action == "restore":
             result = await service.restore_issue_actions(job_id, body.frame_ids, body.object_id)
             return QualityIssueChange(action="restore", applied=result["restored"], skipped=result["skipped"])
-        legacy = {"accept": "accepted", "ignore": "ignored", "mark-not-visible": "not_visible"}[body.action]
+        legacy = {"accept": "accepted", "ignore": "ignored", "mark-not-visible": "not_visible", "mark-reannotated": "reannotated"}[body.action]
         result = await service.apply_issue_actions_bulk(job_id, legacy, body.frame_ids, body.object_id)
         return QualityIssueChange(action=body.action, applied=result["applied"], skipped=result.get("skipped", []))
     except ValueError as exc:
