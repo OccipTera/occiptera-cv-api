@@ -530,6 +530,8 @@ class TrackingService:
                 # unknown keys.
                 "tenant_id": str(job.user_id) if job.user_id else None,
                 "video_key": blob_keys.video_key(job_id, video_file),
+                # The version the media check validated; the worker refuses a changed file.
+                "video_etag": await self._video_etag(video_file),
                 "video_container": self._c.settings.blob.video_container,
                 "dataset_container": self._c.settings.blob.dataset_container,
                 "output_dir": output_dir,
@@ -652,6 +654,15 @@ class TrackingService:
             await self._finish_failure(job_id)
 
     # -- completion handling shared by the file and queue paths -----------------
+
+    async def _video_etag(self, video_file: str) -> str | None:
+        """ETag recorded when the video passed the media check (None for videos
+        uploaded before checks existed)."""
+        try:
+            row = await asyncio.to_thread(self._c.video_repo.get, blob_keys.normalize_video_id(video_file))
+        except Exception:  # noqa: BLE001 - pinning is defence in depth, never a reason to fail a start
+            return None
+        return (row or {}).get("etag") or None
 
     async def _finish_success(self, job_id: str) -> None:
         """Mark the job COMPLETED and run the automated quality check."""
@@ -857,6 +868,7 @@ class TrackingService:
             # stamps it on its NATS events. Backward-compatible.
             "tenant_id": str(job.user_id) if job.user_id else None,
             "video_key": blob_keys.video_key(job_id, job.video_file),
+            "video_etag": await self._video_etag(job.video_file),
             "video_container": self._c.settings.blob.video_container,
             "dataset_container": self._c.settings.blob.dataset_container,
             "output_dir": str(Path(self._c.settings.upload_dir) / "tracking" / job_id),

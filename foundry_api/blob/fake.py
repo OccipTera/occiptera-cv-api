@@ -85,11 +85,17 @@ class FakeBlobClient:
         self._check(f"exists {container}/{key}")
         return self._blob_path(container, key).is_file()
 
-    def download(self, container: str, key: str, dest: Path) -> int:
+    def download(self, container: str, key: str, dest: Path, *, etag: str | None = None) -> int:
         self._check(f"download {container}/{key}")
         src = self._blob_path(container, key)
         if not src.is_file():
             raise FileNotFoundError(f"blob not found: {container}/{key}")
+        if etag:
+            current = self.get_properties(container, key)
+            if current is None or current["etag"] != etag.strip('"'):
+                from foundry_api.blob.client import BlobModifiedError
+
+                raise BlobModifiedError(f"blob changed since it was checked: {container}/{key}")
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dest)
         return dest.stat().st_size

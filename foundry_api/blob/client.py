@@ -32,6 +32,10 @@ from foundry_api.config import BlobSettings
 logger = logging.getLogger(__name__)
 
 
+class BlobModifiedError(Exception):
+    """The blob no longer matches the ETag it was pinned to (``video.modified``)."""
+
+
 class BlobStorageError(Exception):
     """A blob operation that failed (transport, auth, or server error).
 
@@ -251,8 +255,12 @@ class BlobClient:
                 return False
             raise _wrap(exc, f"exists {container}/{key}") from exc
 
-    def download(self, container: str, key: str, dest: Path) -> int:
+    def download(self, container: str, key: str, dest: Path, *, etag: str | None = None) -> int:
         """Stream a blob to a local file. Returns the byte count.
+
+        With ``etag`` the download is conditional (``If-Match``): if the blob
+        changed since that version, ``BlobModifiedError`` is raised and nothing
+        is kept. This pins the bytes a probe validated.
 
         Raises ``FileNotFoundError`` when the blob is missing (404) so callers
         can distinguish a missing object from a down store (BlobStorageError).
@@ -262,7 +270,13 @@ class BlobClient:
         def _op() -> int:
             blob = self._container(container).get_blob_client(key)
             with dest.open("wb") as out:
-                data = blob.download_blob()
+                if etag:
+                    from azure.core import MatchConditions
+
+                    quoted = etag if etag.startswith(('"', "W/")) else f'"{etag}"'
+                    data = blob.download_blob(etag=quoted, match_condition=MatchConditions.IfNotModified)
+                else:
+                    data = blob.download_blob()
                 written = 0
                 for chunk in data.chunks():
                     out.write(chunk)
@@ -275,6 +289,8 @@ class BlobClient:
             dest.unlink(missing_ok=True)
             if _is_missing(exc.__cause__ or exc):
                 raise FileNotFoundError(f"blob not found: {container}/{key}") from exc
+            if getattr(exc.__cause__ or exc, "status_code", None) == 412:
+                raise BlobModifiedError(f"blob changed since it was checked: {container}/{key}") from exc
             raise
 
     def download_bytes(self, container: str, key: str) -> bytes:
@@ -583,4 +599,4 @@ class BlobClient:
         return full if internal else self._public_url(full)
 
 
-__all__ = ["BlobClient", "BlobStorageError"]
+__all__ = ["BlobClient", "BlobStorageError", "BlobModifiedError"]

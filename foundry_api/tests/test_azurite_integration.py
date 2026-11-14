@@ -469,3 +469,21 @@ def test_run_repository_etag_guard_against_real_table(table_factory):
         assert len(active) == 1
     finally:
         repo.delete_by_job(job_id)
+
+
+@pytest.mark.skipif(not _blob_reachable(), reason="Azurite blob endpoint is not reachable on 127.0.0.1:10000")
+def test_pinned_download_against_real_blob_storage(blob_client, tmp_path):
+    """If-Match on the real service: a changed blob fails with BlobModifiedError."""
+    from foundry_api.blob.client import BlobModifiedError
+
+    key = f"it-{uuid.uuid4().hex[:8]}/pinned.bin"
+    try:
+        blob_client.upload_bytes(b"original", "videos", key)
+        etag = blob_client.get_properties("videos", key)["etag"]
+        assert blob_client.download("videos", key, tmp_path / "a", etag=etag) == 8
+        blob_client.upload_bytes(b"replaced-bytes", "videos", key)
+        with pytest.raises(BlobModifiedError):
+            blob_client.download("videos", key, tmp_path / "b", etag=etag)
+        assert not (tmp_path / "b").exists()
+    finally:
+        blob_client.delete("videos", key)
