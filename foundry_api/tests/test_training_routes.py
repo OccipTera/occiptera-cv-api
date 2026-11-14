@@ -1194,3 +1194,60 @@ def test_restart_marks_unfinished_training_runs_interrupted(fake_container):
 
     statuses = {row["RowKey"]: row["status"] for row in repo.list_runs()}
     assert statuses == {"r1": "FAILED", "r2": "CANCELLED", "r3": "COMPLETED"}
+
+
+def test_queue_dispatch_hands_the_video_to_the_worker_instead_of_decoding_it(env, tmp_path, monkeypatch):
+    """Plan 07: with queue dispatch the API prepares labels only; the training
+    worker downloads the (version-pinned) video and rebuilds the images."""
+    import asyncio
+    import dataclasses
+
+    from foundry_api.blob import keys
+    from foundry_api.dispatch.job_queue import InMemoryJobQueue
+    from foundry_api.dispatch.service import RunService
+    from foundry_api.services import training_prep
+
+    client, calls, training_service, upload_root, jobs_dir = env
+    container = client.app.state.container
+    container.settings = dataclasses.replace(container.settings, dispatch_mode="queue")
+    container.blob_client.ensure_containers(["job-requests"])
+    runs = RunService(container.run_repo, InMemoryJobQueue(), container.blob_client, "job-requests")
+    container.services["runs"] = runs
+
+    def must_not_run(*_a, **_k):
+        raise AssertionError("the API must not decode video")
+
+    monkeypatch.setattr(container.staging, "stage_video", must_not_run)
+    monkeypatch.setattr(training_prep, "materialize_training_images", must_not_run)
+
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"fake video")
+    _make_dataset(container, upload_root, "job-q")
+    _seed_job(container, upload_root, "job-q", video)
+
+    res = client.post("/training/start", json={"jobId": "job-q", "modelId": "yolov8n", "epochs": 2})
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+
+    deadline = time.time() + 10.0
+    queued = []
+    while not queued and time.time() < deadline:
+        queued = [r for r in asyncio.run(runs.list_for_job("job-q")) if r.attempt_id == run_id]
+        time.sleep(0.05)
+    assert queued, "the run was never queued"
+    request = asyncio.run(runs.read_request(queued[0]))
+    props = container.blob_client.get_properties(
+        container.settings.blob.video_container, keys.video_key("job-q", video.name)
+    )
+    assert request["source_video"] == {
+        "container": container.settings.blob.video_container,
+        "key": keys.video_key("job-q", video.name),
+        "etag": props["etag"],
+    }
+    # Labels were published; no images were built on the API side.
+    published = container.blob_client.list_blobs(
+        container.settings.blob.training_container, keys.training_key(run_id, "input/")
+    )
+    names = [b["name"] for b in published]
+    assert any(n.endswith("/labels/000000.txt") or "/labels/" in n for n in names)
+    assert not any("/images/" in n for n in names)

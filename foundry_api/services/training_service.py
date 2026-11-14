@@ -511,6 +511,28 @@ class TrainingService:
             self._runs.pop(run_id, None)
         return orphaned
 
+    async def _source_video_ref(self, job_id: str, job) -> dict[str, Any]:
+        """Where the training worker finds the job's source video, and which version.
+
+        The version (ETag) is the one the media check validated; the worker
+        refuses to train on a file that changed since.
+        """
+        blob = self._c.blob_client
+        if job is None or not job.video_file or blob is None:
+            raise RuntimeError(
+                f"The source video for job {job_id} is no longer available. "
+                "Training requires the source video to rebuild the training images."
+            )
+        container = self._c.settings.blob.video_container
+        key = keys.video_key(job_id, job.video_file)
+        props = await asyncio.to_thread(blob.get_properties, container, key)
+        if props is None:
+            raise RuntimeError(
+                f"The source video for job {job_id} is no longer available. "
+                "Training requires the source video to rebuild the training images."
+            )
+        return {"container": container, "key": key, "etag": props["etag"]}
+
     def _run_cancel_requested(self, run_id: str) -> bool:
         return self._runs.get(run_id, {}).get("status") in {"CANCELLING", "CANCELLED"}
 
@@ -541,22 +563,29 @@ class TrainingService:
                 raise RuntimeError(f"Job {job_id} has no dataset to train on")
 
             job = self._jobs.get_live(job_id)
-            # The source video is job-anchored in blob (``videos/{job_id}/{video_file}``);
-            # stage a local copy for the image rebuild.
+            queue_mode = self._queue_dispatch_enabled()
+            # The source video is job-anchored in blob (``videos/{job_id}/{video_file}``).
             video_path: Path | None = None
-            if job is not None and job.video_file and self._c.staging is not None:
-                try:
-                    video_path = await asyncio.to_thread(
-                        self._c.staging.stage_video, job_id, job.video_file
+            source_video: dict[str, Any] | None = None
+            if queue_mode:
+                # The training worker downloads the video and rebuilds the images;
+                # the API only checks it exists and records which version to use.
+                source_video = await self._source_video_ref(job_id, job)
+            else:
+                # Legacy shared-volume dispatch: stage a local copy for the rebuild here.
+                if job is not None and job.video_file and self._c.staging is not None:
+                    try:
+                        video_path = await asyncio.to_thread(
+                            self._c.staging.stage_video, job_id, job.video_file
+                        )
+                    except (FileNotFoundError, Exception) as exc:  # noqa: BLE001
+                        logger.warning("Could not stage source video for job %s: %s", job_id, exc)
+                        video_path = None
+                if video_path is None or not video_path.is_file():
+                    raise RuntimeError(
+                        f"The local source video for job {job_id} is no longer available. "
+                        "Training requires the source video to rebuild the training images."
                     )
-                except (FileNotFoundError, Exception) as exc:  # noqa: BLE001
-                    logger.warning("Could not stage source video for job %s: %s", job_id, exc)
-                    video_path = None
-            if video_path is None or not video_path.is_file():
-                raise RuntimeError(
-                    f"The local source video for job {job_id} is no longer available. "
-                    "Training requires the source video to rebuild the training images."
-                )
 
             PREP_LABELS_PERCENT = 5.0
             PREP_EXTRACT_END_PERCENT = 95.0
@@ -600,35 +629,42 @@ class TrainingService:
                 await self._finish_cancelled_run(run_id)
                 return
 
-            await self.publish_log(
-                run_id,
-                f"Rebuilding training images from the locally stored source video "
-                f"({len(kept_frames)} annotated frames)…",
-            )
-            image_count, last_extract_tick = await asyncio.to_thread(
-                training_prep.materialize_training_images, data_dir, video_path, on_extract_progress
-            )
-            if last_extract_tick is not None:
-                await asyncio.wrap_future(last_extract_tick)
-            await self.publish_log(run_id, f"Prepared {image_count} local training images.")
-            await self.publish_log(run_id, "Creating the train/validation split…")
-            validation_count, independent_validation = await asyncio.to_thread(
-                training_prep.ensure_train_val_split, data_dir, training_yaml
-            )
-            await set_preparing_percent(1.0)
-            if independent_validation:
+            if queue_mode:
                 await self.publish_log(
                     run_id,
-                    f"Created a deterministic train/validation split "
-                    f"({image_count - validation_count} train, {validation_count} validation images).",
+                    f"Prepared {label_count} labelled frames; the training worker will rebuild the "
+                    "images from the source video and create the train/validation split.",
                 )
             else:
                 await self.publish_log(
                     run_id,
-                    "Only one labeled image is available; using it for both training and validation. "
-                    "Validation metrics will not indicate generalization.",
-                    "warn",
+                    f"Rebuilding training images from the locally stored source video "
+                    f"({len(kept_frames)} annotated frames)…",
                 )
+                image_count, last_extract_tick = await asyncio.to_thread(
+                    training_prep.materialize_training_images, data_dir, video_path, on_extract_progress
+                )
+                if last_extract_tick is not None:
+                    await asyncio.wrap_future(last_extract_tick)
+                await self.publish_log(run_id, f"Prepared {image_count} local training images.")
+                await self.publish_log(run_id, "Creating the train/validation split…")
+                validation_count, independent_validation = await asyncio.to_thread(
+                    training_prep.ensure_train_val_split, data_dir, training_yaml
+                )
+                await set_preparing_percent(1.0)
+                if independent_validation:
+                    await self.publish_log(
+                        run_id,
+                        f"Created a deterministic train/validation split "
+                        f"({image_count - validation_count} train, {validation_count} validation images).",
+                    )
+                else:
+                    await self.publish_log(
+                        run_id,
+                        "Only one labeled image is available; using it for both training and validation. "
+                        "Validation metrics will not indicate generalization.",
+                        "warn",
+                    )
 
             data_size = await asyncio.to_thread(
                 lambda: sum(f.stat().st_size for f in data_dir.rglob("*") if f.is_file())
@@ -672,6 +708,8 @@ class TrainingService:
                 "batchSize": batch_size,
                 "imgsz": image_size,
             }
+            if source_video is not None:
+                request_payload["source_video"] = source_video
             if self._queue_dispatch_enabled():
                 # Durable dispatch (plan 03): enqueue and return. Progress,
                 # completion and failure arrive via the run listener below.
