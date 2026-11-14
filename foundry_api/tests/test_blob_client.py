@@ -81,3 +81,15 @@ def test_pinned_download_refuses_a_changed_file(tmp_path):
         blob.download("videos", "1/a.mp4", tmp_path / "bad.mp4", etag=pinned)
     # No etag = unconditional (videos uploaded before checks existed).
     assert blob.download("videos", "1/a.mp4", tmp_path / "any.mp4") > 0
+
+
+def test_a_lock_has_one_holder_until_released(tmp_path):
+    from foundry_api.blob.fake import FakeBlobClient
+
+    blob = FakeBlobClient(tmp_path)
+    first = blob.acquire_lock("job-requests", "locks/reconciler", 30)
+    assert first and blob.acquire_lock("job-requests", "locks/reconciler", 30) is None
+    assert blob.renew_lock("job-requests", "locks/reconciler", first) is True
+    assert blob.renew_lock("job-requests", "locks/reconciler", "someone-else") is False
+    blob.release_lock("job-requests", "locks/reconciler", first)
+    assert blob.acquire_lock("job-requests", "locks/reconciler", 30)

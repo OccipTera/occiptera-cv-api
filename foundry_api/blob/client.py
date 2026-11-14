@@ -23,6 +23,7 @@ from azure.core.exceptions import (
     ClientAuthenticationError,
     HttpResponseError,
     IncompleteReadError,
+    ResourceExistsError,
     ServiceRequestError,
 )
 from azure.storage.blob import BlobServiceClient, ContentSettings
@@ -360,6 +361,64 @@ class BlobClient:
             "etag": str(props.etag).strip('"'),
             "content_type": getattr(content, "content_type", None),
         }
+
+    # -- locks (blob leases) -------------------------------------------------
+
+    def acquire_lock(self, container: str, key: str, seconds: int = 30) -> str | None:
+        """Take a short exclusive lock on ``container/key`` (a blob lease).
+
+        Returns the lease id, or None when another holder has it. Lease
+        durations are 15-60 seconds; the holder must :meth:`renew_lock` before
+        they run out, and a crashed holder simply stops renewing.
+        """
+        from azure.storage.blob import BlobLeaseClient
+
+        blob = self._container(container).get_blob_client(key)
+
+        def attempt() -> str | None:
+            try:
+                if not blob.exists():
+                    blob.upload_blob(b"", overwrite=False)
+            except ResourceExistsError:
+                pass
+            try:
+                lease = BlobLeaseClient(blob)
+                lease.acquire(lease_duration=max(15, min(60, seconds)))
+                return lease.id
+            except HttpResponseError as exc:
+                if getattr(exc, "status_code", None) == 409:
+                    return None
+                raise
+
+        return self._execute(attempt, f"acquire_lock {container}/{key}")
+
+    def renew_lock(self, container: str, key: str, lease_id: str) -> bool:
+        """Extend a lock this process holds. False when it was lost."""
+        from azure.storage.blob import BlobLeaseClient
+
+        blob = self._container(container).get_blob_client(key)
+
+        def attempt() -> bool:
+            try:
+                BlobLeaseClient(blob, lease_id=lease_id).renew()
+                return True
+            except HttpResponseError as exc:
+                if getattr(exc, "status_code", None) in (404, 409, 412):
+                    return False
+                raise
+
+        return self._execute(attempt, f"renew_lock {container}/{key}")
+
+    def release_lock(self, container: str, key: str, lease_id: str) -> None:
+        """Give a lock back early (best effort; it expires on its own anyway)."""
+        from azure.storage.blob import BlobLeaseClient
+
+        try:
+            BlobLeaseClient(
+                self._container(container).get_blob_client(key), lease_id=lease_id
+            ).release()
+        except Exception:  # noqa: BLE001 - expiry covers a failed release
+            logger.debug("release_lock %s/%s failed", container, key, exc_info=True)
 
     def copy(self, src_container: str, src_key: str, dest_container: str, dest_key: str) -> None:
         """Server-side copy between containers of this account (no bytes pass

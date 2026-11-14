@@ -123,6 +123,37 @@ class FakeBlobClient:
         etag = hashlib.md5(f"{stat.st_size}-{stat.st_mtime_ns}".encode()).hexdigest()
         return {"size": stat.st_size, "etag": etag, "content_type": None}
 
+    # -- locks ----------------------------------------------------------------
+
+    def acquire_lock(self, container: str, key: str, seconds: int = 30) -> str | None:
+        import time
+        import uuid
+
+        self._check("acquire_lock")
+        locks = self.__dict__.setdefault("_locks", {})
+        held = locks.get((container, key))
+        if held and held[1] > time.monotonic():
+            return None
+        lease_id = uuid.uuid4().hex
+        locks[(container, key)] = (lease_id, time.monotonic() + max(15, min(60, seconds)))
+        return lease_id
+
+    def renew_lock(self, container: str, key: str, lease_id: str) -> bool:
+        import time
+
+        self._check("renew_lock")
+        locks = self.__dict__.setdefault("_locks", {})
+        held = locks.get((container, key))
+        if not held or held[0] != lease_id or held[1] <= time.monotonic():
+            return False
+        locks[(container, key)] = (lease_id, time.monotonic() + 30)
+        return True
+
+    def release_lock(self, container: str, key: str, lease_id: str) -> None:
+        locks = self.__dict__.setdefault("_locks", {})
+        if locks.get((container, key), ("",))[0] == lease_id:
+            locks.pop((container, key), None)
+
     def copy(self, src_container: str, src_key: str, dest_container: str, dest_key: str) -> None:
         self._check(f"copy {src_container}/{src_key}")
         src = self._blob_path(src_container, src_key)

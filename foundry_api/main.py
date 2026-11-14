@@ -1,4 +1,5 @@
 import asyncio
+import time
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -283,15 +284,41 @@ async def lifespan(app: FastAPI):
     if runs_service is not None and interval > 0:
         from foundry_api.background import spawn
 
+        lock_container = get_tunables().job_requests_container
+        lock_key = "locks/reconciler"
+        lock_seconds = max(15, min(60, interval * 3))
+
         async def _reconcile_forever() -> None:
-            while True:
-                await asyncio.sleep(interval)
-                try:
-                    repaired = await runs_service.reconcile()
-                    if repaired:
-                        logger.info("Reconciler repaired %d run(s)", len(repaired))
-                except Exception:  # noqa: BLE001 - keep the loop alive
-                    logger.exception("Reconciler pass failed")
+            # Only the replica holding the blob lease repairs runs, so several
+            # API replicas never fight over the same transitions.
+            lease_id: str | None = None
+            last_pass = 0.0
+            blob = container.blob_client
+            try:
+                while True:
+                    await asyncio.sleep(min(interval, lock_seconds // 3))
+                    try:
+                        if blob is not None:
+                            if lease_id is not None:
+                                if not await asyncio.to_thread(blob.renew_lock, lock_container, lock_key, lease_id):
+                                    lease_id = None
+                            if lease_id is None:
+                                lease_id = await asyncio.to_thread(
+                                    blob.acquire_lock, lock_container, lock_key, lock_seconds
+                                )
+                            if lease_id is None:
+                                continue
+                        if time.monotonic() - last_pass < interval:
+                            continue
+                        last_pass = time.monotonic()
+                        repaired = await runs_service.reconcile()
+                        if repaired:
+                            logger.info("Reconciler repaired %d run(s)", len(repaired))
+                    except Exception:  # noqa: BLE001 - keep the loop alive
+                        logger.exception("Reconciler pass failed")
+            finally:
+                if lease_id is not None and blob is not None:
+                    await asyncio.to_thread(blob.release_lock, lock_container, lock_key, lease_id)
 
         reconciler_task = spawn(_reconcile_forever(), name="dispatch-reconciler")
     if settings.auth.mode == "disabled":
