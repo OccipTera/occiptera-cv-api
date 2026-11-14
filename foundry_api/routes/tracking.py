@@ -17,7 +17,7 @@ from pydantic import BaseModel
 
 from foundry_api.background import spawn
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
-from foundry_api.dispatch.service import RunConflict
+from foundry_api.dispatch.service import RunConflict, RunLimitReached
 from foundry_api.config.tunables import get_tunables
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.errors import STORAGE_UNAVAILABLE, payload_error
@@ -199,6 +199,12 @@ async def _create_tracking_job(payload: dict[str, Any], request: Request, user: 
     if draft is not None and not draft.draft and draft.status in ACTIVE_JOB_STATUSES:
         # A retried/double-clicked start must not launch a second worker.
         raise HTTPException(status_code=409, detail="This job is already running.")
+    runs = request.app.state.container.services.get("runs")
+    if runs is not None and request.app.state.container.settings.dispatch_mode == "queue":
+        try:
+            await runs.ensure_capacity(user.user_id)
+        except RunLimitReached as exc:
+            raise HTTPException(status_code=429, detail=str(exc)) from exc
     job_id = supplied or str(
         await asyncio.to_thread(counter_repo.allocate, "job_id", FIRST_JOB_ID)
     )
@@ -963,6 +969,8 @@ async def start_reanchor(
         raise HTTPException(status_code=404, detail="Tracking job not found.")
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid re-anchor request.")
+    except RunLimitReached as exc:
+        raise HTTPException(status_code=429, detail=str(exc))
     except RunConflict:
         raise HTTPException(status_code=409, detail="A re-anchor is already in progress for this job.")
 

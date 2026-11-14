@@ -68,6 +68,8 @@ TUNABLES: tuple[Tunable, ...] = (
             "A cancel the worker has not acknowledged after this long is forced to CANCELLED.", 10, 3600, "api"),
     Tunable("dispatch_requeue_after_seconds", "DISPATCH_REQUEUE_AFTER_SECONDS", "int", 900,
             "A QUEUED run unclaimed for this long gets its message sent again (lost enqueue recovery).", 60, 86400, "api"),
+    Tunable("dispatch_max_active_runs_per_user", "DISPATCH_MAX_ACTIVE_RUNS_PER_USER", "int", 3,
+            "Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit.", 0, 1000, "api"),
     Tunable("dispatch_reconcile_interval_seconds", "DISPATCH_RECONCILE_INTERVAL_SECONDS", "int", 60,
             "How often the reconciler repairs expired leases and lost messages. 0 disables it.", 0, 3600, "api"),
     Tunable("job_requests_container", "JOB_REQUESTS_CONTAINER", "str", "job-requests",
