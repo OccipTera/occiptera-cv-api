@@ -100,29 +100,22 @@ def save_box_override(
         raise
 
 
-def save_box_overrides_bulk(
-    dataset_dir: Path | str,
+def merge_box_overrides(
+    overrides: dict[str, dict[str, Any]],
     frames: dict[str, dict[str, Any]],
-) -> None:
-    """Apply a full set of per-frame override changes in ONE atomic write.
+) -> dict[str, dict[str, Any]]:
+    """Merge per-frame changes into an override map (pure; returns a new map).
 
     ``frames`` maps zero-padded frame keys (``"000007"``) to object maps
-    (``{"1": [x, y, w, h], "2": null}``) — the same shape as the on-disk
-    file, restricted to the frames/objects the caller changed. Each entry is
-    merged into the existing map exactly like ``save_box_override`` (``null``
-    deletes; empty frames are dropped), but the file is written once at the
-    end instead of once per edit (Issue 10D: N round-trips → 1).
-
-    Validation (frame keys, object ids, bbox shape/bounds) is the caller's
-    responsibility — this helper only handles the merge + atomic write.
+    (``{"1": [x, y, w, h], "2": null}``). ``null`` deletes; a frame left empty
+    is dropped. Validation of ranges and bounds is the caller's job; the shape
+    of each bbox is checked here.
     """
-    path = _overrides_path(dataset_dir)
-    overrides = load_box_overrides(dataset_dir)
-
+    merged_all = {key: dict(value) for key, value in overrides.items() if isinstance(value, dict)}
     for frame_key, frame_map in frames.items():
         if not isinstance(frame_map, dict):
             raise ValueError(f"Frame {frame_key} must be an object map.")
-        existing = overrides.get(frame_key)
+        existing = merged_all.get(frame_key)
         merged = dict(existing) if isinstance(existing, dict) else {}
         for object_key, bbox in frame_map.items():
             if bbox is None:
@@ -138,9 +131,23 @@ def save_box_overrides_bulk(
                     )
                 merged[str(object_key)] = [float(v) for v in bbox]
         if merged:
-            overrides[frame_key] = merged
+            merged_all[frame_key] = merged
         else:
-            overrides.pop(frame_key, None)
+            merged_all.pop(frame_key, None)
+    return merged_all
+
+
+def save_box_overrides_bulk(
+    dataset_dir: Path | str,
+    frames: dict[str, dict[str, Any]],
+) -> None:
+    """Apply a full set of per-frame override changes in ONE atomic write.
+
+    See :func:`merge_box_overrides` for the merge rules. The file is written
+    once at the end instead of once per edit (Issue 10D: N round-trips -> 1).
+    """
+    path = _overrides_path(dataset_dir)
+    overrides = merge_box_overrides(load_box_overrides(dataset_dir), frames)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f".{OVERRIDES_FILENAME}.tmp")
@@ -360,6 +367,7 @@ __all__ = [
     "load_box_overrides",
     "save_box_override",
     "save_box_overrides_bulk",
+    "merge_box_overrides",
     "frame_boxes",
     "apply_frame_overrides",
 ]

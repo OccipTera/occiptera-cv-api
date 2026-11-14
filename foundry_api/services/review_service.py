@@ -10,20 +10,64 @@ lives in the ``jobreview`` table (one row per job), replacing the
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import math
+import threading
+import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from foundry_api.config.container import Container
+from foundry_api.config.tunables import get_tunables
 from foundry_api.overrides import (
+    OVERRIDES_FILENAME,
     frame_boxes,
     load_box_overrides,
+    merge_box_overrides,
     save_box_override,
     save_box_overrides_bulk,
 )
+from foundry_api.review_index import INDEX_KEY, VERSION as INDEX_VERSION
 from foundry_api.blob import keys
 from foundry_api.storage import entities
+
+
+OVERRIDES_KEY = f"review/{OVERRIDES_FILENAME}"
+
+# Parsed review indexes by job, valid while the blob's ETag is unchanged. An index
+# is a few hundred KB for a long video, so only a handful are kept.
+_INDEX_CACHE: "OrderedDict[str, tuple[str | None, dict[str, Any]]]" = OrderedDict()
+_INDEX_CACHE_MAX = 16
+
+_write_locks: dict[str, threading.Lock] = {}
+_write_locks_guard = threading.Lock()
+
+
+@contextlib.contextmanager
+def _writer_lock(blob, container: str, job_id: str):
+    """One writer of a job's overrides at a time: a lock in this process plus a
+    blob lease, so API replicas exclude each other as well."""
+    with _write_locks_guard:
+        local = _write_locks.setdefault(job_id, threading.Lock())
+    with local:
+        lease = None
+        key = f"locks/review-{job_id}"
+        try:
+            if hasattr(blob, "acquire_lock"):
+                deadline = time.monotonic() + 5.0
+                while lease is None:
+                    lease = blob.acquire_lock(container, key, 30)
+                    if lease is None:
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError("Another change to the review is in progress; try again.")
+                        time.sleep(0.1)
+            yield
+        finally:
+            if lease is not None:
+                blob.release_lock(container, key, lease)
 
 
 def _now_iso() -> str:
@@ -37,7 +81,102 @@ class ReviewService:
         self._dataset = container.services["dataset"]
         self._steps = container.services["steps"]
 
-    # -- box overrides (dataset-dir files) ---------------------------------
+    # -- where the review data comes from ------------------------------------
+    #
+    # Datasets tracked since the review index exists carry ``review/index.json``;
+    # review then reads that and the small overrides document straight from Blob
+    # Storage (no staging). Older datasets have no index: they fall back to staging
+    # the dataset and reading the masks, as before.
+
+    def _read_index(self, job_id: str) -> dict[str, Any] | None:
+        blob = self._c.blob_client
+        if blob is None:
+            return None
+        container = self._c.settings.blob.dataset_container
+        key = keys.dataset_key(job_id, INDEX_KEY)
+        props = blob.get_properties(container, key)
+        if props is None:
+            return None
+        cached = _INDEX_CACHE.get(job_id)
+        if cached is not None and cached[0] == props.get("etag"):
+            _INDEX_CACHE.move_to_end(job_id)
+            return cached[1]
+        try:
+            index = json.loads(blob.download_bytes(container, key))
+        except (FileNotFoundError, ValueError):
+            return None
+        if not isinstance(index, dict) or index.get("version") != INDEX_VERSION:
+            return None
+        _INDEX_CACHE[job_id] = (props.get("etag"), index)
+        while len(_INDEX_CACHE) > _INDEX_CACHE_MAX:
+            _INDEX_CACHE.popitem(last=False)
+        return index
+
+    def _read_overrides_doc(self, job_id: str) -> dict[str, dict[str, Any]]:
+        try:
+            data = json.loads(self._c.blob_client.download_bytes(
+                self._c.settings.blob.dataset_container, keys.dataset_key(job_id, OVERRIDES_KEY)
+            ))
+        except (FileNotFoundError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _write_overrides_doc(self, job_id: str, frames: dict[str, dict[str, Any]]) -> None:
+        """Merge ``frames`` into the job's overrides document (one read, one write, one writer at a time)."""
+        blob = self._c.blob_client
+        container = self._c.settings.blob.dataset_container
+        with _writer_lock(blob, get_tunables().job_requests_container, job_id):
+            merged = merge_box_overrides(self._read_overrides_doc(job_id), frames)
+            blob.upload_bytes(
+                json.dumps(merged, indent=2).encode("utf-8"), container,
+                keys.dataset_key(job_id, OVERRIDES_KEY), "application/json",
+            )
+
+    def _facts(self, job_id: str):
+        """``(frame_count, known object ids, (width, height) | None, dataset_dir | None)``.
+
+        ``dataset_dir`` is set only on the legacy path (no index), where the dataset
+        was staged and writes must go through the staged copy.
+        """
+        index = self._read_index(job_id)
+        if index is not None:
+            size = (index["width"], index["height"]) if index.get("width") and index.get("height") else None
+            known = {int(k) for k in (index.get("objects") or {})}
+            return int(index.get("frameCount") or 0), known, size, None
+        dataset_dir = self._dataset.dataset_dir_for(job_id)
+        if dataset_dir is None:
+            raise KeyError("dataset")
+        return (
+            self._dataset.frame_count(dataset_dir),
+            self._dataset.known_object_ids(dataset_dir),
+            self._dataset.preview_size(dataset_dir),
+            dataset_dir,
+        )
+
+    @staticmethod
+    def _check_bbox(bbox: Any, size: tuple[int, int] | None, label: str = "bbox") -> None:
+        if (
+            not isinstance(bbox, (list, tuple))
+            or len(bbox) != 4
+            or any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in bbox)
+        ):
+            raise ValueError(f"{label} must be [x, y, w, h] with finite numbers.")
+        x, y, w, h = (float(v) for v in bbox)
+        if x < 0 or y < 0 or w <= 0 or h <= 0:
+            raise ValueError(f"{label} must have non-negative x/y and positive width/height.")
+        if size is not None and (x + w > size[0] or y + h > size[1]):
+            raise ValueError(f"{label} extends beyond the video bounds.")
+
+    def _publish_staged_overrides(self, job_id: str, dataset_dir: Path) -> None:
+        if self._c.staging is None:
+            raise RuntimeError("Blob staging is not configured")
+        self._c.staging.publish_file(
+            self._c.settings.blob.dataset_container,
+            keys.dataset_key(job_id, OVERRIDES_KEY),
+            dataset_dir / "review" / "box_overrides.json",
+        )
+
+    # -- box overrides ------------------------------------------------------
 
     def set_box_override(
         self,
@@ -46,38 +185,19 @@ class ReviewService:
         object_id: int,
         bbox: list[float] | None,
     ) -> dict[str, Any]:
-        dataset_dir = self._dataset.dataset_dir_for(job_id)
-        if dataset_dir is None:
-            raise KeyError("dataset")
-
-        frame_count = self._dataset.frame_count(dataset_dir)
+        frame_count, known, size, dataset_dir = self._facts(job_id)
         if frame < 0 or frame >= frame_count:
             raise ValueError(f"Frame {frame} is out of range (0-{frame_count - 1}).")
-        if object_id not in self._dataset.known_object_ids(dataset_dir):
+        if object_id not in known:
             raise ValueError(f"Object {object_id} is not part of this dataset.")
-
         if bbox is not None:
-            if len(bbox) != 4 or any(
-                not isinstance(v, (int, float)) or not math.isfinite(v) for v in bbox
-            ):
-                raise ValueError("bbox must be [x, y, w, h] with finite numbers.")
-            x, y, w, h = (float(v) for v in bbox)
-            if x < 0 or y < 0 or w <= 0 or h <= 0:
-                raise ValueError("bbox must have non-negative x/y and positive width/height.")
-            size = self._dataset.preview_size(dataset_dir)
-            if size is not None:
-                width, height = size
-                if x + w > width or y + h > height:
-                    raise ValueError("bbox extends beyond the video bounds.")
+            self._check_bbox(bbox, size)
 
-        save_box_override(dataset_dir, frame, object_id, bbox)
-        if self._c.staging is None:
-            raise RuntimeError("Blob staging is not configured")
-        self._c.staging.publish_file(
-            self._c.settings.blob.dataset_container,
-            keys.dataset_key(job_id, "review/box_overrides.json"),
-            dataset_dir / "review" / "box_overrides.json",
-        )
+        if dataset_dir is None:
+            self._write_overrides_doc(job_id, {f"{frame:06d}": {str(object_id): bbox}})
+        else:
+            save_box_override(dataset_dir, frame, object_id, bbox)
+            self._publish_staged_overrides(job_id, dataset_dir)
         return {"status": "ok", "frame": f"{frame:06d}", "objectId": object_id}
 
     def sync_box_overrides(
@@ -85,26 +205,20 @@ class ReviewService:
         job_id: str,
         frames: dict[str, dict[str, Any]],
     ) -> dict[str, Any]:
-        """Bulk-apply per-frame box overrides in ONE write + ONE publish.
+        """Bulk-apply per-frame box overrides in ONE write.
 
-        Issue 10D: replaces N× ``PUT /box-override`` (one round-trip per
+        Issue 10D: replaces N x ``PUT /box-override`` (one round-trip per
         edit) with a single request carrying every changed frame. The
-        payload is the on-disk shape restricted to the caller's changes:
+        payload is the stored shape restricted to the caller's changes:
         ``{"000007": {"1": [x, y, w, h], "2": null}}``.
 
         Every entry is validated (frame range, known object, bbox shape and
-        video bounds) BEFORE anything is written — a single invalid entry
-        rejects the whole sync and leaves the file untouched.
+        video bounds) BEFORE anything is written - a single invalid entry
+        rejects the whole sync and leaves the stored overrides untouched.
         """
-        dataset_dir = self._dataset.dataset_dir_for(job_id)
-        if dataset_dir is None:
-            raise KeyError("dataset")
         if not isinstance(frames, dict) or not frames:
             raise ValueError("No overrides to save.")
-
-        frame_count = self._dataset.frame_count(dataset_dir)
-        known = self._dataset.known_object_ids(dataset_dir)
-        size = self._dataset.preview_size(dataset_dir)
+        frame_count, known, size, dataset_dir = self._facts(job_id)
 
         for frame_key, frame_map in frames.items():
             if not isinstance(frame_map, dict):
@@ -124,57 +238,38 @@ class ReviewService:
                     raise ValueError(f"Object {object_id} is not part of this dataset.")
                 if bbox is None:
                     continue
-                if (
-                    not isinstance(bbox, (list, tuple))
-                    or len(bbox) != 4
-                    or any(not isinstance(v, (int, float)) or not math.isfinite(v) for v in bbox)
-                ):
-                    raise ValueError(
-                        f"Object {object_id} on frame {frame_key} must have a [x, y, w, h] bbox."
-                    )
-                x, y, w, h = (float(v) for v in bbox)
-                if x < 0 or y < 0 or w <= 0 or h <= 0:
-                    raise ValueError(
-                        f"Object {object_id} on frame {frame_key} must have non-negative x/y and positive width/height."
-                    )
-                if size is not None:
-                    width, height = size
-                    if x + w > width or y + h > height:
-                        raise ValueError(
-                            f"Object {object_id} on frame {frame_key} extends beyond the video bounds."
-                        )
+                self._check_bbox(bbox, size, f"Object {object_id} on frame {frame_key} bbox")
 
-        save_box_overrides_bulk(dataset_dir, frames)
-        if self._c.staging is None:
-            raise RuntimeError("Blob staging is not configured")
-        self._c.staging.publish_file(
-            self._c.settings.blob.dataset_container,
-            keys.dataset_key(job_id, "review/box_overrides.json"),
-            dataset_dir / "review" / "box_overrides.json",
-        )
+        if dataset_dir is None:
+            self._write_overrides_doc(job_id, frames)
+        else:
+            save_box_overrides_bulk(dataset_dir, frames)
+            self._publish_staged_overrides(job_id, dataset_dir)
         updated = sum(
-            1
-            for frame_map in frames.values()
-            if isinstance(frame_map, dict)
-            for bbox in frame_map.values()
-            if bbox is not None
+            1 for frame_map in frames.values() if isinstance(frame_map, dict)
+            for bbox in frame_map.values() if bbox is not None
         )
         deleted = sum(
-            1
-            for frame_map in frames.values()
-            if isinstance(frame_map, dict)
-            for bbox in frame_map.values()
-            if bbox is None
+            1 for frame_map in frames.values() if isinstance(frame_map, dict)
+            for bbox in frame_map.values() if bbox is None
         )
         return {"status": "ok", "updated": updated, "deleted": deleted}
 
     def get_box_overrides(self, job_id: str) -> dict[str, dict[str, Any]]:
+        if self._read_index(job_id) is not None:
+            return self._read_overrides_doc(job_id)
         dataset_dir = self._dataset.dataset_dir_for(job_id)
         if dataset_dir is None:
             raise KeyError("dataset")
         return load_box_overrides(dataset_dir)
 
-    def get_frame_boxes(self, job_id: str, frame: int) -> list[dict[str, Any]]:
+    def _boxes(self, job_id: str, frame: int) -> list[dict[str, Any]]:
+        index = self._read_index(job_id)
+        if index is not None:
+            frame_count = int(index.get("frameCount") or 0)
+            if frame < 0 or frame >= frame_count:
+                raise ValueError(f"Frame {frame} is out of range (0-{frame_count - 1}).")
+            return list((index.get("frames") or {}).get(f"{frame:06d}", []))
         dataset_dir = self._dataset.dataset_dir_for(job_id)
         if dataset_dir is None:
             raise KeyError("dataset")
@@ -183,24 +278,18 @@ class ReviewService:
             raise ValueError(f"Frame {frame} is out of range (0-{frame_count - 1}).")
         return frame_boxes(dataset_dir, frame)
 
+    def get_frame_boxes(self, job_id: str, frame: int) -> list[dict[str, Any]]:
+        return self._boxes(job_id, frame)
+
     def get_frame(self, job_id: str, frame: int) -> dict[str, Any]:
         """Combined base boxes + that frame's overrides (Issue 10C).
 
         Replaces the two-call pattern (``GET /boxes`` + ``GET /box-overrides``)
-        with one round-trip. The full override map is loaded once and indexed
-        for the requested frame — the client no longer fetches every frame's
-        overrides to read one.
+        with one round-trip. Datasets with a review index answer from two small
+        documents; older ones stage the dataset and read the masks.
         """
-        dataset_dir = self._dataset.dataset_dir_for(job_id)
-        if dataset_dir is None:
-            raise KeyError("dataset")
-        frame_count = self._dataset.frame_count(dataset_dir)
-        if frame < 0 or frame >= frame_count:
-            raise ValueError(f"Frame {frame} is out of range (0-{frame_count - 1}).")
-        boxes = frame_boxes(dataset_dir, frame)
-        all_overrides = load_box_overrides(dataset_dir)
-        frame_key = f"{frame:06d}"
-        overrides = all_overrides.get(frame_key, {})
+        boxes = self._boxes(job_id, frame)
+        overrides = self.get_box_overrides(job_id).get(f"{frame:06d}", {})
         return {"boxes": boxes, "overrides": overrides}
 
     # -- review state (jobreview table) ------------------------------------
