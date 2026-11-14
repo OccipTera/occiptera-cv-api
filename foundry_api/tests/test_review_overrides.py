@@ -517,3 +517,55 @@ def test_get_review_frame_out_of_range_400(review_client):
     for frame in (-1, 2):
         res = client.get("/review/frame", params={"jobId": "job-a", "frame": frame})
         assert res.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# /api/v1/jobs/{jobId}/review
+# ---------------------------------------------------------------------------
+
+V1 = "/api/v1/jobs/job-a/review"
+
+
+def test_v1_frame_has_boxes_overrides_and_an_image_link(review_client):
+    client, _ = review_client
+    body = client.get(f"{V1}/frames/0").json()
+    assert body["frame"] == 0 and len(body["boxes"]) == 2 and body["overrides"] == {}
+    assert body["imageUrl"].endswith("job-a/previews/000000.jpg")
+    assert client.get(f"{V1}/frames/999").status_code == 400
+    assert client.get(f"{V1}/frames/-1").status_code == 422
+
+
+def test_v1_save_overrides_then_read_them_back_by_frame_and_overall(review_client):
+    client, _ = review_client
+    saved = client.put(f"{V1}/overrides", json={"frames": {
+        "000000": {"1": [50, 60, 30, 40]},
+        "000001": {"1": [10, 20, 60, 80], "2": None},
+    }})
+    assert saved.status_code == 200 and saved.json() == {"status": "ok", "updated": 2, "deleted": 1}
+    assert client.get(f"{V1}/overrides").json() == {
+        "000000": {"1": [50.0, 60.0, 30.0, 40.0]},
+        "000001": {"1": [10.0, 20.0, 60.0, 80.0]},
+    }
+    assert client.get(f"{V1}/frames/0").json()["overrides"] == {"1": [50.0, 60.0, 30.0, 40.0]}
+
+
+def test_v1_a_bad_save_changes_nothing_and_unknown_fields_are_refused(review_client):
+    client, _ = review_client
+    bad = client.put(f"{V1}/overrides", json={"frames": {"000000": {"1": [50, 60, 30, 40]}, "not-a-frame": {"1": [1, 2, 3, 4]}}})
+    assert bad.status_code == 400
+    assert client.get(f"{V1}/overrides").json() == {}
+    assert client.put(f"{V1}/overrides", json={"frames": {}, "extra": 1}).status_code == 422
+
+
+def test_v1_completing_the_review_records_it(review_client):
+    client, _ = review_client
+    done = client.post(f"{V1}/completion", json={"framesReviewed": 2, "totalFrames": 2})
+    assert done.status_code == 201 and done.json()["review"]["completed"] is True
+    assert client.post(f"{V1}/completion", json={"framesReviewed": -1, "totalFrames": 2}).status_code == 422
+
+
+def test_v1_review_is_owner_only(review_client):
+    client, _ = review_client
+    assert client.get("/api/v1/jobs/nope/review/frames/0").status_code == 404
+    assert client.put("/api/v1/jobs/nope/review/overrides", json={"frames": {}}).status_code == 404
+    assert client.post("/api/v1/jobs/nope/review/completion", json={"framesReviewed": 1, "totalFrames": 1}).status_code == 404

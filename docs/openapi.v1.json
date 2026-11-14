@@ -818,6 +818,98 @@
         "title": "ReanchorOperation",
         "type": "object"
       },
+      "ReviewDone": {
+        "additionalProperties": false,
+        "properties": {
+          "framesReviewed": {
+            "minimum": 0.0,
+            "title": "Framesreviewed",
+            "type": "integer"
+          },
+          "totalFrames": {
+            "minimum": 0.0,
+            "title": "Totalframes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "framesReviewed",
+          "totalFrames"
+        ],
+        "title": "ReviewDone",
+        "type": "object"
+      },
+      "ReviewFrame": {
+        "properties": {
+          "boxes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Boxes",
+            "type": "array"
+          },
+          "frame": {
+            "title": "Frame",
+            "type": "integer"
+          },
+          "imageUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imageurl"
+          },
+          "overrides": {
+            "additionalProperties": true,
+            "title": "Overrides",
+            "type": "object"
+          }
+        },
+        "required": [
+          "frame",
+          "boxes",
+          "overrides"
+        ],
+        "title": "ReviewFrame",
+        "type": "object"
+      },
+      "SaveOverrides": {
+        "additionalProperties": false,
+        "description": "The changed frames only: ``{\"000007\": {\"1\": [x1, y1, x2, y2], \"2\": null}}``.\n\nA box is ``[x1, y1, x2, y2]``; ``null`` deletes that object on that frame.",
+        "properties": {
+          "frames": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "type": "number"
+                    },
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "maxProperties": 2000,
+            "title": "Frames",
+            "type": "object"
+          }
+        },
+        "required": [
+          "frames"
+        ],
+        "title": "SaveOverrides",
+        "type": "object"
+      },
       "StartReanchor": {
         "additionalProperties": false,
         "properties": {
@@ -2422,6 +2514,211 @@
         "summary": "Get a re-anchor operation",
         "tags": [
           "Re-anchors"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/review/completion": {
+      "post": {
+        "description": "Records that the review step is done so training can start.",
+        "operationId": "review_complete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewDone"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Review Complete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark the review finished",
+        "tags": [
+          "Review"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/review/frames/{frame_index}": {
+      "get": {
+        "description": "The boxes found for the frame, the reviewer's overrides for it, and a short-lived\nlink to the preview image (load it directly, no bearer token needed).",
+        "operationId": "review_getFrame",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "frame_index",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "title": "Frame Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewFrame"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One frame's boxes, the reviewer's edits and a link to its image",
+        "tags": [
+          "Review"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/review/overrides": {
+      "get": {
+        "operationId": "review_getOverrides",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Review Getoverrides",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Every edit the reviewer has made, by frame",
+        "tags": [
+          "Review"
+        ]
+      },
+      "put": {
+        "description": "All-or-nothing: one invalid entry rejects the whole save. Returns how many boxes\nwere updated and deleted.",
+        "operationId": "review_saveOverrides",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveOverrides"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Review Saveoverrides",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save the reviewer's box edits",
+        "tags": [
+          "Review"
         ]
       }
     },
