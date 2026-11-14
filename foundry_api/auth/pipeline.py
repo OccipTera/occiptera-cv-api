@@ -27,6 +27,7 @@ from typing import Any
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
+from auth_core.claims import InsufficientScopeError
 from auth_core.pipeline import (
     UserSuspendedError,
     resolve_headers_user as _shared_resolve_headers_user,
@@ -37,13 +38,15 @@ from foundry_api.models import User
 logger = logging.getLogger(__name__)
 
 # Routes exempt from the 401 gate (everything else is protected).
-# - ``/`` and ``/frames/health``: store/health probes.
+# - ``/``, ``/frames/health``, ``/health/live``, ``/health/ready``: probes.
 # - ``/api/auth/mode``: the frontend gates the sign-in screen on it.
 # - ``/models`` and ``/training/models``: static model catalogs.
 PUBLIC_ROUTES: frozenset[str] = frozenset(
     {
         "/",
         "/frames/health",
+        "/health/live",
+        "/health/ready",
         "/api/auth/mode",
         "/models",
         "/training/models",
@@ -92,6 +95,11 @@ class AuthPipelineMiddleware(BaseHTTPMiddleware):
             return JSONResponse(
                 status_code=403,
                 content={"detail": "Account suspended"},
+            )
+        except InsufficientScopeError:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Insufficient scope"},
             )
         if user is None:
             return JSONResponse(

@@ -54,6 +54,12 @@ TUNABLES: tuple[Tunable, ...] = (
             "Maximum width of generated video thumbnails (pixels).", 64, 4096, "api"),
     Tunable("thumbnail_jpeg_quality", "THUMBNAIL_JPEG_QUALITY", "int", 80,
             "JPEG quality of generated thumbnails.", 1, 100, "api"),
+    Tunable("max_request_body_bytes", "MAX_REQUEST_BODY_BYTES", "int", 10 * 1024 * 1024,
+            "Largest accepted request body (all API requests are JSON; videos upload straight to blob). 0 disables.", 0, 1024 * 1024 * 1024, "api"),
+    Tunable("rate_limit_read_per_minute", "RATE_LIMIT_READ_PER_MINUTE", "int", 1200,
+            "Per-user (else per-IP) read requests allowed per minute. 0 disables the limit.", 0, 1000000, "api"),
+    Tunable("rate_limit_write_per_minute", "RATE_LIMIT_WRITE_PER_MINUTE", "int", 600,
+            "Per-user (else per-IP) command requests (POST/PUT/PATCH/DELETE) allowed per minute. 0 disables the limit.", 0, 1000000, "api"),
     Tunable("allowed_video_extensions", "ALLOWED_VIDEO_EXTENSIONS", "csv", (".mp4", ".webm", ".mov"),
             "Comma-separated video file extensions accepted for upload.", None, None, "api"),
 )

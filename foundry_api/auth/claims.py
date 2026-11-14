@@ -20,6 +20,7 @@ from typing import Any
 from auth_core.claims import (
     AuthConfig,
     IdentityValidationError,
+    InsufficientScopeError,  # noqa: F401
     _JWKS_CACHE,  # noqa: F401  (shared JWKS cache — same object as auth_core)
     _apply_jwks_host_override,  # noqa: F401  (test hook)
     _fetch_jwks,  # noqa: F401  (test hook)
@@ -42,6 +43,11 @@ def _as_auth_config(settings: Any) -> AuthConfig:
         client_id=settings.client_id,
         dev_user=settings.dev_user,
         jwks_host_override=settings.jwks_host_override,
+        api_audience=getattr(settings, "api_audience", ""),
+        required_scope=getattr(settings, "required_scope", "access_as_user"),
+        accept_id_token=getattr(settings, "accept_id_token", True),
+        jwks_min_refresh_seconds=getattr(settings, "jwks_min_refresh_seconds", 300),
+        clock_skew_seconds=getattr(settings, "clock_skew_seconds", 60),
     )
 
 

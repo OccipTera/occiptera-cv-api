@@ -13,6 +13,9 @@ from foundry_api.auth.pipeline import AuthPipelineMiddleware
 from foundry_api.blob.fake import FakeBlobClient
 from foundry_api.config import load_settings
 from foundry_api.config.container import build_container
+from foundry_api.api.hardening import BodySizeLimitMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware
+from foundry_api.config.tunables import get_tunables
+from foundry_api.api.problem import install_problem_handlers, internal_error_response, problem_response
 from foundry_api.errors import INTERNAL_ERROR, STORAGE_UNAVAILABLE, new_trace_id
 from foundry_api import dependencies  # noqa: F401  (re-exported for route use)
 
@@ -94,17 +97,30 @@ app = FastAPI(
 # BEFORE endpoint execution and stores the user on request.state. Registered
 # first so the CORS middleware added below stays outermost — 401/403
 # responses must still carry the CORS headers for the browser to read them.
+_TUNABLES = get_tunables()
+# Innermost first: rate limiting needs the caller resolved by the auth step.
+app.add_middleware(
+    RateLimitMiddleware,
+    read_per_minute=_TUNABLES.rate_limit_read_per_minute,
+    write_per_minute=_TUNABLES.rate_limit_write_per_minute,
+)
 app.add_middleware(AuthPipelineMiddleware)
+app.add_middleware(BodySizeLimitMiddleware, max_bytes=_TUNABLES.max_request_body_bytes)
+app.add_middleware(SecurityHeadersMiddleware)
 
-# Add CORS middleware to allow frontend requests.
-# Origins are explicit (CORS_ORIGINS) — a wildcard origin combined with
-# credentials is an anti-pattern, so allow_credentials is not set.
+# CORS is outermost so 401/403/413/429 responses still carry the CORS headers
+# the browser needs to read them. Origins, methods and headers are explicit
+# (a wildcard origin with credentials is an anti-pattern).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(_DEFAULT_SETTINGS.cors_origins),
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "If-Match", "Idempotency-Key", "Last-Event-ID"],
+    expose_headers=["ETag", "Location", "Retry-After"],
 )
+
+
+install_problem_handlers(app)
 
 
 @app.exception_handler(ServiceRequestError)
@@ -116,7 +132,7 @@ async def table_store_unavailable_handler(request: Request, exc: ServiceRequestE
     instead of crashing the request with a raw SDK traceback.
     """
     logger.error("Table storage request failed: %s", exc)
-    return JSONResponse(status_code=503, content={"detail": STORAGE_UNAVAILABLE})
+    return problem_response(503, STORAGE_UNAVAILABLE, code="storage.unavailable")
 
 
 @app.exception_handler(Exception)
@@ -134,10 +150,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         trace_id,
         exc_info=exc,
     )
-    return JSONResponse(
-        status_code=500,
-        content={"detail": INTERNAL_ERROR, "traceId": trace_id},
-    )
+    return internal_error_response(trace_id)
 
 
 # Dependency providers live in foundry_api.dependencies (imported above) so the
@@ -316,6 +329,11 @@ async def root():
     return {"message": "CV Foundry API"}
 
 # Include our routes
+from foundry_api.api.health import router as health_router  # noqa: E402
+from foundry_api.api.v1.jobs import router as v1_jobs_router  # noqa: E402
+
+app.include_router(health_router)
+app.include_router(v1_jobs_router)
 app.include_router(auth_router, tags=["Auth"])
 app.include_router(datasets_router, tags=["Datasets"])
 app.include_router(frames_router, tags=["Frames"])

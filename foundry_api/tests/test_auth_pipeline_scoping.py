@@ -141,7 +141,7 @@ def test_owner_can_read_foreign_user_cannot(fake_container):
         # The foreign job is 404 — indistinguishable from a missing job.
         res = client.get("/tracking/jobs/job-foreign")
         assert res.status_code == 404
-        assert res.json() == {"detail": "Job not found"}
+        assert res.json()["detail"] == "Job not found"
         # Sub-resources of the foreign job are 404 too.
         assert client.get("/tracking/jobs/job-foreign/objects").status_code == 404
         assert client.get("/tracking/jobs/job-foreign/classes").status_code == 404
