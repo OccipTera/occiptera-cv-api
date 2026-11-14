@@ -42,6 +42,8 @@ def fake_container(tmp_path, monkeypatch):
     worker_dir.mkdir(parents=True)
     monkeypatch.setenv("UPLOAD_DIR", str(upload_root))
     monkeypatch.setenv("TRACKING_JOBS_DIR", str(worker_dir))
+    # These suites exercise the legacy file handoff; queue dispatch has its own tests.
+    monkeypatch.setenv("DISPATCH_MODE", "file")
 
     from foundry_api.blob.fake import FakeBlobClient
     from foundry_api.blob.staging import StagingArea

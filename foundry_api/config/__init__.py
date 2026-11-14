@@ -213,16 +213,17 @@ class Settings:
     # Shared secret the workers present to /internal/v1/worker (local/dev; the
     # cloud uses the Worker app role instead). Empty disables the worker API.
     worker_shared_secret: str = ""
-    # How tracking work reaches the GPU worker: "file" (legacy shared-volume
-    # handoff, default) or "queue" (durable Storage Queue dispatch, plan 03).
-    dispatch_mode: str = "file"
+    # How work reaches the GPU workers: "queue" (durable Storage Queue
+    # dispatch, plan 03, the default) or "file" (deprecated shared-volume
+    # handoff). "queue" falls back to "file" when no queue is configured.
+    dispatch_mode: str = "queue"
     # Live logs/progress over Redis Streams + SSE (plan 04). Uses the same
     # Redis as the cache (REDIS_HOST/PORT/DB). Off by default.
     realtime_enabled: bool = False
 
 
 def _dispatch_mode() -> str:
-    value = os.environ.get("DISPATCH_MODE", "file").strip().lower() or "file"
+    value = os.environ.get("DISPATCH_MODE", "queue").strip().lower() or "queue"
     if value not in ("file", "queue"):
         raise ValueError(f"Environment variable DISPATCH_MODE must be 'file' or 'queue', got {value!r}")
     return value

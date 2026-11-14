@@ -277,6 +277,14 @@ async def lifespan(app: FastAPI):
                     exc,
                 )
     app.state.log_archiver = archiver
+    if container.services.get("runs") is None:
+        logger.warning(
+            "Durable job dispatch is not configured (set AZURE_QUEUE_CONNECTION_STRING or "
+            "AZURE_QUEUE_ACCOUNT_URL). Falling back to the deprecated shared-volume handoff, "
+            "which loses queued work on restart and cannot scale workers."
+        )
+    elif settings.dispatch_mode == "file":
+        logger.warning("DISPATCH_MODE=file is deprecated; set DISPATCH_MODE=queue.")
     # Dispatch reconciler (plan 03): repairs expired leases and lost messages.
     reconciler_task = None
     runs_service = container.services.get("runs")
