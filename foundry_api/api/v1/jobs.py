@@ -22,6 +22,14 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import Field
 from pydantic.alias_generators import to_camel
 
+from foundry_api.application.annotations import (
+    AnnotationsRejected,
+    ClassSpec,
+    ClassStillInUse,
+    annotations_etag,
+    mark_modified_if_completed,
+    replace_annotations as apply_annotations,
+)
 from foundry_api.api.pagination import decode_cursor, encode_cursor
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
@@ -34,14 +42,14 @@ from foundry_api.dependencies import (
     get_job_service,
     get_objects_service,
     get_quality_service,
-    get_steps_service,
     get_tracking_service,
+    get_training_service,
 )
 from foundry_api.errors import STORAGE_UNAVAILABLE
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.media_links import media_links
+from foundry_api.workflow import WorkflowFacts, derive_workflow
 from foundry_api.models import TrackingJob, BoundingBox, ObjectTrack, Reanchor, User
-from foundry_api.services.job_classes_service import ClassInUseError
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["Jobs"])
 
@@ -171,7 +179,7 @@ async def list_jobs(
     request: Request,
     status: Annotated[str, Query(description="all, draft, completed, progress, failed or cancelled")] = "all",
     search: Annotated[str, Query(max_length=100)] = "",
-    limit: Annotated[int | None, Query(ge=1)] = None,
+    limit: Annotated[int | None, Query(ge=1, le=1000, description="Page size; capped by JOBS_PAGE_MAX")] = None,
     cursor: str | None = None,
     user: User = Depends(get_current_user),
 ) -> JobList:
@@ -354,9 +362,22 @@ async def get_job(
         return [o.to_dict() for o in await get_objects_service(request).list(job_id)]
 
     async def workflow() -> dict[str, Any]:
-        return await get_steps_service(request).get_steps(job_id) or {
-            "maxReached": 0, "completed": {}, "status": {}, "updatedAt": None,
-        }
+        entry = await get_quality_service(request).get_reannotation(job_id)
+        issues = (entry or {}).get("issues") or []
+        runs = await get_training_service(request).list_runs(job_ids={job_id})
+        review_row = await asyncio.to_thread(container.review_repo.get, job_id)
+        objects_count = job.objects_count or len(await get_objects_service(request).list(job_id))
+        return derive_workflow(WorkflowFacts(
+            has_video=bool(job.video_file),
+            object_count=objects_count,
+            job_status=job.status.value,
+            is_draft=bool(job.draft),
+            annotations_changed_since_tracking=bool(job.modified),
+            quality_checked=entry is not None,
+            flagged_pending=sum(1 for i in issues if i.get("status", "pending") == "pending"),
+            review_completed=bool(review_row and review_row.get("completed")),
+            training_statuses=tuple(str(r.get("status", "")).upper() for r in runs),
+        ))
 
     async def video() -> dict[str, Any] | None:
         if not job.video_file:
@@ -417,23 +438,6 @@ async def get_job(
 # Commands
 # --------------------------------------------------------------------------
 
-def _validate_annotations(payload: AnnotationsReplace, final_class_ids: set[int] | None) -> None:
-    ids = [o.object_id for o in payload.objects]
-    if len(ids) != len(set(ids)):
-        raise HTTPException(status_code=400, detail="Object ids must be unique.")
-    if final_class_ids is not None:
-        for obj in payload.objects:
-            if obj.class_id not in final_class_ids:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Object {obj.object_id} references unknown class_id {obj.class_id}.",
-                )
-    for obj in payload.objects:
-        box = obj.initial_bbox
-        if box.x2 <= box.x1 or box.y2 <= box.y1:
-            raise HTTPException(status_code=400, detail=f"Object {obj.object_id} has an empty bounding box.")
-
-
 def _to_track(obj: ObjectIn) -> ObjectTrack:
     return ObjectTrack(
         object_id=obj.object_id,
@@ -444,16 +448,6 @@ def _to_track(obj: ObjectIn) -> ObjectTrack:
         initial_bbox=BoundingBox.from_dict(obj.initial_bbox.model_dump()),
         reanchors=[Reanchor.from_dict(r.model_dump()) for r in obj.reanchors],
     )
-
-
-def annotations_etag(classes: list[dict[str, Any]], objects: list[Any]) -> str:
-    """A weak validator over a job's classes and objects: it changes when either does."""
-    payload = [
-        sorted(classes, key=lambda c: str(c.get("id"))),
-        sorted((o.to_dict() if hasattr(o, "to_dict") else o for o in objects), key=lambda o: o.get("object_id", 0)),
-    ]
-    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:20]
-    return f'W/"a-{digest}"'
 
 
 class AnnotationsView(CamelModel):
@@ -513,63 +507,30 @@ async def replace_annotations(
     classes_service = get_classes_service(request)
     objects_service = get_objects_service(request)
 
-    existing_classes = await classes_service.list(job_id)
     if if_match is None:
         raise HTTPException(status_code=428, detail="If-Match is required.")
-    if not _etag_matches(if_match, annotations_etag(existing_classes, await objects_service.list(job_id))):
+    current = annotations_etag(await classes_service.list(job_id), await objects_service.list(job_id))
+    if not _etag_matches(if_match, current):
         raise HTTPException(status_code=412, detail="The annotations changed. Reload them and try again.")
-    existing_ids = {str(c["id"]) for c in existing_classes}
 
-    final_class_ids: set[int] | None = None
-    class_updates: list[ClassIn] = []
-    class_creates: list[ClassIn] = []
-    class_deletes: list[str] = []
-    if payload.classes is not None:
-        keep: set[str] = set()
-        for c in payload.classes:
-            if c.id is not None and c.id in existing_ids:
-                keep.add(c.id)
-                class_updates.append(c)
-            else:
-                class_creates.append(c)
-        class_deletes = sorted(existing_ids - keep)
-        # Final ids = kept ids + ids that creation will assign. Newly created
-        # classes without an explicit id take max+1, so objects can only
-        # reference kept ids or explicit new ids in this request.
-        final_class_ids = {int(i) for i in keep if i.lstrip("-").isdigit()}
-        final_class_ids |= {int(c.id) for c in class_creates if c.id and c.id.lstrip("-").isdigit()}
-    else:
-        final_class_ids = {int(i) for i in existing_ids if i.lstrip("-").isdigit()}
+    try:
+        outcome = await apply_annotations(
+            job_id,
+            None if payload.classes is None else [ClassSpec(c.id, c.name, c.color) for c in payload.classes],
+            [_to_track(o) for o in payload.objects],
+            classes_service=classes_service,
+            objects_service=objects_service,
+        )
+    except ClassStillInUse as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except AnnotationsRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    _validate_annotations(payload, final_class_ids)
-
-    result = AnnotationsResult()
-    for c in class_creates:
-        await classes_service.create(job_id, c.model_dump(exclude_none=True))
-        result.classes_created += 1
-    for c in class_updates:
-        await classes_service.update(job_id, c.id, {"name": c.name, "color": c.color})
-        result.classes_updated += 1
-
-    current = await objects_service.list(job_id)
-    wanted_ids = {o.object_id for o in payload.objects}
-    delete_ids = [o.object_id for o in current if o.object_id not in wanted_ids]
-    written, _, deleted, any_mutation = await objects_service.sync(
-        job_id, [_to_track(o) for o in payload.objects], [], delete_ids
-    )
-    result.objects_written = written
-    result.objects_deleted = deleted
-
-    for class_id in class_deletes:
-        try:
-            await classes_service.delete(job_id, class_id)
-            result.classes_deleted += 1
-        except ClassInUseError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    if any_mutation or result.classes_created or result.classes_updated or result.classes_deleted:
-        from foundry_api.routes.tracking import _mark_modified_if_completed
-
-        await _mark_modified_if_completed(job, job_id, request)
+    if outcome.changed:
+        await mark_modified_if_completed(job, get_job_service(request))
     response.headers["ETag"] = annotations_etag(await classes_service.list(job_id), await objects_service.list(job_id))
-    return result
+    return AnnotationsResult(
+        classes_created=outcome.classes_created, classes_updated=outcome.classes_updated,
+        classes_deleted=outcome.classes_deleted, objects_written=outcome.objects_written,
+        objects_deleted=outcome.objects_deleted,
+    )

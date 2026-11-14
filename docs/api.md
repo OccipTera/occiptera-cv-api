@@ -18,6 +18,16 @@
 - **Limits**: `429` when you have too many runs or uploads in progress.
 
 
+## Dataset
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/datasets` | Your datasets (jobs that have tracking output) | `datasets_list` |
+| GET | `/api/v1/jobs/{job_id}/dataset` | What the job's dataset contains | `dataset_get` |
+| GET | `/api/v1/jobs/{job_id}/dataset/files` | List one folder of the dataset | `dataset_listFiles` |
+| GET | `/api/v1/jobs/{job_id}/dataset/files/content` | Read one small dataset file (image, text, JSON or XML) | `dataset_getFile` |
+| DELETE | `/api/v1/jobs/{job_id}/video` | Remove the job's video | `video_delete` |
+
 ## Datasets
 
 | Method | Path | What it does | Operation id |
@@ -114,3 +124,35 @@
 | DELETE | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}` | Cancel an upload | `videoUploads_cancel` |
 | POST | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/complete` | Finish an upload and queue its check | `videoUploads_complete` |
 | POST | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/sas` | Renew the upload link | `videoUploads_renew` |
+
+## Error codes
+
+Every error body has a `code` you can switch on. Codes not listed here are `http.<status>`
+(for example `http.404`), and `request.validation_failed` lists the offending fields in `errors`.
+
+| Code | HTTP | Meaning |
+|---|---|---|
+| `dataset.file_not_found` | 404 | That dataset file does not exist. |
+| `dataset.folder_not_found` | 404 | That dataset folder does not exist. |
+| `dataset.not_found` | 404 | The job has no dataset (yet). |
+| `dispatch.unavailable` | 503 | Work queues are not configured. |
+| `file.too_large` | 413 | The file is too large to preview. |
+| `file.unsupported_type` | 415 | That kind of file cannot be previewed. |
+| `job.not_found` | 404 | The job does not exist or is not yours. |
+| `job.running` | 409 | The job is running; stop it first. |
+| `job.training_active` | 409 | A training run is still using the job. |
+| `limit.reached` | 429 | You are over a rate or concurrency limit. |
+| `object.not_found` | 404 | An object in the request is not part of the job. |
+| `precondition.failed` | 412 | The resource changed since you read it; reload and retry. |
+| `precondition.required` | 428 | Send If-Match with the ETag you last read. |
+| `quality.issue_not_found` | 404 | A flagged frame in the request does not exist. |
+| `reanchor.not_found` | 404 | The re-anchor operation is unknown for this job. |
+| `request.invalid_cursor` | 400 | The page cursor is not valid. |
+| `request.invalid_include` | 400 | An include value is not recognised. |
+| `run.already_running` | 409 | A run of this kind is already in progress. |
+| `run.no_objects` | 422 | Tracking needs at least one object. |
+| `run.no_video` | 422 | Tracking needs a video. |
+| `run.not_found` | 404 | The run does not exist or is not yours. |
+| `run.queue_failed` | 502 | The run could not be queued. |
+| `storage.unavailable` | 503 | Storage is temporarily unavailable. |
+| `video.not_found` | 404 | The job has no video. |

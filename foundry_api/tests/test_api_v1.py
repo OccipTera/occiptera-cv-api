@@ -58,7 +58,7 @@ def test_errors_are_problem_json_with_trace_id(env):
     assert res.status_code == 404
     assert res.headers["content-type"].startswith("application/problem+json")
     body = res.json()
-    assert body["status"] == 404 and body["code"] == "http.404" and body["traceId"]
+    assert body["status"] == 404 and body["code"] == "job.not_found" and body["traceId"]
     assert isinstance(body["detail"], str)
 
 
@@ -227,3 +227,40 @@ def test_another_users_annotations_are_404(env):
     client, container = env
     _seed(container, "job-other", USER_ID_BASE + 9)
     assert client.get("/api/v1/jobs/job-other/annotations").status_code == 404
+
+
+def test_workflow_in_the_workspace_follows_the_jobs_real_state(env):
+    client, container = env
+    url = f"/api/v1/jobs/{JOB}"
+
+    def workflow():
+        return client.get(url, params={"include": "workflow"}).json()["workflow"]
+
+    # The seeded job has a video and a finished run but no objects yet.
+    first = workflow()
+    assert first["steps"]["annotate"] == "available" and first["steps"]["track"] == "locked"
+
+    # Adding objects completes annotate; the job is already COMPLETED so tracking shows done.
+    put_annotations(client, {"objects": [_obj(1)]})
+    after = workflow()
+    assert after["steps"]["annotate"] == "done" and after["steps"]["track"] == "done"
+    assert after["steps"]["review"] == "available" and after["unlockedUpTo"] == "review"
+
+    # A flagged frame the reviewer has not dealt with holds the review back.
+    container.services["quality"]  # the service exists in the container
+    import asyncio
+
+    asyncio.run(container.services["quality"].persist_reannotation(
+        JOB, {"flagged": 1}, [{"frameId": "000001", "fileName": "000001.jpg", "errors": ["tiny"], "warnings": [], "status": "pending"}],
+    ))
+    flagged = workflow()
+    assert flagged["steps"]["fix"] == "attention" and flagged["steps"]["review"] == "locked"
+
+    # Once it is dealt with, review opens again; completing the review opens training.
+    asyncio.run(container.services["quality"].persist_reannotation(
+        JOB, {"flagged": 1}, [{"frameId": "000001", "fileName": "000001.jpg", "errors": ["tiny"], "warnings": [], "status": "ignored"}],
+    ))
+    assert workflow()["steps"]["review"] == "available"
+    client.post(f"/api/v1/jobs/{JOB}/review/completion", json={"framesReviewed": 1, "totalFrames": 1})
+    done = workflow()
+    assert done["steps"]["review"] == "done" and done["steps"]["train"] == "available"

@@ -17,6 +17,7 @@ from pydantic import BaseModel
 
 from foundry_api.background import spawn
 from foundry_api.media_links import media_links
+from foundry_api.application.annotations import mark_modified_if_completed
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from foundry_api.dispatch.service import RunConflict, RunLimitReached
 from foundry_api.config.tunables import get_tunables
@@ -864,14 +865,9 @@ def _reanchor_from_payload(item: dict[str, Any]):
 
 
 async def _mark_modified_if_completed(job, job_id: str, request: Request) -> None:
-    """Any object/box change on a COMPLETED job sets ``modified`` and
-    invalidates the tracking step onward (moved from PUT /jobs/{id})."""
-    if job.status != TrackingJobStatus.COMPLETED:
-        return
-    job_service = get_job_service(request)
-    job.modified = True
-    await job_service.persist(job)
-    await job_service.invalidate_steps_from(job_id, "tracking")
+    """Any object/box change on a COMPLETED job sets ``modified`` and invalidates the
+    tracking step onward."""
+    await mark_modified_if_completed(job, get_job_service(request))
 
 
 @router.get("/tracking/jobs/{job_id}/media-url")

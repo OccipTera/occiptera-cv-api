@@ -9,13 +9,13 @@ place in line while it waits. Needs durable dispatch (``DISPATCH_MODE=queue``).
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import Field
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.application.tracking_runs import StartRefused, start_tracking_run
 from foundry_api.auth.access import require_job_access
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import (
@@ -27,11 +27,10 @@ from foundry_api.dependencies import (
 )
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord
-from foundry_api.dispatch.service import RunLimitReached, RunNotFound, RunService
+from foundry_api.dispatch.service import RunNotFound, RunService
 from foundry_api.dispatch.state_machine import TERMINAL
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from foundry_api.models import User
-from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 
 router = APIRouter(prefix="/api/v1/jobs/{job_id}/tracking-runs", tags=["Tracking runs"], dependencies=[Depends(require_job_access)])
 
@@ -107,37 +106,24 @@ async def start_run(
     fp = fingerprint({"jobId": job_id, **body.model_dump()})
 
     async def start() -> RunRecord:
-        job_service = get_job_service(request)
-        job = await job_service.get_job(job_id)
-        if job is None:
-            raise HTTPException(status_code=404, detail="Job not found.")
-        if not job.draft and job.status in ACTIVE_JOB_STATUSES:
-            raise HTTPException(status_code=409, detail="This job is already running.")
-        if not job.video_file:
-            raise HTTPException(status_code=422, detail="Upload a video before tracking.")
-        objects = await get_objects_service(request).list(job_id)
-        if not objects:
-            raise HTTPException(status_code=422, detail="Add at least one object to track.")
-        try:
-            await runs.ensure_capacity(user.user_id)
-        except RunLimitReached as exc:
-            raise HTTPException(status_code=429, detail=str(exc)) from exc
-        classes = await get_classes_service(request).list(job_id)
         container = request.app.state.container
-        await job_service.create_job(
-            job_id, video_file=job.video_file,
-            output_dir=f"blob://{container.settings.blob.dataset_container}/{job_id}/",
-            objects=objects, model_id=body.model_id, classes=classes, draft=False, user_id=user.user_id,
-        )
-        # Dispatch happens inline: it only records the run and enqueues a pointer.
-        await get_tracking_service(request).start_tracking(
-            job_id, job.video_file, str(Path(container.settings.upload_dir) / "tracking" / job_id),
-            objects, body.model_id,
-        )
-        started = [r for r in await runs.list_for_job(job_id) if r.kind is JobKind.TRACKING_RUN]
-        if not started:
-            raise HTTPException(status_code=502, detail="The run could not be queued.")
-        return started[-1]
+        try:
+            return await start_tracking_run(
+                job_id, user.user_id, body.model_id,
+                runs=runs,
+                job_service=get_job_service(request),
+                objects_service=get_objects_service(request),
+                classes_service=get_classes_service(request),
+                tracking_service=get_tracking_service(request),
+                dataset_container=container.settings.blob.dataset_container,
+                upload_dir=container.settings.upload_dir,
+            )
+        except StartRefused as exc:
+            status = {
+                StartRefused.NOT_FOUND: 404, StartRefused.RUNNING: 409, StartRefused.NO_VIDEO: 422,
+                StartRefused.NO_OBJECTS: 422, StartRefused.LIMIT: 429, StartRefused.NOT_QUEUED: 502,
+            }[exc.reason]
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
 
     if store is None:
         run = await start()

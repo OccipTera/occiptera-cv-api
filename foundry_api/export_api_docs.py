@@ -50,7 +50,27 @@ def render() -> str:
             summary = (op.get("summary") or "").replace("|", "\\|")
             lines.append(f"| {method} | `{path}` | {summary} | `{op.get('operationId', '')}` |")
         lines.append("")
+    lines += [
+        "## Error codes",
+        "",
+        "Every error body has a `code` you can switch on. Codes not listed here are `http.<status>`",
+        "(for example `http.404`), and `request.validation_failed` lists the offending fields in `errors`.",
+        "",
+        error_codes(),
+        "",
+    ]
     return "\n".join(lines)
+
+
+def error_codes() -> str:
+    from foundry_api.api.problem import CODE_RULES
+
+    seen: dict[str, tuple[int, str]] = {}
+    for status, _phrase, code, meaning in CODE_RULES:
+        seen.setdefault(code, (status, meaning))
+    rows = ["| Code | HTTP | Meaning |", "|---|---|---|"]
+    rows += [f"| `{code}` | {status} | {meaning} |" for code, (status, meaning) in sorted(seen.items())]
+    return "\n".join(rows)
 
 
 def main() -> None:

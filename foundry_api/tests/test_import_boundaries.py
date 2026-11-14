@@ -27,6 +27,8 @@ FORBIDDEN = [
     (("foundry_api.storage", "foundry_api.blob", "foundry_api.cache"), ("foundry_api.services",)),
     # Workers are separate programs: they use shared libraries, never the API's web layer or services.
     (("workers",), ("foundry_api.routes", "foundry_api.api", "foundry_api.main", "foundry_api.services")),
+    # The application layer (commands) knows nothing about HTTP.
+    (("foundry_api.application",), ("foundry_api.api", "foundry_api.routes", "foundry_api.main", "fastapi", "starlette")),
     # The shared auth and logging libraries stand alone.
     (("auth_core", "common_logging"), ("foundry_api", "workers")),
 ]

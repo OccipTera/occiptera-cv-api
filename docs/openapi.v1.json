@@ -265,6 +265,82 @@
         "title": "CreateUpload",
         "type": "object"
       },
+      "DatasetEntry": {
+        "properties": {
+          "childCount": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Childcount"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "sizeBytes": {
+            "title": "Sizebytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "kind",
+          "sizeBytes"
+        ],
+        "title": "DatasetEntry",
+        "type": "object"
+      },
+      "DatasetFilePage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path",
+          "items",
+          "total"
+        ],
+        "title": "DatasetFilePage",
+        "type": "object"
+      },
       "DatasetLinksRequest": {
         "properties": {
           "paths": {
@@ -281,6 +357,37 @@
           "paths"
         ],
         "title": "DatasetLinksRequest",
+        "type": "object"
+      },
+      "DatasetSummary": {
+        "properties": {
+          "entries": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "fileCount": {
+            "title": "Filecount",
+            "type": "integer"
+          },
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "totalBytes": {
+            "title": "Totalbytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "jobId",
+          "fileCount",
+          "totalBytes",
+          "entries"
+        ],
+        "title": "DatasetSummary",
         "type": "object"
       },
       "DeleteResult": {
@@ -1691,6 +1798,33 @@
         ]
       }
     },
+    "/api/v1/datasets": {
+      "get": {
+        "description": "One entry per dataset you own, newest first, for choosing a dataset to train on.",
+        "operationId": "datasets_list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Datasets List",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Your datasets (jobs that have tracking output)",
+        "tags": [
+          "Dataset"
+        ]
+      }
+    },
     "/api/v1/jobs": {
       "get": {
         "description": "Cards for the Home and All-jobs lists, with live progress for running\njobs and the account totals. Pass the returned ``nextCursor`` to continue.",
@@ -1720,12 +1854,14 @@
             }
           },
           {
+            "description": "Page size; capped by JOBS_PAGE_MAX",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 1000,
                   "minimum": 1,
                   "type": "integer"
                 },
@@ -1733,6 +1869,7 @@
                   "type": "null"
                 }
               ],
+              "description": "Page size; capped by JOBS_PAGE_MAX",
               "title": "Limit"
             }
           },
@@ -2131,6 +2268,48 @@
         ]
       }
     },
+    "/api/v1/jobs/{job_id}/dataset": {
+      "get": {
+        "operationId": "dataset_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What the job's dataset contains",
+        "tags": [
+          "Dataset"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}/dataset-links": {
       "post": {
         "description": "Short-lived read links for dataset files (previews, masks, labels...), so\nimages load straight from storage without a bearer header. A path that is not\na previewable dataset file gets ``null``.",
@@ -2196,6 +2375,147 @@
         "tags": [
           "Datasets",
           "Datasets"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/dataset/files": {
+      "get": {
+        "operationId": "dataset_listFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A folder such as 'masks'; empty for the top level",
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "A folder such as 'masks'; empty for the top level",
+              "maxLength": 300,
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetFilePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List one folder of the dataset",
+        "tags": [
+          "Dataset"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/dataset/files/content": {
+      "get": {
+        "description": "The file's bytes with its real content type and a safe download name. Large\nfiles and unsupported types are refused; use a signed link\n(``POST .../dataset-links``) for images shown on a page.",
+        "operationId": "dataset_getFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "maxLength": 300,
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "413": {
+            "description": "The file is too large to preview."
+          },
+          "415": {
+            "description": "That kind of file cannot be previewed."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read one small dataset file (image, text, JSON or XML)",
+        "tags": [
+          "Dataset"
         ]
       }
     },
@@ -3150,6 +3470,45 @@
         "summary": "Start training on a job's dataset",
         "tags": [
           "Training runs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/video": {
+      "delete": {
+        "description": "Deletes the stored video, its thumbnail and its record, and clears it from the\njob. Refused while the job is queued or running.",
+        "operationId": "video_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The job is running."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove the job's video",
+        "tags": [
+          "Dataset"
         ]
       }
     },
