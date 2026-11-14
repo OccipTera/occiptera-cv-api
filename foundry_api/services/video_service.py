@@ -269,10 +269,13 @@ class VideoService:
         # Write-through invalidation (plan §5.3) — TTL is the backstop.
         await self._c.cache.delete(self.video_list_cache_key())
         try:
+            # The browser writes into the staging container, never the canonical
+            # one: the file is copied over only after its size is checked, so
+            # the upload link cannot be used to change a video after validation.
             upload_url = await asyncio.to_thread(
                 self._blob.generate_upload_sas,
-                self._video_container,
-                keys.video_key(job_id, video_file),
+                get_tunables().uploads_staging_container,
+                f"{job_id}/{video_file}",
             )
         except BlobStorageError:
             await asyncio.to_thread(self._c.video_repo.delete, video_file)
@@ -304,6 +307,23 @@ class VideoService:
             raise KeyError("video")
 
         blob_key = keys.video_key(job_id, vid)
+        # Copy out of the staging container first (the link only reaches staging),
+        # then everything below checks bytes nobody can write to any more.
+        staging_container = get_tunables().uploads_staging_container
+        staging_key = f"{job_id}/{vid}"
+        staged_size = await asyncio.to_thread(self._blob.get_size, staging_container, staging_key)
+        if staged_size is not None:
+            expected = int(entity.get("sizeBytes") or 0)
+            if staged_size != expected or (size_bytes is not None and staged_size != size_bytes):
+                await asyncio.to_thread(self._blob.delete, staging_container, staging_key)
+                await asyncio.to_thread(self._c.video_repo.delete, vid)
+                raise ValueError(
+                    f"uploaded size {staged_size} does not match expected size {expected}"
+                )
+            await asyncio.to_thread(
+                self._blob.copy, staging_container, staging_key, self._video_container, blob_key
+            )
+            await asyncio.to_thread(self._blob.delete, staging_container, staging_key)
         blob_size = await asyncio.to_thread(self._blob.get_size, self._video_container, blob_key)
         if blob_size is None:
             # The browser PUT never landed — drop the uploading row.

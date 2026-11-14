@@ -333,3 +333,51 @@ def test_completed_reupload_moves_old_video_to_removed(client, monkeypatch):
         keys.removed_video_key(job_id, old_file),
     ) is not None
     assert container.video_repo.get(new_id)["status"] == "ready"
+
+
+def test_upload_link_reaches_staging_only_and_complete_copies_out(client, monkeypatch):
+    """S10: the link the browser holds can only write the staging blob. The
+    canonical video appears only after the size check, so it cannot be swapped."""
+    test_client, container, _ = client
+    from foundry_api.blob import keys
+    from foundry_api.config.tunables import get_tunables
+
+    staging = get_tunables().uploads_staging_container
+    _blob(container).ensure_containers([staging])
+    job_id = _allocate_job(test_client)
+    session = test_client.post(
+        "/frames/upload-session", json={"filename": "clip.mp4", "sizeBytes": 11, "jobId": job_id}
+    ).json()
+    video_id = session["videoId"]
+    canonical = (container.settings.blob.video_container, keys.video_key(job_id, video_id))
+
+    _blob(container).upload_bytes(b"video-bytes", staging, f"{job_id}/{video_id}")
+    assert not _blob(container).exists(*canonical)   # nothing canonical until completion
+
+    import foundry_api.services.video_service as vs
+
+    monkeypatch.setattr(vs, "_read_video_metadata", lambda _p: {"width": 8, "height": 8, "fps": 25.0, "frame_count": 3})
+    monkeypatch.setattr(vs, "_extract_first_frame_jpeg", lambda _p: b"")
+    res = test_client.post(f"/frames/upload/{video_id}/complete")
+    assert res.status_code == 200
+    assert _blob(container).download_bytes(*canonical) == b"video-bytes"
+    assert not _blob(container).exists(staging, f"{job_id}/{video_id}")  # staging copy is gone
+
+
+def test_a_wrong_size_in_staging_is_refused_and_cleaned_up(client):
+    test_client, container, _ = client
+    from foundry_api.blob import keys
+    from foundry_api.config.tunables import get_tunables
+
+    staging = get_tunables().uploads_staging_container
+    _blob(container).ensure_containers([staging])
+    job_id = _allocate_job(test_client)
+    session = test_client.post(
+        "/frames/upload-session", json={"filename": "clip.mp4", "sizeBytes": 11, "jobId": job_id}
+    ).json()
+    video_id = session["videoId"]
+    _blob(container).upload_bytes(b"short", staging, f"{job_id}/{video_id}")
+    res = test_client.post(f"/frames/upload/{video_id}/complete")
+    assert res.status_code in (400, 409, 422)
+    assert not _blob(container).exists(staging, f"{job_id}/{video_id}")
+    assert not _blob(container).exists(container.settings.blob.video_container, keys.video_key(job_id, video_id))

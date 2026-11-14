@@ -1846,3 +1846,24 @@ def test_v1_reanchor_start_and_status(env):
     # An operation id is only valid under its own job.
     assert client.get(f"/api/v1/jobs/other/reanchors/{op}").status_code == 404
     assert client.post("/api/v1/jobs/job-v1/reanchors", json={**body, "extra": 1}).status_code == 422
+
+
+def test_quality_check_and_exclusions_never_delete_dataset_files(env):
+    """D1: a quality check, and excluding a flagged frame, leave every mask and
+    label in blob storage; exclusions are metadata applied at export time."""
+    client, container, upload_root, _ = env
+    dataset_dir = _seed_completed_job(container, "job-d1", upload_root, OBJECTS)
+    frame_id = _flag_frame(client, "job-d1", dataset_dir, frame=1)
+
+    def stored():
+        names = container.blob_client.list_blobs(container.settings.blob.dataset_container, "job-d1/")
+        return sorted(b["name"] for b in names if "/masks/" in b["name"] or "/labels/" in b["name"])
+
+    before = stored()
+    assert before
+    resp = client.post(
+        f"/quality-check/issues/{frame_id}/action", json={"jobId": "job-d1", "action": "ignored"}
+    )
+    assert resp.status_code == 200, resp.text
+    client.post("/quality-check/run", json={"jobId": "job-d1"})
+    assert stored() == before
