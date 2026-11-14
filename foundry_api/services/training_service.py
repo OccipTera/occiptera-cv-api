@@ -16,17 +16,12 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
 
 from foundry_api.config.container import Container
-from foundry_api.background import spawn
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.catalog import load_catalog
 from foundry_api.errors import TRAINING_FAILED
-from foundry_api.exclusions import load_exclusions
-from foundry_api.overrides import load_box_overrides
-from foundry_api.services import training_prep
 from foundry_api.blob import keys
 from foundry_api.storage import entities
 
@@ -303,23 +298,28 @@ class TrainingService:
     async def start_training(
         self, job_id: str, model_id: str, epochs: int, batch_size: int, image_size: int
     ) -> str:
+        """Record the run and queue it. The training worker prepares the dataset
+        (labels with review overrides applied, images cut from the source video)."""
         if model_id not in ALLOWED_MODELS:
             raise ValueError(f"modelId must be one of {', '.join(ALLOWED_MODELS)}")
         job = await self._jobs.get_job(job_id)
         if job is None:
             raise KeyError("job")
-        dataset_dir = self._dataset.dataset_dir_for(job_id)
-        if dataset_dir is None:
+        has_dataset = await asyncio.to_thread(
+            self._c.blob_client.list_blobs, self._c.settings.blob.dataset_container, keys.dataset_prefix(job_id)
+        )
+        if not has_dataset:
             raise KeyError("dataset")
-
-        effective_labels = await asyncio.to_thread(self._count_effective_labels, dataset_dir)
-        if effective_labels == 0:
-            raise ValueError("empty-dataset")
+        runs = self._c.services.get("runs")
+        if runs is None:
+            raise RuntimeError("Work dispatch is not configured")
+        try:
+            source_video = await self._source_video_ref(job_id, job)
+        except RuntimeError as exc:
+            raise ValueError(str(exc)) from exc
 
         run_id = f"train-{uuid.uuid4().hex}"
-        data_dir = self._export_dest_dir(run_id)
-        data_dir.mkdir(parents=True, exist_ok=True)
-
+        training_container = self._c.settings.blob.training_container
         await self._update_run(
             run_id,
             status="PREPARING",
@@ -328,9 +328,26 @@ class TrainingService:
             modelId=model_id,
             startedAt=_now_iso(),
         )
-        spawn(
-            self._run_training_job(run_id, job_id, model_id, epochs, batch_size, image_size),
-            name=f"training-{run_id}",
+        await self.publish_log(run_id, f"Queued DETECT training run with base model '{model_id}' "
+                                       f"({epochs} epochs, batch {batch_size}).")
+        await runs.start_run(
+            job_id, JobKind.TRAINING_RUN, job.user_id or 0,
+            {
+                "run_id": run_id,
+                "tenant_id": str(job.user_id) if job.user_id else None,
+                "dataset_job_id": job_id,
+                "dataset_container": self._c.settings.blob.dataset_container,
+                "data_container": training_container,
+                "artifact_container": training_container,
+                "artifact_key": keys.training_key(run_id, "models/best.pt"),
+                "source_video": source_video,
+                "modelId": model_id,
+                "task": "detect",
+                "epochs": epochs,
+                "batchSize": batch_size,
+                "imgsz": image_size,
+            },
+            attempt_id=run_id,
         )
         return run_id
 
@@ -358,30 +375,6 @@ class TrainingService:
 
     # -- paths / helpers ----------------------------------------------------
 
-    def _upload_root(self) -> Path:
-        return Path(self._c.settings.upload_dir)
-
-    def _export_dest_dir(self, run_id: str) -> Path:
-        return self._upload_root() / "training" / run_id / "data"
-
-    def _count_effective_labels(self, dataset_dir: Path) -> int:
-        """Frames that will actually be trained on (overrides + exclusions
-        applied) — same rules as ``training_prep.copy_dataset_labels``."""
-        labels_dir = dataset_dir / "labels"
-        if not labels_dir.is_dir():
-            return 0
-        overrides = load_box_overrides(dataset_dir)
-        exclusions = load_exclusions(dataset_dir)
-        width, height = training_prep.preview_size(dataset_dir)
-        return sum(
-            1
-            for label_file in labels_dir.glob("*.txt")
-            if training_prep.effective_label_text(
-                dataset_dir, label_file, overrides, exclusions, width, height
-            )
-            is not None
-        )
-
     async def _finalize_completed(
         self, run_id: str, job_id: str, model_path: str | None, metrics: Any
     ) -> None:
@@ -394,8 +387,6 @@ class TrainingService:
         except Exception:  # noqa: BLE001
             logger.exception("Failed to record train step for run %s", run_id)
         await self._persist_run(run_id)
-        await self.publish_log(run_id, "Deleting dataset to free space.", "info")
-        self._delete_export_dir(run_id)
         await self.publish_log(
             run_id,
             "Training complete \u2014 the best model is ready to download.",
@@ -408,8 +399,6 @@ class TrainingService:
 
     async def _finalize_failed(self, run_id: str, safe_error: str) -> None:
         await self._update_run(run_id, status="FAILED", percent=0.0, error=safe_error)
-        await self.publish_log(run_id, "Deleting dataset to free space.", "info")
-        self._delete_export_dir(run_id)
         await self.publish_log(
             run_id, safe_error, "error", done=True, status="failed", modelPath=None, error=safe_error,
         )
@@ -427,6 +416,8 @@ class TrainingService:
         if run.attempt_id not in self._runs:
             return
         patch_values: dict[str, Any] = {"percent": run.progress}
+        if run.stage == "training" and self._runs[run.attempt_id].get("status") == "PREPARING":
+            patch_values["status"] = "TRAINING"
         metrics = run.result.get("metrics")
         if isinstance(metrics, list):
             patch_values["metrics"] = metrics
@@ -447,18 +438,7 @@ class TrainingService:
 
     async def _finish_cancelled_run(self, run_id: str, message: str = "Training stopped by user.") -> None:
         await self._update_run(run_id, status="CANCELLED", error=message)
-        await self.publish_log(run_id, "Deleting dataset to free space.", "info")
-        self._delete_export_dir(run_id)
         await self.publish_log(run_id, message, "warning", done=True, status="cancelled", modelPath=None, error=message)
-
-    def _delete_export_dir(self, run_id: str) -> None:
-        data_dir = self._export_dest_dir(run_id)
-        try:
-            if data_dir.is_dir():
-                import shutil
-                shutil.rmtree(data_dir, ignore_errors=True)
-        except Exception:  # noqa: BLE001
-            logger.exception("Failed to delete export dir for run %s", run_id)
 
     async def has_active_run(self, job_id: str) -> bool:
         """True when any non-terminal training run belongs to ``job_id``."""
@@ -487,7 +467,6 @@ class TrainingService:
                 except Exception:  # noqa: BLE001 - reported, never blocks the delete
                     logger.warning("Failed to delete training artifacts for run %s", run_id, exc_info=True)
                     orphaned.append(f"{container}/{keys.training_prefix(run_id)}")
-            await asyncio.to_thread(self._delete_export_dir, run_id)
             await asyncio.to_thread(self._c.training_repo.delete_run, run_id)
             self._runs.pop(run_id, None)
         return orphaned
@@ -516,141 +495,6 @@ class TrainingService:
 
     def _run_cancel_requested(self, run_id: str) -> bool:
         return self._runs.get(run_id, {}).get("status") in {"CANCELLING", "CANCELLED"}
-
-    async def _run_training_job(
-        self,
-        run_id: str,
-        job_id: str,
-        model_id: str,
-        epochs: int,
-        batch_size: int,
-        image_size: int,
-    ) -> None:
-        """Background task: prepare the local dataset, dispatch to the GPU worker, stream."""
-
-        data_dir = self._export_dest_dir(run_id)
-        try:
-            await self._update_run(run_id, status="PREPARING", percent=0.0)
-            await self.publish_log(run_id, f"Preparing local dataset for job {job_id}…")
-
-            dataset_dir = self._dataset.dataset_dir_for(job_id)
-            if dataset_dir is None:
-                raise RuntimeError(f"Job {job_id} has no dataset to train on")
-
-            job = self._jobs.get_live(job_id)
-            # The training worker downloads the video and rebuilds the images;
-            # the API only checks it exists and records which version to use.
-            source_video = await self._source_video_ref(job_id, job)
-
-            PREP_LABELS_PERCENT = 5.0
-            PREP_EXTRACT_END_PERCENT = 95.0
-
-            async def set_preparing_percent(fraction: float) -> None:
-                percent = round(min(1.0, max(0.0, fraction)) * PREP_EXTRACT_END_PERCENT, 2)
-                await self._update_run(run_id, percent=percent, persist=False)
-                await self.publish_log(run_id, "", progress_only=True)
-
-            data_dir.mkdir(parents=True, exist_ok=True)
-            label_count, kept_frames = await asyncio.to_thread(
-                training_prep.copy_dataset_labels, dataset_dir, data_dir
-            )
-            if label_count == 0:
-                raise RuntimeError(
-                    "The dataset has no usable labels after review overrides — "
-                    "every annotated frame was excluded or had all of its objects "
-                    "deleted. Restore frames in Review before training."
-                )
-            await self.publish_log(
-                run_id, f"Copied {label_count} YOLO label files (review overrides applied)."
-            )
-            await set_preparing_percent(PREP_LABELS_PERCENT / 100.0)
-            await asyncio.to_thread(
-                training_prep.write_training_data_yaml, data_dir, dataset_dir
-            )
-            await self.publish_log(run_id, "Wrote data.yaml for the local dataset.")
-
-            if self._run_cancel_requested(run_id):
-                await self._finish_cancelled_run(run_id)
-                return
-
-            await self.publish_log(
-                run_id,
-                f"Prepared {label_count} labelled frames; the training worker will rebuild the "
-                "images from the source video and create the train/validation split.",
-            )
-
-            data_size = await asyncio.to_thread(
-                lambda: sum(f.stat().st_size for f in data_dir.rglob("*") if f.is_file())
-            )
-            await self.publish_log(run_id, f"Dataset prepared ({data_size / (1024 * 1024):.1f} MB).")
-            if self._c.staging is None:
-                raise RuntimeError("Blob staging is not configured")
-            training_container = self._c.settings.blob.training_container
-            training_prefix = keys.training_key(run_id, "input/")
-            await asyncio.to_thread(
-                self._c.staging.publish_directory,
-                training_container,
-                training_prefix,
-                data_dir,
-            )
-            await self.publish_log(
-                run_id,
-                f"Published prepared dataset to Blob Storage ({training_container}/{training_prefix}).",
-            )
-            self._delete_export_dir(run_id)
-
-            if self._run_cancel_requested(run_id):
-                await self._finish_cancelled_run(run_id)
-                return
-            # Owning user of the parent job (plan §3.1); the training worker
-            # stamps it on its NATS events. One lookup per run (not per tick).
-            job = await self._jobs.get_job(job_id)
-            request_payload = {
-                "run_id": run_id,
-                "tenant_id": str(job.user_id) if (job is not None and job.user_id) else None,
-                "data_container": training_container,
-                "data_prefix": training_prefix,
-                "artifact_container": training_container,
-                "artifact_key": keys.training_key(run_id, "models/best.pt"),
-                "modelId": model_id,
-                "task": "detect",
-                "epochs": epochs,
-                "batchSize": batch_size,
-                "imgsz": image_size,
-            }
-            request_payload["source_video"] = source_video
-            runs = self._c.services.get("runs")
-            if runs is None:
-                raise RuntimeError("Work dispatch is not configured")
-            # Durable dispatch (plan 03): enqueue and return. Progress, completion
-            # and failure arrive via the run listener.
-            await self._update_run(run_id, status="TRAINING", percent=0.0)
-            await self.publish_log(
-                run_id,
-                f"Queued DETECT training run with base model '{model_id}' "
-                f"({epochs} epochs, batch {batch_size}).",
-            )
-            await runs.start_run(
-                job_id, JobKind.TRAINING_RUN, job.user_id if job is not None else 0,
-                request_payload, attempt_id=run_id,
-            )
-        except Exception:  # noqa: BLE001
-            if self._run_cancel_requested(run_id):
-                logger.info("Training run %s cancelled while processing", run_id)
-                await self._finish_cancelled_run(run_id)
-                return
-            logger.exception("Training run %s failed", run_id)
-            await self._update_run(run_id, status="FAILED", percent=0.0, error=TRAINING_FAILED)
-            self._delete_export_dir(run_id)
-            await self.publish_log(
-                run_id,
-                TRAINING_FAILED,
-                "error",
-                done=True,
-                status="failed",
-                modelPath=None,
-                error=TRAINING_FAILED,
-            )
 
 
 __all__ = ["TrainingService"]

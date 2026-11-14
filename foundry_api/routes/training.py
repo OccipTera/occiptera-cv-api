@@ -131,15 +131,6 @@ async def start_training(
             payload.jobId, payload.modelId, payload.epochs, payload.batchSize, payload.imageSize
         )
     except ValueError as exc:
-        if str(exc) == "empty-dataset":
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Job {payload.jobId} has no usable labels after review "
-                    "overrides — every annotated frame was excluded or had all of "
-                    "its objects deleted. Restore frames in Review before training."
-                ),
-            )
         raise HTTPException(status_code=400, detail=str(exc))
     except KeyError as exc:
         if str(exc) == "dataset":

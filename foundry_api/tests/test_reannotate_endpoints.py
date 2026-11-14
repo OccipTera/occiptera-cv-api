@@ -1320,7 +1320,7 @@ def test_check_does_not_delete_ignored_frame_data(env):
     assert _blob_has(container, "job-mat-ig", "review/exclusions.json")
 
     # ...and training still honours the exclusion.
-    from foundry_api.services import training_prep
+    from foundry_api import training_prep
 
     out = upload_root / "export-ig"
     written, kept = training_prep.copy_dataset_labels(dataset_dir, out)
@@ -1353,7 +1353,7 @@ def test_check_does_not_delete_not_visible_object_data(env):
     assert label.read_text(encoding="utf-8") == original_label  # source untouched
     assert _blob_has(container, "job-mat-nv", f"masks/{frame_id}_obj1.png")
 
-    from foundry_api.services import training_prep
+    from foundry_api import training_prep
 
     out = upload_root / "export-nv"
     _written, kept = training_prep.copy_dataset_labels(dataset_dir, out)

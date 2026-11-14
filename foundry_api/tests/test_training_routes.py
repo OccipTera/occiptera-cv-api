@@ -111,7 +111,7 @@ def env(fake_container, monkeypatch):
     training_service = container.services["training"]
     upload_root = Path(container.settings.upload_dir)
 
-    from foundry_api.services import training_prep
+    from foundry_api import training_prep
 
     calls: dict = {
         "real_materialize_training_images": training_prep.materialize_training_images,
@@ -187,6 +187,14 @@ def _stage_training_input(container, run_id: str, destination: Path) -> Path:
     return destination
 
 
+def _wait_for_history(training_service, run_id, predicate, timeout=10.0):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if predicate(_captured_events(training_service, run_id)):
+            return
+        time.sleep(0.05)
+
+
 def _wait_status(training_service, run_id, timeout=10.0, terminal=("COMPLETED", "FAILED")):
     deadline = time.time() + timeout
     status = {"status": "PREPARING"}
@@ -237,44 +245,6 @@ def test_start_rejects_invalid_training_parameters(env, field, value):
     payload = {"jobId": "job-1", "modelId": "yolov8n", field: value}
     res = client.post("/training/start", json=payload)
     assert res.status_code == 422
-
-
-def test_start_rejects_dataset_whose_labels_are_all_overridden_away(env, tmp_path):
-    """Every object deleted in review -> 400 at start, not a mid-run failure."""
-    client, _, training_service, upload_root, _ = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1", with_overrides=True)
-    dataset_dir = upload_root / "tracking" / "job-1"
-    # Extend the overrides so BOTH frames lose every object.
-    (dataset_dir / "review" / "box_overrides.json").write_text(json.dumps({
-        "000000": {"1": None, "2": None},
-        "000001": {"1": None},
-    }), encoding="utf-8")
-    client.app.state.container.staging.publish_directory(
-        client.app.state.container.settings.blob.dataset_container,
-        "job-1/",
-        dataset_dir,
-    )
-    _seed_job(env[0].app.state.container, upload_root, "job-1", video)
-
-    assert training_service._count_effective_labels(dataset_dir) == 0
-
-    res = client.post("/training/start", json={"jobId": "job-1", "modelId": "yolov8n"})
-    assert res.status_code == 400
-    assert "no usable labels" in res.json()["detail"]
-    # No run was created.
-    assert training_service._runs == {}
-
-
-def test_count_effective_labels_counts_surviving_frames(env, tmp_path):
-    client, _, training_service, upload_root, _ = env
-    video = tmp_path / "v.mp4"
-    video.write_bytes(b"fake video")
-    _make_dataset(client.app.state.container, upload_root, "job-1", with_overrides=True)
-    dataset_dir = upload_root / "tracking" / "job-1"
-    # Frame 0 keeps obj1 (obj2 deleted), frame 1 is untouched -> 2 effective.
-    assert training_service._count_effective_labels(dataset_dir) == 2
 
 
 # ---------------------------------------------------------------------------
@@ -389,10 +359,10 @@ def _seed(env, tmp_path, with_overrides=False):
 
 
 @pytest.mark.parametrize("model_id", ["yolov8n", "yolo26n"])
-def test_start_dispatches_and_completes_with_cleanup(env, model_id, tmp_path):
+def test_start_dispatches_and_completes(env, model_id, tmp_path):
     import asyncio
 
-    _, _, training_service, upload_root, _ = env
+    _, _, training_service, _, _ = env
     client, container, runs = _seed(env, tmp_path)
 
     res = client.post(
@@ -411,22 +381,18 @@ def test_start_dispatches_and_completes_with_cleanup(env, model_id, tmp_path):
     assert payload["imgsz"] == 960
     assert payload["run_id"] == run_id
     assert payload["task"] == "detect"
-    # The worker rebuilds the images from this exact video version; the API never decodes it.
+    # The worker prepares everything from the job's dataset and this exact video version.
+    assert payload["dataset_job_id"] == "job-1"
     assert payload["source_video"]["key"].endswith("v.mp4")
     assert payload["source_video"]["etag"]
-
-    # The prepared labels are published to Blob, not retained locally.
-    data_dir = _stage_training_input(container, run_id, tmp_path / "prepared-data")
-    assert (data_dir / "data.yaml").is_file()
-    dataset_config = yaml.safe_load((data_dir / "data.yaml").read_text())
-    assert dataset_config["nc"] == 2
-    assert dataset_config["names"] == {0: "cord", 1: "clip"}
-    assert sorted(p.name for p in (data_dir / "labels").rglob("*.txt")) == ["000000.txt", "000001.txt"]
-    assert not list((data_dir / "images").rglob("*.jpg"))
-
-    # The worker finishes successfully.
+    # The API prepares and uploads nothing.
     from foundry_api.blob import keys
 
+    assert not container.blob_client.list_blobs(
+        container.settings.blob.training_container, keys.training_key(run_id, "input/")
+    )
+
+    # The worker finishes successfully.
     model_path = f"blob://{container.settings.blob.training_container}/{keys.training_key(run_id, 'models/best.pt')}"
     _worker_claim(runs, run_id)
     _worker_complete(runs, run_id, model_path)
@@ -436,51 +402,19 @@ def test_start_dispatches_and_completes_with_cleanup(env, model_id, tmp_path):
     assert status["modelPath"] == model_path
     sequences = [entry["sequence"] for entry in _captured_events(training_service, run_id)]
     assert sequences == list(range(1, len(sequences) + 1))
-    # Prepared input is only retained in Blob; API scratch is removed.
-    assert not (upload_root / "training" / run_id / "data").exists(), "export dir was not cleaned up"
 
 
-def test_preparing_phase_reports_progress_and_phase_lines(env, tmp_path):
-    """PREPARING must advance the percent bar and log each phase, so the
-    client is not stuck at 0% before the GPU worker starts."""
+def test_a_started_run_is_preparing_until_the_worker_reports_training(env, tmp_path):
     _, _, training_service, _, _ = env
     client, _, runs = _seed(env, tmp_path)
 
     run_id = _start_run_and_wait_for_request(client, runs)
 
+    assert training_service._runs[run_id]["status"] == "PREPARING"
     messages = [e.get("message", "") for e in _captured_events(training_service, run_id)]
-    assert any("Copied 2 YOLO label files" in m for m in messages)
-    assert any("Prepared 2 labelled frames" in m for m in messages)
-    assert any("Dataset prepared" in m for m in messages)
     assert any("Queued DETECT training run" in m for m in messages)
-    # The bar advanced during PREPARING (a progress-only tick carrying a
-    # non-zero percent was published before the TRAINING reset).
-    preparing_percents = [
-        e.get("percent") for e in _captured_events(training_service, run_id)
-        if e.get("percent") and e.get("percent") > 0
-    ]
-    assert preparing_percents, "PREPARING phase never advanced the percent bar"
-
-
-def test_start_applies_box_overrides_to_training_labels(env, tmp_path):
-    """A dataset with box overrides must produce override-adjusted labels in
-    the training data dir (plan D2: training consumes the reviewed boxes)."""
-    client, container, runs = _seed(env, tmp_path, with_overrides=True)
-
-    run_id = _start_run_and_wait_for_request(client, runs)
-
-    data_dir = _stage_training_input(container, run_id, tmp_path / "prepared-data")
-    # Frame 0 had overrides: obj1 moved to (20,30,40,50), obj2 deleted.
-    frame0 = next(iter((data_dir / "labels").rglob("000000.txt")))
-    lines = [line for line in frame0.read_text().splitlines() if line.strip()]
-    assert len(lines) == 1, "obj2 was deleted on frame 0"
-    parts = lines[0].split()
-    assert parts[0] == "0"
-    # (20,30,40,50) in 320x240 -> cx=(20+60)/2/320=0.125, cy=(30+80)/2/240=0.229167
-    assert parts[1:5] == ["0.125000", "0.229167", "0.125000", "0.208333"]
-    # Frame 1 had no overrides -> copied verbatim.
-    frame1 = next(iter((data_dir / "labels").rglob("000001.txt")))
-    assert frame1.read_text() == "0 0.078125 0.166667 0.093750 0.166667"
+    _worker_claim(runs, run_id)  # the worker has finished preparing and starts training
+    assert training_service._runs[run_id]["status"] == "TRAINING"
 
 
 def test_a_failed_run_is_reported_and_cleans_up(env, tmp_path):
@@ -521,8 +455,10 @@ def test_stop_training_cancels_the_run_and_cleans_up(env, tmp_path):
     status = _wait_status(training_service, run_id, terminal=("COMPLETED", "FAILED", "CANCELLED"))
 
     assert status["status"] == "CANCELLED"
-    assert not (upload_root / "training" / run_id / "data").exists()
-    assert any(entry.get("status") == "CANCELLED" for entry in _captured_events(training_service, run_id))
+    # The final event is published right after the status changes.
+    cancelled = lambda history: any(str(e.get("status", "")).lower() == "cancelled" for e in history)  # noqa: E731
+    _wait_for_history(training_service, run_id, cancelled)
+    assert cancelled(_captured_events(training_service, run_id))
 
 
 def test_worker_progress_updates_the_run_percent(env, tmp_path):
@@ -542,10 +478,10 @@ def test_stream_payload_carries_run_status(env, tmp_path):
     _, _, training_service, _, _ = env
     client, _, runs = _seed(env, tmp_path)
     run_id = _start_run_and_wait_for_request(client, runs)
+    _worker_claim(runs, run_id)
+    _worker_progress(runs, run_id, 10.0)
 
-    history = _captured_events(training_service, run_id)
-    assert history, "no log history published"
-    statuses = {e.get("status") for e in history}
+    statuses = {e.get("status") for e in _captured_events(training_service, run_id)}
     assert "PREPARING" in statuses, "PREPARING-phase payloads lost their stage"
     assert "TRAINING" in statuses, "TRAINING-phase payloads lost their stage"
 
@@ -681,7 +617,7 @@ def test_materialize_training_images_from_source_video(env, tmp_path, monkeypatc
 
 
 def test_ensure_train_val_split_adds_required_validation_split(env, tmp_path):
-    from foundry_api.services import training_prep
+    from foundry_api import training_prep
 
     data_dir = tmp_path / "dataset"
     labels_dir = data_dir / "labels" / "train"
@@ -816,7 +752,7 @@ def test_noncontiguous_class_ids_are_remapped(env, tmp_path):
     """A dataset whose class ids skip 0 (e.g. {1,2,3}) must be remapped to
     contiguous 0..nc-1 in BOTH the copied labels and data.yaml, or the GPU
     worker rejects the dataset."""
-    from foundry_api.services import training_prep
+    from foundry_api import training_prep
 
     _, _, training_service, upload_root, _ = env
     dataset_dir = upload_root / "tracking" / "job-remap"
@@ -872,21 +808,24 @@ def test_restart_marks_unfinished_training_runs_interrupted(fake_container):
     assert statuses == {"r1": "FAILED", "r2": "CANCELLED", "r3": "COMPLETED"}
 
 
-def test_queue_dispatch_hands_the_video_to_the_worker_instead_of_decoding_it(env, tmp_path, monkeypatch):
-    """Plan 07: with queue dispatch the API prepares labels only; the training
-    worker downloads the (version-pinned) video and rebuilds the images."""
+def test_the_api_hands_the_video_and_dataset_to_the_worker_instead_of_preparing_them(env, tmp_path, monkeypatch):
+    """The API checks the inputs exist and records the video version; the training
+    worker downloads, prepares and trains."""
     import asyncio
+
     from foundry_api.blob import keys
-    from foundry_api.services import training_prep
+    from foundry_api import training_prep
 
     client, calls, training_service, upload_root, runs = env
     container = client.app.state.container
 
     def must_not_run(*_a, **_k):
-        raise AssertionError("the API must not decode video")
+        raise AssertionError("the API must not prepare data or decode video")
 
     monkeypatch.setattr(container.staging, "stage_video", must_not_run)
+    monkeypatch.setattr(container.staging, "stage_prefix", must_not_run)
     monkeypatch.setattr(training_prep, "materialize_training_images", must_not_run)
+    monkeypatch.setattr(training_prep, "copy_dataset_labels", must_not_run)
 
     video = tmp_path / "v.mp4"
     video.write_bytes(b"fake video")
@@ -897,13 +836,8 @@ def test_queue_dispatch_hands_the_video_to_the_worker_instead_of_decoding_it(env
     assert res.status_code == 202, res.text
     run_id = res.json()["runId"]
 
-    deadline = time.time() + 10.0
-    queued = []
-    while not queued and time.time() < deadline:
-        queued = [r for r in asyncio.run(runs.list_for_job("job-q")) if r.attempt_id == run_id]
-        time.sleep(0.05)
-    assert queued, "the run was never queued"
-    request = asyncio.run(runs.read_request(queued[0]))
+    queued = _wait_queued(runs, run_id, "job-q")
+    request = asyncio.run(runs.read_request(queued))
     props = container.blob_client.get_properties(
         container.settings.blob.video_container, keys.video_key("job-q", video.name)
     )
@@ -912,10 +846,14 @@ def test_queue_dispatch_hands_the_video_to_the_worker_instead_of_decoding_it(env
         "key": keys.video_key("job-q", video.name),
         "etag": props["etag"],
     }
-    # Labels were published; no images were built on the API side.
-    published = container.blob_client.list_blobs(
-        container.settings.blob.training_container, keys.training_key(run_id, "input/")
-    )
-    names = [b["name"] for b in published]
-    assert any(n.endswith("/labels/000000.txt") or "/labels/" in n for n in names)
-    assert not any("/images/" in n for n in names)
+    assert request["dataset_job_id"] == "job-q"
+
+
+def test_a_job_whose_source_video_is_gone_is_refused_up_front(env, tmp_path):
+    client, container, runs = _seed(env, tmp_path)
+    from foundry_api.blob import keys
+
+    container.blob_client.delete_prefix(container.settings.blob.video_container, keys.video_key("job-1", "v.mp4"))
+    res = client.post("/training/start", json={"jobId": "job-1", "modelId": "yolov8n"})
+    assert res.status_code == 400
+    assert "source video" in res.json()["detail"]
