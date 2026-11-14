@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.models import TrackingJob, TrackingJobStatus
+from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 FIXTURES = Path(__file__).resolve().parents[3] / "web" / "src" / "test" / "fixtures"
@@ -71,3 +71,45 @@ def test_not_found_problem(api):
     body = res.json()
     body["traceId"] = "trace-id"  # varies per request
     _check("problem-not-found.json", body)
+
+
+OBJECT = {
+    "object_id": 1, "class_id": 0, "class_name": "car", "start_frame": 12,
+    "initial_bbox": {"x1": 10, "y1": 20, "x2": 110, "y2": 90},
+    "reanchors": [{"frame": 40, "bbox": {"x1": 30, "y1": 25, "x2": 140, "y2": 100}}],
+}
+
+
+def _seed_annotations(c):
+    c.object_repo.upsert(entities.object_to_entity("1001", ObjectTrack.from_dict(OBJECT)))
+    c.class_repo.upsert(entities.class_to_entity("1001", {"id": "0", "name": "car", "color": "#ef4444"}))
+
+
+def test_annotated_workspace(api, fake_container):
+    _seed_annotations(fake_container)
+    res = api.get("/api/v1/jobs/1001", params={"include": "classes,objects,workflow"})
+    assert res.status_code == 200
+    body = res.json()
+    assert res.headers.get("etag")
+    _check("job-workspace-annotated.json", body)
+
+
+def test_saving_annotations(api, fake_container):
+    _seed_annotations(fake_container)
+    first = api.get("/api/v1/jobs/1001/annotations")
+    etag = first.headers["etag"]
+    objects = [{
+        "objectId": 1, "classId": 0, "className": "car", "startFrame": 12,
+        "initialBbox": {"x1": 10, "y1": 20, "x2": 110, "y2": 90},
+        "reanchors": [{"frame": 40, "bbox": {"x1": 30, "y1": 25, "x2": 140, "y2": 100}}],
+    }]
+    saved = api.put("/api/v1/jobs/1001/annotations", json={"objects": objects}, headers={"If-Match": etag})
+    assert saved.status_code == 200, saved.text
+    _check("annotations-saved.json", saved.json())
+    stale = api.put("/api/v1/jobs/1001/annotations", json={"objects": objects}, headers={"If-Match": 'W/"stale"'})
+    assert stale.status_code == 412
+    body = stale.json()
+    body["traceId"] = "trace-id"
+    _check("problem-stale.json", body)
+    missing = api.put("/api/v1/jobs/1001/annotations", json={"objects": objects})
+    assert missing.status_code == 428
