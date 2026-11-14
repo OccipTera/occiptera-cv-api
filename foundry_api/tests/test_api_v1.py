@@ -45,6 +45,13 @@ def _obj(object_id, class_id=0):
     }
 
 
+def put_annotations(client, body, job=JOB, etag=None):
+    """Save annotations the way a client should: with the ETag of what it last read."""
+    if etag is None:
+        etag = client.get(f"/api/v1/jobs/{job}/annotations").headers["etag"]
+    return client.put(f"/api/v1/jobs/{job}/annotations", json=body, headers={"If-Match": etag})
+
+
 def test_errors_are_problem_json_with_trace_id(env):
     client, _ = env
     res = client.get("/api/v1/jobs/missing-job")
@@ -57,7 +64,7 @@ def test_errors_are_problem_json_with_trace_id(env):
 
 def test_validation_errors_do_not_echo_input(env):
     client, _ = env
-    res = client.put(f"/api/v1/jobs/{JOB}/annotations", json={"objects": [{"objectId": "secret-value"}]})
+    res = put_annotations(client, {"objects": [{"objectId": "secret-value"}]})
     assert res.status_code == 422
     body = res.json()
     assert body["code"] == "request.validation_failed" and body["errors"]
@@ -104,10 +111,10 @@ def test_foreign_job_is_404(env):
 
 def test_replace_annotations_writes_and_deletes_in_one_call(env):
     client, container = env
-    first = client.put(f"/api/v1/jobs/{JOB}/annotations", json={"objects": [_obj(1), _obj(2)]})
+    first = put_annotations(client, {"objects": [_obj(1), _obj(2)]})
     assert first.status_code == 200 and first.json()["objectsWritten"] == 2
 
-    second = client.put(f"/api/v1/jobs/{JOB}/annotations", json={"objects": [_obj(2)]})
+    second = put_annotations(client, {"objects": [_obj(2)]})
     assert second.json()["objectsDeleted"] == 1
     ids = [o["object_id"] for o in client.get(f"/api/v1/jobs/{JOB}", params={"include": "objects"}).json()["objects"]]
     assert ids == [2]
@@ -115,8 +122,8 @@ def test_replace_annotations_writes_and_deletes_in_one_call(env):
 
 def test_replace_annotations_rejects_bad_body_without_partial_writes(env):
     client, _ = env
-    client.put(f"/api/v1/jobs/{JOB}/annotations", json={"objects": [_obj(1)]})
-    bad = client.put(f"/api/v1/jobs/{JOB}/annotations", json={"objects": [_obj(5), _obj(6, class_id=99)]})
+    put_annotations(client, {"objects": [_obj(1)]})
+    bad = put_annotations(client, {"objects": [_obj(5), _obj(6, class_id=99)]})
     assert bad.status_code == 400
     ids = [o["object_id"] for o in client.get(f"/api/v1/jobs/{JOB}", params={"include": "objects"}).json()["objects"]]
     assert ids == [1]
@@ -124,24 +131,21 @@ def test_replace_annotations_rejects_bad_body_without_partial_writes(env):
 
 def test_replace_annotations_syncs_classes_and_blocks_removing_used_class(env):
     client, _ = env
-    res = client.put(
-        f"/api/v1/jobs/{JOB}/annotations",
-        json={"classes": [{"id": "0", "name": "truck"}, {"name": "bus"}], "objects": [_obj(1, 0)]},
+    res = put_annotations(
+        client, {"classes": [{"id": "0", "name": "truck"}, {"name": "bus"}], "objects": [_obj(1, 0)]},
     )
     assert res.status_code == 200
     assert res.json()["classesCreated"] == 1 and res.json()["classesUpdated"] == 1
     classes = client.get(f"/api/v1/jobs/{JOB}", params={"include": "classes"}).json()["classes"]
     assert [c["name"] for c in classes] == ["truck", "bus"]
 
-    blocked = client.put(
-        f"/api/v1/jobs/{JOB}/annotations", json={"classes": [{"name": "bus", "id": "1"}], "objects": [_obj(1, 0)]},
-    )
+    blocked = put_annotations(client, {"classes": [{"name": "bus", "id": "1"}], "objects": [_obj(1, 0)]})
     assert blocked.status_code == 400  # object 1 references the removed class 0
 
 
 def test_unknown_field_in_request_is_rejected(env):
     client, _ = env
-    res = client.put(f"/api/v1/jobs/{JOB}/annotations", json={"objects": [], "extra": 1})
+    res = put_annotations(client, {"objects": [], "extra": 1})
     assert res.status_code == 422
 
 
@@ -174,3 +178,52 @@ def test_committed_api_docs_match_the_app():
     assert (docs / "api.md").read_text(encoding="utf-8").replace("\r\n", "\n") == render().replace("\r\n", "\n")
     committed = json.loads((docs / "openapi.v1.json").read_text(encoding="utf-8"))
     assert committed == build_schema(public=True)
+
+
+def test_annotations_get_returns_an_etag_that_changes_with_the_content(env):
+    client, _ = env
+    first = client.get(f"/api/v1/jobs/{JOB}/annotations")
+    assert first.status_code == 200 and first.json() == {"classes": first.json()["classes"], "objects": []}
+    etag = first.headers["etag"]
+    assert client.get(f"/api/v1/jobs/{JOB}/annotations").headers["etag"] == etag  # stable when nothing changed
+    saved = put_annotations(client, {"objects": [_obj(1)]}, etag=etag)
+    assert saved.status_code == 200 and saved.headers["etag"] != etag
+    assert client.get(f"/api/v1/jobs/{JOB}/annotations").headers["etag"] == saved.headers["etag"]
+
+
+def test_saving_needs_if_match_and_refuses_a_stale_one(env):
+    client, _ = env
+    body = {"objects": [_obj(1)]}
+    assert client.put(f"/api/v1/jobs/{JOB}/annotations", json=body).status_code == 428
+    stale = client.put(f"/api/v1/jobs/{JOB}/annotations", json=body, headers={"If-Match": 'W/"a-stale"'})
+    assert stale.status_code == 412
+    # Nothing was written by the refused save.
+    assert client.get(f"/api/v1/jobs/{JOB}/annotations").json()["objects"] == []
+
+
+def test_a_second_editor_with_an_old_etag_cannot_overwrite_the_first(env):
+    client, _ = env
+    both_read = client.get(f"/api/v1/jobs/{JOB}/annotations").headers["etag"]
+    assert put_annotations(client, {"objects": [_obj(1)]}, etag=both_read).status_code == 200
+    # The other editor still holds the version from before the first save.
+    refused = put_annotations(client, {"objects": [_obj(2)]}, etag=both_read)
+    assert refused.status_code == 412
+    ids = [o["object_id"] for o in client.get(f"/api/v1/jobs/{JOB}/annotations").json()["objects"]]
+    assert ids == [1]
+
+
+def test_workspace_hands_out_the_annotations_etag_only_when_it_includes_both_parts(env):
+    client, _ = env
+    both = client.get(f"/api/v1/jobs/{JOB}", params={"include": "classes,objects"}).json()
+    assert both["annotationsEtag"] == client.get(f"/api/v1/jobs/{JOB}/annotations").headers["etag"]
+    assert "annotationsEtag" not in client.get(f"/api/v1/jobs/{JOB}", params={"include": "classes"}).json()
+    # It works as the If-Match for a save.
+    assert put_annotations(client, {"objects": [_obj(3)]}, etag=both["annotationsEtag"]).status_code == 200
+
+
+def test_another_users_annotations_are_404(env):
+    from foundry_api.auth.service import USER_ID_BASE
+
+    client, container = env
+    _seed(container, "job-other", USER_ID_BASE + 9)
+    assert client.get("/api/v1/jobs/job-other/annotations").status_code == 404

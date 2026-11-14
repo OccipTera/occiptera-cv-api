@@ -40,6 +40,7 @@
 | GET | `/api/v1/jobs/{job_id}` | Get a job, optionally with its workspace data | `jobs_get` |
 | PATCH | `/api/v1/jobs/{job_id}` | Update a job | `jobs_update` |
 | DELETE | `/api/v1/jobs/{job_id}` | Delete a job and all of its data | `jobs_delete` |
+| GET | `/api/v1/jobs/{job_id}/annotations` | Get a job's classes and objects | `annotations_get` |
 | PUT | `/api/v1/jobs/{job_id}/annotations` | Replace a job's classes and objects | `annotations_replace` |
 
 ## Re-anchors

@@ -66,6 +66,32 @@
         "title": "AnnotationsResult",
         "type": "object"
       },
+      "AnnotationsView": {
+        "properties": {
+          "classes": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "objects": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Objects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "classes",
+          "objects"
+        ],
+        "title": "AnnotationsView",
+        "type": "object"
+      },
       "BoxIn": {
         "additionalProperties": false,
         "properties": {
@@ -385,6 +411,17 @@
       "JobWorkspace": {
         "description": "Aggregate returned by ``GET /api/v1/jobs/{jobId}``.",
         "properties": {
+          "annotationsEtag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annotationsetag"
+          },
           "classes": {
             "anyOf": [
               {
@@ -1607,8 +1644,49 @@
       }
     },
     "/api/v1/jobs/{job_id}/annotations": {
+      "get": {
+        "description": "The classes and objects with an ``ETag``; send it as ``If-Match`` when replacing them.",
+        "operationId": "annotations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnnotationsView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get a job's classes and objects",
+        "tags": [
+          "Jobs"
+        ]
+      },
       "put": {
-        "description": "Make the job's objects (and classes, when supplied) match the body.\n\nThe whole body is validated before anything is written, so a bad request\nchanges nothing. Objects missing from the body are deleted; classes are\nmatched by ``id`` (new ones get the next free id). Returns 409 if a class\nto be removed is still used by a remaining object.",
+        "description": "Make the job's objects (and classes, when supplied) match the body.\n\nThe whole body is validated before anything is written, so a bad request\nchanges nothing. Objects missing from the body are deleted; classes are\nmatched by ``id`` (new ones get the next free id). Returns 409 if a class\nto be removed is still used by a remaining object.\n\nSend the ``ETag`` from ``GET /api/v1/jobs/{jobId}/annotations`` as ``If-Match``:\na save based on an out-of-date read (someone else changed the annotations) is\nrefused with ``412`` instead of silently overwriting their work. The response\ncarries the new ``ETag``.",
         "operationId": "annotations_replace",
         "parameters": [
           {
@@ -1618,6 +1696,22 @@
             "schema": {
               "title": "Job Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -1642,6 +1736,9 @@
             },
             "description": "Successful Response"
           },
+          "412": {
+            "description": "The annotations changed since they were read."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1651,6 +1748,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "428": {
+            "description": "If-Match is required."
           }
         },
         "summary": "Replace a job's classes and objects",

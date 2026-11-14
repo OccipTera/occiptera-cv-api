@@ -64,6 +64,8 @@ class JobWorkspace(CamelModel):
     video: dict[str, Any] | None = None
     media: dict[str, str] | None = None
     quality: dict[str, Any] | None = None
+    # Present when both classes and objects were requested: send it as If-Match on PUT /annotations.
+    annotations_etag: str | None = None
 
 
 class ClassIn(StrictRequest):
@@ -422,6 +424,8 @@ async def get_job(
     results = dict(zip(parts.keys(), await asyncio.gather(*parts.values())))
     dataset_path = await get_job_service(request).get_dataset_path(job_id)
     response.headers["ETag"] = job_etag(job, dataset_path)
+    if "classes" in results and "objects" in results:
+        results["annotations_etag"] = annotations_etag(results["classes"], results["objects"])
     return JobWorkspace(job={**job.to_dict(), "datasetPath": dataset_path}, **results)
 
 
@@ -458,16 +462,55 @@ def _to_track(obj: ObjectIn) -> ObjectTrack:
     )
 
 
+def annotations_etag(classes: list[dict[str, Any]], objects: list[Any]) -> str:
+    """A weak validator over a job's classes and objects: it changes when either does."""
+    payload = [
+        sorted(classes, key=lambda c: str(c.get("id"))),
+        sorted((o.to_dict() if hasattr(o, "to_dict") else o for o in objects), key=lambda o: o.get("object_id", 0)),
+    ]
+    digest = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:20]
+    return f'W/"a-{digest}"'
+
+
+class AnnotationsView(CamelModel):
+    classes: list[dict[str, Any]]
+    objects: list[dict[str, Any]]
+
+
+@router.get(
+    "/{job_id}/annotations",
+    response_model=AnnotationsView,
+    operation_id="annotations_get",
+    summary="Get a job's classes and objects",
+)
+async def get_annotations(
+    job_id: str,
+    request: Request,
+    response: Response,
+    job: TrackingJob = Depends(require_job_access),
+    user: User = Depends(get_current_user),
+) -> AnnotationsView:
+    """The classes and objects with an ``ETag``; send it as ``If-Match`` when replacing them."""
+    classes = await get_classes_service(request).list(job_id)
+    objects = await get_objects_service(request).list(job_id)
+    response.headers["ETag"] = annotations_etag(classes, objects)
+    return AnnotationsView(classes=classes, objects=[o.to_dict() for o in objects])
+
+
 @router.put(
     "/{job_id}/annotations",
     response_model=AnnotationsResult,
     operation_id="annotations_replace",
     summary="Replace a job's classes and objects",
+    responses={412: {"description": "The annotations changed since they were read."},
+               428: {"description": "If-Match is required."}},
 )
 async def replace_annotations(
     job_id: str,
     payload: AnnotationsReplace,
     request: Request,
+    response: Response,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
     job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> AnnotationsResult:
@@ -477,11 +520,20 @@ async def replace_annotations(
     changes nothing. Objects missing from the body are deleted; classes are
     matched by ``id`` (new ones get the next free id). Returns 409 if a class
     to be removed is still used by a remaining object.
+
+    Send the ``ETag`` from ``GET /api/v1/jobs/{jobId}/annotations`` as ``If-Match``:
+    a save based on an out-of-date read (someone else changed the annotations) is
+    refused with ``412`` instead of silently overwriting their work. The response
+    carries the new ``ETag``.
     """
     classes_service = get_classes_service(request)
     objects_service = get_objects_service(request)
 
     existing_classes = await classes_service.list(job_id)
+    if if_match is None:
+        raise HTTPException(status_code=428, detail="If-Match is required.")
+    if not _etag_matches(if_match, annotations_etag(existing_classes, await objects_service.list(job_id))):
+        raise HTTPException(status_code=412, detail="The annotations changed. Reload them and try again.")
     existing_ids = {str(c["id"]) for c in existing_classes}
 
     final_class_ids: set[int] | None = None
@@ -535,4 +587,5 @@ async def replace_annotations(
         from foundry_api.routes.tracking import _mark_modified_if_completed
 
         await _mark_modified_if_completed(job, job_id, request)
+    response.headers["ETag"] = annotations_etag(await classes_service.list(job_id), await objects_service.list(job_id))
     return result
