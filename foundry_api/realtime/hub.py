@@ -16,8 +16,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from dataclasses import dataclass, field
-from typing import AsyncIterator
+from typing import AsyncIterator, Callable
 
 from foundry_api.realtime.streams import StreamBackend, StreamEntries, id_key
 
@@ -162,8 +163,15 @@ async def stream_events(
     *,
     catchup_max: int = 2000,
     heartbeat_seconds: float = 15.0,
+    expires_at: float | None = None,
+    clock: Callable[[], float] = time.time,
 ) -> AsyncIterator[str]:
-    """Yield SSE frames for ``key`` starting after ``after_id`` (None = only new)."""
+    """Yield SSE frames for ``key`` starting after ``after_id`` (None = only new).
+
+    ``expires_at`` is the caller's token expiry (epoch seconds). When it passes, the
+    stream ends with a ``reauth`` event carrying the last event id, so the client
+    signs in again and resumes from there instead of holding an expired session open.
+    """
     sub = await hub.subscribe(key)
     try:
         if after_id is None:
@@ -183,14 +191,20 @@ async def stream_events(
         yield ": connected\n\n"
 
         while True:
+            if expires_at is not None and clock() >= expires_at:
+                yield sse_event("reauth", {"lastEventId": last_sent})
+                return
             if sub.closed_reason:
                 yield sse_event(sub.closed_reason, {"lastEventId": last_sent})
                 return
             if sub.gap_from is not None:
                 yield sse_event("gap", {"fromId": sub.gap_from, "toId": sub.gap_to})
                 sub.gap_from = sub.gap_to = None
+            wait = heartbeat_seconds
+            if expires_at is not None:
+                wait = min(wait, max(0.05, expires_at - clock()))
             try:
-                stream_id, fields = await asyncio.wait_for(sub.queue.get(), timeout=heartbeat_seconds)
+                stream_id, fields = await asyncio.wait_for(sub.queue.get(), timeout=wait)
             except asyncio.TimeoutError:
                 yield ": ping\n\n"
                 continue

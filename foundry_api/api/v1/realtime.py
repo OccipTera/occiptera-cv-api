@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from foundry_api.api.schemas import CamelModel
+from foundry_api.auth.claims import bearer_token_exp_seconds
 from foundry_api.auth.access import require_job_access
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import get_current_user
@@ -50,11 +51,13 @@ def _valid_id(value: str | None) -> str | None:
     return value
 
 
-def _sse(container, key: str, after: str | None) -> StreamingResponse:
+def _sse(container, request: Request, key: str, after: str | None) -> StreamingResponse:
     t = get_tunables()
     body = stream_events(
         container.realtime_hub, container.events.backend, key, after,
         catchup_max=t.realtime_catchup_max, heartbeat_seconds=t.realtime_heartbeat_seconds,
+        # In sign-in mode the stream ends when the token does; local no-auth mode has no expiry.
+        expires_at=bearer_token_exp_seconds(request.headers.get("authorization")),
     )
     return StreamingResponse(body, media_type="text/event-stream", headers=SSE_HEADERS)
 
@@ -76,7 +79,7 @@ async def job_events(
     """
     container = _realtime(request)
     resume = _valid_id(request.headers.get("last-event-id") or after)
-    return _sse(container, job_events_key(container.events.key_prefix, job_id), resume)
+    return _sse(container, request, job_events_key(container.events.key_prefix, job_id), resume)
 
 
 @router.get("/me/job-updates", operation_id="jobUpdates_stream", summary="Live card updates for my jobs (SSE)")
@@ -87,7 +90,7 @@ async def my_job_updates(
 ) -> StreamingResponse:
     container = _realtime(request)
     resume = _valid_id(request.headers.get("last-event-id") or after)
-    return _sse(container, user_updates_key(container.events.key_prefix, user.user_id), resume)
+    return _sse(container, request, user_updates_key(container.events.key_prefix, user.user_id), resume)
 
 
 class LogPage(CamelModel):

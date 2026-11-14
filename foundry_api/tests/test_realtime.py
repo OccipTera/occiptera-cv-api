@@ -215,3 +215,54 @@ def test_publisher_survives_a_dead_backend():
         assert await EventPublisher(Dead()).publish(1, log()) is None
 
     run(go())
+
+
+def test_the_stream_ends_with_reauth_when_the_callers_token_expires():
+    async def go():
+        backend = InMemoryStreams()
+        hub = RealtimeHub(backend)
+        pub = EventPublisher(backend)
+        key = job_events_key("cvf:", "J")
+        await pub.publish(1, log(message="before"))
+        now = {"t": 1000.0}
+        frames = []
+
+        async def pull():
+            async for frame in stream_events(
+                hub, backend, key, "0-0", heartbeat_seconds=5, expires_at=1002.0, clock=lambda: now["t"],
+            ):
+                frames.append(frame)
+                if len([f for f in frames if not f.startswith(":")]) == 1:
+                    now["t"] = 1003.0  # the token runs out after the first event is delivered
+
+        await asyncio.wait_for(pull(), 10)
+        events = parse(frames)
+        assert len(events) == 2 and events[-1][0] == "reauth"
+        assert events[0][1]["message"] == "before"
+        # The client resumes from the last event it was sent.
+        assert events[-1][1]["lastEventId"] == [f for f in frames if "id: " in f][-1].split("id: ")[1].split("\n")[0]
+        await hub.close()
+
+    run(go())
+
+
+def test_the_wait_is_shortened_so_expiry_is_noticed_between_heartbeats():
+    async def go():
+        backend = InMemoryStreams()
+        hub = RealtimeHub(backend)
+        key = job_events_key("cvf:", "J")
+        started = asyncio.get_running_loop().time()
+        frames = [f async for f in stream_events(
+            hub, backend, key, None, heartbeat_seconds=30, expires_at=time_after(0.3),
+        )]
+        assert any(f.startswith("event: reauth") for f in frames)
+        assert asyncio.get_running_loop().time() - started < 5  # not the 30 s heartbeat
+        await hub.close()
+
+    run(go())
+
+
+def time_after(seconds):
+    import time
+
+    return time.time() + seconds
