@@ -113,6 +113,20 @@ class RunService:
         data = await asyncio.to_thread(self._blob.download_bytes, self._container, run.request_ref)
         return json.loads(data)
 
+    async def queue_position(self, run: RunRecord) -> int | None:
+        """1-based place in line among queued runs of the same kind (1 = next),
+        or None when the run is not waiting."""
+        if run.state is not RunState.QUEUED:
+            return None
+        rows = await asyncio.to_thread(self._repo.list_active)
+        ahead = 0
+        for row in rows:
+            other = RunRecord.from_entity(row)
+            if other.kind is run.kind and other.state is RunState.QUEUED and other.attempt_id != run.attempt_id:
+                if (other.queued_at, other.attempt_id) < (run.queued_at, run.attempt_id):
+                    ahead += 1
+        return ahead + 1
+
     async def ensure_capacity(self, user_id: int) -> None:
         """Raise RunLimitReached when the user is at their active-run limit."""
         limit = get_tunables().dispatch_max_active_runs_per_user

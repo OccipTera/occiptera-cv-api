@@ -423,6 +423,9 @@ from foundry_api.api.internal.worker import router as worker_router  # noqa: E40
 
 app.include_router(worker_router)
 app.include_router(v1_jobs_router)
+from foundry_api.api.v1.runs import router as v1_runs_router  # noqa: E402
+
+app.include_router(v1_runs_router)
 app.include_router(auth_router, tags=["Auth"])
 app.include_router(datasets_router, tags=["Datasets"])
 app.include_router(frames_router, tags=["Frames"])
