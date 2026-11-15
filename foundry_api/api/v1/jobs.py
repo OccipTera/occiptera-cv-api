@@ -384,13 +384,30 @@ async def get_job(
             training_statuses=tuple(str(r.get("status", "")).upper() for r in runs),
         ))
 
+    video_rows: dict[str, Any] = {}
+
+    def video_row():
+        """The video's table row, read once however many parts of the workspace ask for it."""
+        if "task" not in video_rows:
+            video_rows["task"] = asyncio.ensure_future(asyncio.to_thread(
+                container.video_repo.get, blob_keys.normalize_video_id(job.video_file)))
+        return video_rows["task"]
+
+    def scrub_layout(row: dict[str, Any] | None) -> dict[str, Any] | None:
+        """How the timeline preview sprite is laid out, if the media check made one."""
+        try:
+            layout = json.loads((row or {}).get("scrub") or "null")
+        except (TypeError, ValueError):
+            return None
+        return layout if isinstance(layout, dict) else None
+
     async def video() -> dict[str, Any] | None:
         if not job.video_file:
             return None
-        row = await asyncio.to_thread(container.video_repo.get, blob_keys.normalize_video_id(job.video_file))
+        row = await video_row()
         if row is None:
             return {"fileName": job.video_file}
-        return {
+        result = {
             "fileName": job.video_file,
             "width": row.get("width"),
             "height": row.get("height"),
@@ -398,16 +415,23 @@ async def get_job(
             "frameCount": row.get("frameCount"),
             "sizeBytes": row.get("sizeBytes"),
         }
+        layout = scrub_layout(row)
+        if layout:
+            result["scrub"] = layout
+        return result
 
     async def media() -> dict[str, str] | None:
         if not job.video_file or container.blob_client is None:
             return None
         try:
-            urls: dict[str, str] = {}
-            for kind, key in (
+            wanted_keys = [
                 ("videoUrl", blob_keys.video_key(job_id, job.video_file)),
                 ("thumbnailUrl", blob_keys.thumbnail_key(job_id, job.video_file)),
-            ):
+            ]
+            if scrub_layout(await video_row()):
+                wanted_keys.append(("scrubUrl", blob_keys.scrub_key(job_id, job.video_file)))
+            urls: dict[str, str] = {}
+            for kind, key in wanted_keys:
                 urls[kind] = await asyncio.to_thread(
                     container.blob_client.generate_download_sas,
                     container.settings.blob.video_container,

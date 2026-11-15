@@ -15,6 +15,7 @@ everything downstream keeps working unchanged.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -321,6 +322,9 @@ class VideoUploadService:
                 await asyncio.to_thread(
                     self._blob.delete, self._video_container, keys.thumbnail_key(job_id, old_video)
                 )
+                await asyncio.to_thread(
+                    self._blob.delete, self._video_container, keys.scrub_key(job_id, old_video)
+                )
             except Exception:  # noqa: BLE001 - cleanup only
                 logger.warning("Could not retire previous video %s for job %s", old_video, job_id, exc_info=True)
 
@@ -337,6 +341,8 @@ class VideoUploadService:
             "blobEtag": meta.get("etag") or row.get("blobEtag", ""),
             "durationSeconds": meta.get("durationSeconds"), "codec": meta.get("codec"),
             "container": meta.get("container"), "stagingBlob": row.get("stagingBlob"),
+            # How the timeline preview sprite is laid out ("" when the video has none).
+            "scrub": json.dumps(meta["scrub"], separators=(",", ":")) if isinstance(meta.get("scrub"), dict) else "",
         })
         await asyncio.to_thread(self._c.video_repo.upsert, ready)
         await self._c.cache.delete("video:list")

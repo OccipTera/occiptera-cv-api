@@ -16,6 +16,9 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `QC_CENTER_JUMP_RATIO` | float | `0.35` | ≥ 0.01 and ≤ 1 | Quality check: centre movement above this fraction of the frame diagonal is a jump. |
 | `QC_AREA_CHANGE_RATIO` | float | `0.6` | ≥ 0.01 and ≤ 10 | Quality check: area change above this fraction between frames is a jump. |
 | `THUMBNAIL_MAX_WIDTH` | int | `640` | ≥ 64 and ≤ 4096 | Maximum width of generated video thumbnails (pixels). |
+| `SCRUB_TILE_WIDTH` | int | `160` | ≥ 32 and ≤ 640 | Width of each preview picture shown while dragging the video timeline (pixels). |
+| `SCRUB_MAX_TILES` | int | `100` | ≥ 10 and ≤ 400 | Most preview pictures cut from one video (they are spread evenly over its length). |
+| `SCRUB_MAX_SOURCE_BYTES` | int | `2147483648` | ≥ 1.04858e+06 and ≤ 1.07374e+11 | Videos larger than this get no timeline previews (cutting them reads the whole file). |
 | `AUTH_USER_CACHE_TTL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How long a resolved user is cached per API process. A suspension takes effect within this time (0 disables the cache). |
 | `REDIS_POOL_SIZE` | int | `8` | ≥ 1 and ≤ 256 | Connections the API keeps to Redis for caching. Raise it for many replicas' worth of traffic per process. |
 | `REDIS_CONNECT_TIMEOUT_SECONDS` | float | `2.0` | ≥ 0.1 and ≤ 60 | How long to wait to connect to Redis before treating it as down (the API keeps working without it). |
