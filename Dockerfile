@@ -13,9 +13,11 @@ RUN useradd --uid 10001 --create-home app \
 
 WORKDIR /opt
 
-COPY requirements_api.txt /tmp/requirements_api.txt
+# Every package, direct and indirect, at an exact version with its hash: a changed or swapped file fails the build.
+# Regenerate after editing requirements_api.txt (the command is at the top of that file).
+COPY requirements_api.lock /tmp/requirements_api.lock
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install -r /tmp/requirements_api.txt
+    pip install --require-hashes --no-deps -r /tmp/requirements_api.lock
 
 # Shared packages the API imports. Tests are excluded by .dockerignore.
 COPY common_logging/ /opt/common_logging/

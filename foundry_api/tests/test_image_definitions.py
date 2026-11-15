@@ -66,3 +66,22 @@ def test_the_production_compose_file_needs_sign_in_and_hides_the_docs():
     assert 'API_DOCS_ENABLED: "false"' in text
     for name in ("AUTH_ISSUERS", "AUTH_CLIENT_ID", "CORS_ORIGINS", "WEB_API_BASE_URL"):
         assert f"${{{name}:?" in text, f"{name} must be required"
+
+
+@pytest.mark.parametrize("dockerfile, lock", [("Dockerfile.api", "requirements_api.lock"), ("Dockerfile.media", "requirements_media.lock")])
+def test_the_api_and_media_images_install_only_hashed_exact_versions(dockerfile, lock):
+    text = (BACKEND / dockerfile).read_text(encoding="utf-8")
+    assert f"pip install --require-hashes --no-deps -r /tmp/{lock}" in text
+    body = (BACKEND / lock).read_text(encoding="utf-8")
+    entries = re.findall(r"^([A-Za-z0-9_.-]+)==([0-9A-Za-z.+!_-]+)", body, re.M)
+    assert len(entries) > 20 and body.count("--hash=sha256:") >= len(entries)
+
+
+@pytest.mark.parametrize("source, lock", [("requirements_api.txt", "requirements_api.lock"), ("requirements_media.txt", "requirements_media.lock")])
+def test_every_direct_pin_is_in_the_lock_at_the_same_version(source, lock):
+    locked = {name.lower().replace("_", "-"): version
+              for name, version in re.findall(r"^([A-Za-z0-9_.-]+)==([0-9A-Za-z.+!_-]+)", (BACKEND / lock).read_text(encoding="utf-8"), re.M)}
+    pins = re.findall(r"^([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?==([0-9A-Za-z.+!_-]+)", (BACKEND / source).read_text(encoding="utf-8"), re.M)
+    assert pins
+    for name, version in pins:
+        assert locked.get(name.lower().replace("_", "-")) == version, f"{name}=={version} is not in {lock}; regenerate it"
