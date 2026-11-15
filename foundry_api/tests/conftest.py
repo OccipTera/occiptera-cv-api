@@ -8,8 +8,8 @@ exercised in unit tests. It overrides the app's lifespan-built container by
 patching ``build_container`` before the ``TestClient`` context enters.
 """
 
-import sys
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -40,9 +40,9 @@ def fake_container(tmp_path, monkeypatch):
     (upload_root / "tracking").mkdir(parents=True)
     monkeypatch.setenv("UPLOAD_DIR", str(upload_root))
 
-    from foundry_api.tests.fakes.blob import FakeBlobClient
     from foundry_api.blob.staging import StagingArea
     from foundry_api.config import load_settings
+    from foundry_api.tests.fakes.blob import FakeBlobClient
     from foundry_api.tests.fakes.tables import build_fake_container
 
     settings = load_settings()

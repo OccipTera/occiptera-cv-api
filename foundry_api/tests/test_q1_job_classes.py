@@ -14,8 +14,8 @@ from foundry_api.services.job_classes_service import (
     ClassInUseError,
     JobClassesService,
 )
-from foundry_api.tests.fakes.tables import FakeClassRepository, FakeObjectRepository
 from foundry_api.storage import entities
+from foundry_api.tests.fakes.tables import FakeClassRepository, FakeObjectRepository
 
 
 class _Container:

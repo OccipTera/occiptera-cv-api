@@ -9,8 +9,6 @@ any credential material.
 import asyncio
 import types
 
-import pytest
-
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.media_links import media_links
 
