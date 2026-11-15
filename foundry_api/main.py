@@ -172,7 +172,8 @@ async def lifespan(app: FastAPI):
                 settings.blob.video_container, settings.blob.cors_origins
             )
             # Best-effort staging cleanup (never blocks boot).
-            container.staging.cleanup_expired()
+            if container.staging is not None:
+                container.staging.cleanup_expired()
         except Exception as exc:  # noqa: BLE001 - degraded boot, never crash startup
             app.state.blob_store_healthy = False
             logger.error(

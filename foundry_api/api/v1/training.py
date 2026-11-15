@@ -133,6 +133,7 @@ async def start_training_run(
     if store is None:
         run_id = await start()
     else:
+        assert key is not None
         async with store.lock(user.user_id, key):
             run_id = await store.lookup(user.user_id, key, fp) or await start()
             await store.remember(user.user_id, key, fp, run_id)

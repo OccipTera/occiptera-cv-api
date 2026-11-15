@@ -68,10 +68,16 @@ class QualityIssueChange(CamelModel):
 def _view(run, entry: dict[str, Any] | None = None) -> QualityCheckRun:
     failed = run.state.value in ("FAILED", "CANCELLED")
     done = run.state.value == "COMPLETED" and entry is not None
+    if done and entry is not None:
+        summary: dict[str, Any] | None = entry.get("summary")
+        issue_count: int | None = len(entry.get("issues") or [])
+    else:
+        summary = None
+        issue_count = None
     return QualityCheckRun(
         run_id=run.attempt_id, state=run.state.value, progress=run.progress,
-        summary=entry.get("summary") if done else None,
-        issue_count=len(entry.get("issues") or []) if done else None,
+        summary=summary,
+        issue_count=issue_count,
         error=QUALITY_CHECK_FAILED if failed else None,
     )
 

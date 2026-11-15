@@ -50,7 +50,7 @@ async def job_write_lock(
                 await asyncio.sleep(0.1)
         yield
     finally:
-        if lease is not None:
+        if lease is not None and blob is not None:
             await asyncio.to_thread(blob.release_lock, container, key, lease)
         local.release()
         if not local.locked() and not local._waiters:  # drop idle entries

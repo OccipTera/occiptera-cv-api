@@ -120,7 +120,7 @@ def _is_transient(exc: Exception) -> bool:
 # outer ``execute()`` wrapper is the single retry authority for this app.
 # (These are client kwargs consumed by TablesRetryPolicy; ``transport_config``
 # only governs the urllib3 transport and does NOT cap the pipeline policy.)
-_CLIENT_RETRY_KWARGS = {
+_CLIENT_RETRY_KWARGS: dict[str, int | float] = {
     "retry_total": 0,
     "retry_backoff_factor": 0.0,
 }
@@ -139,12 +139,14 @@ class TableClientFactory:
             self._service_client = TableServiceClient(
                 endpoint=settings.account_url,
                 credential=self._credential,
-                **_CLIENT_RETRY_KWARGS,
+                retry_total=_CLIENT_RETRY_KWARGS["retry_total"],
+                retry_backoff_factor=_CLIENT_RETRY_KWARGS["retry_backoff_factor"],
             )
         elif settings.connection_string:
             self._service_client = TableServiceClient.from_connection_string(
                 settings.connection_string,
-                **_CLIENT_RETRY_KWARGS,
+                retry_total=_CLIENT_RETRY_KWARGS["retry_total"],
+                retry_backoff_factor=_CLIENT_RETRY_KWARGS["retry_backoff_factor"],
             )
         elif settings.auth_mode == "disabled":
             raise ValueError("Table Storage is disabled for this process")

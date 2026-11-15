@@ -40,8 +40,11 @@ def dataset_class_names(dataset_dir: Path) -> dict[int, str]:
     for item in manifest:
         if not isinstance(item, dict):
             continue
+        raw_class_id = item.get("class_id")
+        if raw_class_id is None:
+            continue
         try:
-            class_id = int(item.get("class_id"))
+            class_id = int(raw_class_id)
         except (TypeError, ValueError):
             continue
         name = item.get("class_name")

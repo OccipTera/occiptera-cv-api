@@ -128,6 +128,7 @@ async def start_run(
     if store is None:
         run = await start()
     else:
+        assert key is not None
         async with store.lock(user.user_id, key):
             known = await store.lookup(user.user_id, key, fp)
             if known is not None:

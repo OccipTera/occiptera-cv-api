@@ -466,7 +466,7 @@ async def get_job(
         )
         if name in wanted
     }
-    results = dict(zip(parts.keys(), await asyncio.gather(*parts.values())))
+    results: dict[str, Any] = dict(zip(parts.keys(), await asyncio.gather(*parts.values())))
     dataset_path = await get_job_service(request).get_dataset_path(job_id)
     response.headers["ETag"] = job_etag(job, dataset_path)
     if "classes" in results and "objects" in results:

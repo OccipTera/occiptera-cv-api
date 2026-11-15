@@ -274,9 +274,13 @@ def apply_exclusions_to_disk(
     # object_id -> class_id, for rebuilding labels from the remaining masks.
     class_by_object: dict[int, int] = {}
     for obj in objects or []:
+        raw_obj_id = obj.get("object_id")
+        raw_class_id = obj.get("class_id")
+        if raw_obj_id is None or raw_class_id is None:
+            continue
         try:
-            class_by_object[int(obj.get("object_id"))] = int(obj.get("class_id"))
-        except (TypeError, ValueError, AttributeError):
+            class_by_object[int(raw_obj_id)] = int(raw_class_id)
+        except (TypeError, ValueError):
             continue
 
     for frame in sorted(ignored_frames):
