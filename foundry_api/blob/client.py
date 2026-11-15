@@ -57,7 +57,7 @@ def _is_transient(exc: Exception) -> bool:
     return False
 
 
-def _is_missing(exc: Exception) -> bool:
+def _is_missing(exc: BaseException) -> bool:
     """True for a 404 (blob/container not found)."""
     if isinstance(exc, HttpResponseError):
         return getattr(exc, "status_code", None) == 404
@@ -550,6 +550,7 @@ class BlobClient:
         from azure.storage.blob import generate_blob_sas
 
         account_name = self._service_client.account_name
+        assert account_name is not None, "blob service client has no account name"
         account_key = self._account_key()
         # Backdate the start to tolerate clock skew between API and storage.
         start = datetime.now(timezone.utc) - timedelta(minutes=5)

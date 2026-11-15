@@ -182,6 +182,20 @@ class TrackingService:
         self._classes = container.services["classes"]
         self._steps = container.services["steps"]
 
+    # -- accessors ----------------------------------------------------------
+
+    @property
+    def _video_repo(self):
+        if self._c.video_repo is None:
+            raise RuntimeError("video repository is not configured")
+        return self._c.video_repo
+
+    @property
+    def _blob(self):
+        if self._c.blob_client is None:
+            raise RuntimeError("blob client is not configured")
+        return self._c.blob_client
+
     # -- log stream ---------------------------------------------------------
 
     async def publish_log(
@@ -291,7 +305,7 @@ class TrackingService:
         """ETag recorded when the video passed the media check (None for videos
         uploaded before checks existed)."""
         try:
-            row = await asyncio.to_thread(self._c.video_repo.get, blob_keys.normalize_video_id(video_file))
+            row = await asyncio.to_thread(self._video_repo.get, blob_keys.normalize_video_id(video_file))
         except Exception:  # noqa: BLE001 - pinning is defence in depth, never a reason to fail a start
             return None
         return (row or {}).get("blobEtag") or None
@@ -456,7 +470,7 @@ class TrackingService:
         # The worker stages the dataset itself; the API only checks that
         # one exists, without downloading it.
         has_dataset = await asyncio.to_thread(
-            self._c.blob_client.list_blobs,
+            self._blob.list_blobs,
             self._c.settings.blob.dataset_container,
             blob_keys.dataset_prefix(job_id),
         )

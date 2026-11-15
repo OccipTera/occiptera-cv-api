@@ -11,7 +11,7 @@ this service (D4), and each mutation re-syncs the job row's maintained
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, List
 
 from foundry_api.config.container import Container
 from foundry_api.models import BoundingBox, ObjectTrack
@@ -23,14 +23,22 @@ class JobObjectsService:
         self._c = container
         self._jobs = container.services["job"]
 
+    # -- accessors ----------------------------------------------------------
+
+    @property
+    def _object_repo(self):
+        if self._c.object_repo is None:
+            raise RuntimeError("object repository is not configured")
+        return self._c.object_repo
+
     # -- queries ------------------------------------------------------------
 
     async def list(self, job_id: str) -> list[ObjectTrack]:
-        rows = await asyncio.to_thread(self._c.object_repo.list, job_id)
+        rows = await asyncio.to_thread(self._object_repo.list, job_id)
         return [entities.object_from_entity(row) for row in rows]
 
     async def get(self, job_id: str, object_id: int | str) -> ObjectTrack | None:
-        entity = await asyncio.to_thread(self._c.object_repo.get, job_id, object_id)
+        entity = await asyncio.to_thread(self._object_repo.get, job_id, object_id)
         if entity is None:
             return None
         return entities.object_from_entity(entity)
@@ -40,7 +48,7 @@ class JobObjectsService:
     async def create(self, job_id: str, obj: ObjectTrack) -> ObjectTrack:
         """Create one object row and re-sync the job's ``objectsCount``."""
         entity = entities.object_to_entity(job_id, obj)
-        await asyncio.to_thread(self._c.object_repo.upsert, entity)
+        await asyncio.to_thread(self._object_repo.upsert, entity)
         await self._sync_objects_count(job_id)
         return obj
 
@@ -53,7 +61,7 @@ class JobObjectsService:
         (int), ``start_time`` (float|None), ``class_id``/``class_name``
         (re-classing), ``reanchors`` (list of reanchor dicts).
         """
-        entity = await asyncio.to_thread(self._c.object_repo.get, job_id, object_id)
+        entity = await asyncio.to_thread(self._object_repo.get, job_id, object_id)
         if entity is None:
             return None
         if changes.get("initial_bbox") is not None:
@@ -70,19 +78,19 @@ class JobObjectsService:
             entity["className"] = str(changes["class_name"])
         if changes.get("reanchors") is not None:
             entity["reanchorsJson"] = entities._encode(changes["reanchors"])
-        await asyncio.to_thread(self._c.object_repo.upsert, entity)
+        await asyncio.to_thread(self._object_repo.upsert, entity)
         return entities.object_from_entity(entity)
 
     async def delete(self, job_id: str, object_id: int | str) -> bool:
         """Delete an object row (False when absent) and re-sync the count."""
-        if await asyncio.to_thread(self._c.object_repo.exists, job_id, object_id) is False:
+        if await asyncio.to_thread(self._object_repo.exists, job_id, object_id) is False:
             return False
-        await asyncio.to_thread(self._c.object_repo.delete, job_id, object_id)
+        await asyncio.to_thread(self._object_repo.delete, job_id, object_id)
         await self._sync_objects_count(job_id)
         return True
 
     async def delete_by_job(self, job_id: str) -> None:
-        await asyncio.to_thread(self._c.object_repo.delete_by_job, job_id)
+        await asyncio.to_thread(self._object_repo.delete_by_job, job_id)
 
     async def delete_all(self, job_id: str) -> int:
         """Delete EVERY object row for a job (bulk clear, Issue 12) and
@@ -98,9 +106,9 @@ class JobObjectsService:
     async def sync(
         self,
         job_id: str,
-        create: list[ObjectTrack],
-        update: list[tuple[int | str, dict[str, Any]]],
-        delete: list[int | str],
+        create: List[ObjectTrack],
+        update: List[tuple[int | str, dict[str, Any]]],
+        delete: List[int | str],
     ) -> tuple[int, int, int, bool]:
         """Apply a mixed create/update/delete diff in one batch (bulk save).
 

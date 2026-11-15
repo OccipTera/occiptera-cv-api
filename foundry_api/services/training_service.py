@@ -76,6 +76,20 @@ class TrainingService:
         # per run so the hot publish path never does a table read.
         self._run_tenant: dict[str, str] = {}
 
+    # -- accessors ----------------------------------------------------------
+
+    @property
+    def _training_repo(self):
+        if self._c.training_repo is None:
+            raise RuntimeError("training repository is not configured")
+        return self._c.training_repo
+
+    @property
+    def _blob(self):
+        if self._c.blob_client is None:
+            raise RuntimeError("blob client is not configured")
+        return self._c.blob_client
+
     # -- working set --------------------------------------------------------
 
     def _ensure_loaded_sync(self) -> None:
@@ -84,7 +98,7 @@ class TrainingService:
         # Only add runs not already in the working set. A live run's in-memory
         # state (e.g. the per-epoch ``metrics`` series, which is not persisted
         # to the table) must not be clobbered by a stale table read.
-        for entity in self._c.training_repo.list_runs():
+        for entity in self._training_repo.list_runs():
             run_id = entity["RowKey"]
             if run_id in self._runs:
                 continue
@@ -113,7 +127,7 @@ class TrainingService:
                 else "Training was interrupted by a server restart."
             )
             run["finishedAt"] = run.get("finishedAt") or now
-            self._c.training_repo.upsert_run(entities.training_run_to_entity(run_id, run))
+            self._training_repo.upsert_run(entities.training_run_to_entity(run_id, run))
             changed += 1
         return changed
 
@@ -127,7 +141,7 @@ class TrainingService:
         if run is None:
             return
         entity = entities.training_run_to_entity(run_id, run)
-        await asyncio.to_thread(self._c.training_repo.upsert_run, entity)
+        await asyncio.to_thread(self._training_repo.upsert_run, entity)
 
     async def _update_run(self, run_id: str, persist: bool = True, **patch: Any) -> None:
         is_new = run_id not in self._runs
@@ -289,7 +303,7 @@ class TrainingService:
 
     async def _record_training_link(self, job_id: str, run_id: str, completed: bool) -> None:
         entity = entities.job_training_to_entity(job_id, run_id, completed, _now_iso())
-        await asyncio.to_thread(self._c.training_repo.upsert_link, entity)
+        await asyncio.to_thread(self._training_repo.upsert_link, entity)
         # Write-through invalidation (plan §5.3) — TTL is the backstop.
         await self._c.cache.delete(self.training_link_cache_key(job_id))
 
@@ -306,7 +320,7 @@ class TrainingService:
         if job is None:
             raise KeyError("job")
         has_dataset = await asyncio.to_thread(
-            self._c.blob_client.list_blobs, self._c.settings.blob.dataset_container, keys.dataset_prefix(job_id)
+            self._blob.list_blobs, self._c.settings.blob.dataset_container, keys.dataset_prefix(job_id)
         )
         if not has_dataset:
             raise KeyError("dataset")
@@ -467,7 +481,7 @@ class TrainingService:
                 except Exception:  # noqa: BLE001 - reported, never blocks the delete
                     logger.warning("Failed to delete training artifacts for run %s", run_id, exc_info=True)
                     orphaned.append(f"{container}/{keys.training_prefix(run_id)}")
-            await asyncio.to_thread(self._c.training_repo.delete_run, run_id)
+            await asyncio.to_thread(self._training_repo.delete_run, run_id)
             self._runs.pop(run_id, None)
         return orphaned
 

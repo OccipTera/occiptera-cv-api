@@ -81,6 +81,20 @@ class ReviewService:
         self._dataset = container.services["dataset"]
         self._steps = container.services["steps"]
 
+    # -- accessors ----------------------------------------------------------
+
+    @property
+    def _blob(self):
+        if self._c.blob_client is None:
+            raise RuntimeError("blob client is not configured")
+        return self._c.blob_client
+
+    @property
+    def _review_repo(self):
+        if self._c.review_repo is None:
+            raise RuntimeError("review repository is not configured")
+        return self._c.review_repo
+
     # -- where the review data comes from ------------------------------------
     #
     # Datasets tracked since the review index exists carry ``review/index.json``;
@@ -114,7 +128,7 @@ class ReviewService:
 
     def _read_overrides_doc(self, job_id: str) -> dict[str, dict[str, Any]]:
         try:
-            data = json.loads(self._c.blob_client.download_bytes(
+            data = json.loads(self._blob.download_bytes(
                 self._c.settings.blob.dataset_container, keys.dataset_key(job_id, OVERRIDES_KEY)
             ))
         except (FileNotFoundError, ValueError):
@@ -123,7 +137,7 @@ class ReviewService:
 
     def _write_overrides_doc(self, job_id: str, frames: dict[str, dict[str, Any]]) -> None:
         """Merge ``frames`` into the job's overrides document (one read, one write, one writer at a time)."""
-        blob = self._c.blob_client
+        blob = self._blob
         container = self._c.settings.blob.dataset_container
         with _writer_lock(blob, get_tunables().job_requests_container, job_id):
             merged = merge_box_overrides(self._read_overrides_doc(job_id), frames)
@@ -308,7 +322,7 @@ class ReviewService:
             "updatedAt": _now_iso(),
         }
         entity = entities.review_to_entity(job_id, review)
-        await asyncio.to_thread(self._c.review_repo.upsert, entity)
+        await asyncio.to_thread(self._review_repo.upsert, entity)
         # Write-through invalidation (plan §5.3) — TTL is the backstop.
         await self._c.cache.delete(self.review_cache_key(job_id))
         await self._steps.record_step(job_id, "review")
