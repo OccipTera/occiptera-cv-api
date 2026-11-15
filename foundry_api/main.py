@@ -25,20 +25,6 @@ _DEFAULT_SETTINGS = load_settings()
 # source of truth); create the staging root at import time.
 os.makedirs(Path(_DEFAULT_SETTINGS.upload_dir) / "staging", exist_ok=True)
 
-# Import our routes using relative paths
-try:
-    from .routes.auth import router as auth_router
-    from .routes.datasets import router as datasets_router
-    from .routes.frames import router as frames_router
-    from .routes.models import router as models_router
-    from .routes.quality_check import router as quality_check_router
-    from .routes.review import router as review_router
-    from .routes.tracking import router as tracking_router
-    from .routes.training import router as training_router
-except ImportError as e:
-    print(f"Failed to import routes: {e}")
-    raise
-
 logger = logging.getLogger(__name__)
 
 
@@ -338,14 +324,6 @@ app.include_router(v1_datasets_router)
 from foundry_api.api.v1.datasets import collection as v1_datasets_collection  # noqa: E402
 
 app.include_router(v1_datasets_collection)
-app.include_router(auth_router, tags=["Auth"])
-app.include_router(datasets_router, tags=["Datasets"])
-app.include_router(frames_router, tags=["Frames"])
-app.include_router(models_router, tags=["Models"])
-app.include_router(quality_check_router, tags=["Quality Check"])
-app.include_router(review_router, tags=["Review"])
-app.include_router(tracking_router, tags=["Tracking"])
-app.include_router(training_router, tags=["Training"])
 
 
 if __name__ == "__main__":

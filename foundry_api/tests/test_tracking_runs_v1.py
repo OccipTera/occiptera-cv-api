@@ -67,6 +67,17 @@ def test_the_same_idempotency_key_returns_the_same_run(env):
     assert start(client, key="k1", modelId="other").status_code == 422
 
 
+def test_the_same_idempotency_key_with_a_different_body_is_refused(env):
+    client, _ = env
+    assert start(client, key="k-1", modelId="base_plus").status_code == 202
+    assert start(client, key="k-1", modelId="tiny").status_code == 422
+
+
+def test_an_oversized_idempotency_key_is_refused(env):
+    client, _ = env
+    assert start(client, key="x" * 300).status_code == 422
+
+
 def test_a_job_without_video_or_objects_is_refused(env):
     client, c = env
     seed(c, "2001", video_file="")

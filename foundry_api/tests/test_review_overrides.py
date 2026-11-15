@@ -260,269 +260,6 @@ def review_client(dataset_dir, fake_container, tmp_path):
         yield client, fake_container
 
 
-def test_put_box_override_writes(review_client):
-    client, _ = review_client
-    res = client.put(
-        "/review/box-override",
-        json={"jobId": "job-a", "frame": 0, "objectId": 1, "bbox": [50, 60, 30, 40]},
-    )
-    # 204 No Content (Issue 10E): the single-override write no longer returns
-    # an ack body — the override is verified via the GET map below.
-    assert res.status_code == 204
-
-    get = client.get("/review/box-overrides", params={"jobId": "job-a"})
-    assert get.status_code == 200
-    assert get.json() == {"000000": {"1": [50.0, 60.0, 30.0, 40.0]}}
-
-
-def test_put_box_override_null_deletes(review_client):
-    client, _ = review_client
-    client.put(
-        "/review/box-override",
-        json={"jobId": "job-a", "frame": 0, "objectId": 1, "bbox": [50, 60, 30, 40]},
-    )
-    res = client.put(
-        "/review/box-override",
-        json={"jobId": "job-a", "frame": 0, "objectId": 1, "bbox": None},
-    )
-    assert res.status_code == 204  # Issue 10E: no ack body
-    assert client.get("/review/box-overrides", params={"jobId": "job-a"}).json() == {}
-
-
-def test_put_box_override_unknown_job_404(review_client):
-    client, _ = review_client
-    res = client.put(
-        "/review/box-override",
-        json={"jobId": "nope", "frame": 0, "objectId": 1, "bbox": [0, 0, 1, 1]},
-    )
-    assert res.status_code == 404
-
-
-def test_put_box_override_out_of_range_frame_400(review_client):
-    client, _ = review_client
-    for frame in (-1, 2):  # dataset has frames 0 and 1
-        res = client.put(
-            "/review/box-override",
-            json={"jobId": "job-a", "frame": frame, "objectId": 1, "bbox": [0, 0, 1, 1]},
-        )
-        assert res.status_code == 400
-
-
-def test_put_box_override_unknown_object_400(review_client):
-    client, _ = review_client
-    res = client.put(
-        "/review/box-override",
-        json={"jobId": "job-a", "frame": 0, "objectId": 99, "bbox": [0, 0, 1, 1]},
-    )
-    assert res.status_code == 400
-
-
-def test_put_box_override_invalid_bbox_400(review_client):
-    client, _ = review_client
-    bad_bboxes = [
-        [0, 0, 0, 10],        # w <= 0
-        [0, 0, 10, 0],        # h <= 0
-        [-1, 0, 10, 10],      # negative x
-        [0, -1, 10, 10],      # negative y
-        [0, 0, 99999, 10],    # beyond video width
-        [0, 0, 10, 99999],    # beyond video height
-        [0, 0, 10],           # wrong length
-    ]
-    for bbox in bad_bboxes:
-        res = client.put(
-            "/review/box-override",
-            json={"jobId": "job-a", "frame": 0, "objectId": 1, "bbox": bbox},
-        )
-        assert res.status_code == 400, f"bbox {bbox} should be rejected"
-
-    # Non-numeric values are rejected at the request-model level (422).
-    res = client.put(
-        "/review/box-override",
-        json={"jobId": "job-a", "frame": 0, "objectId": 1, "bbox": [0, 0, 10, "x"]},
-    )
-    assert res.status_code == 422
-
-
-def test_get_box_overrides_empty_map(review_client):
-    client, _ = review_client
-    res = client.get("/review/box-overrides", params={"jobId": "job-a"})
-    assert res.status_code == 200
-    assert res.json() == {}
-
-
-def test_get_box_overrides_unknown_job_404(review_client):
-    client, _ = review_client
-    assert client.get("/review/box-overrides", params={"jobId": "nope"}).status_code == 404
-
-
-def test_post_review_complete_sets_review_and_records_step(review_client):
-    client, container = review_client
-    res = client.post(
-        "/review/complete",
-        json={"jobId": "job-a", "framesReviewed": 2, "totalFrames": 2},
-    )
-    assert res.status_code == 200
-
-    # The review state is in the jobreview table.
-    review_entity = container.review_repo.get("job-a")
-    assert review_entity is not None
-    from foundry_api.storage import entities
-    review = entities.review_from_entity(review_entity)
-    assert review["completed"] is True
-    assert review["framesReviewed"] == 2
-    assert review["totalFrames"] == 2
-
-    # The review step was recorded in the JobSteps table.
-    steps_entity = container.steps_repo.get("job-a")
-    assert steps_entity is not None
-    steps = entities.steps_from_entity(steps_entity)
-    assert "review" in steps["completed"]
-    assert steps["status"]["review"] == "completed"
-    assert steps["maxReached"] == 3
-
-
-def test_post_review_complete_unknown_job_404(review_client):
-    client, _ = review_client
-    res = client.post(
-        "/review/complete",
-        json={"jobId": "nope", "framesReviewed": 1, "totalFrames": 1},
-    )
-    assert res.status_code == 404
-
-
-def test_put_box_overrides_sync_writes_multiple_frames(review_client):
-    """Issue 10D: one bulk request applies every changed frame in one write."""
-    client, _ = review_client
-    res = client.put(
-        "/review/box-overrides/sync",
-        json={
-            "jobId": "job-a",
-            "frames": {
-                "000000": {"1": [50, 60, 30, 40]},
-                "000001": {"1": [10, 20, 60, 80], "2": None},
-            },
-        },
-    )
-    assert res.status_code == 200
-    assert res.json() == {"status": "ok", "updated": 2, "deleted": 1}
-
-    get = client.get("/review/box-overrides", params={"jobId": "job-a"})
-    assert get.json() == {
-        "000000": {"1": [50.0, 60.0, 30.0, 40.0]},
-        "000001": {"1": [10.0, 20.0, 60.0, 80.0]},
-    }
-
-
-def test_put_box_overrides_sync_merges_with_existing(review_client):
-    """A bulk sync merges with previously persisted overrides (per-object)."""
-    client, _ = review_client
-    client.put(
-        "/review/box-override",
-        json={"jobId": "job-a", "frame": 0, "objectId": 2, "bbox": [5, 5, 5, 5]},
-    )
-    res = client.put(
-        "/review/box-overrides/sync",
-        json={"jobId": "job-a", "frames": {"000000": {"1": [50, 60, 30, 40]}}},
-    )
-    assert res.status_code == 200
-    get = client.get("/review/box-overrides", params={"jobId": "job-a"})
-    assert get.json() == {
-        "000000": {"2": [5.0, 5.0, 5.0, 5.0], "1": [50.0, 60.0, 30.0, 40.0]},
-    }
-
-
-def test_put_box_overrides_sync_invalid_entry_rejects_all(review_client):
-    """All-or-nothing: one invalid entry rejects the whole sync, file untouched."""
-    client, _ = review_client
-    res = client.put(
-        "/review/box-overrides/sync",
-        json={
-            "jobId": "job-a",
-            "frames": {
-                "000000": {"1": [50, 60, 30, 40]},
-                "000001": {"99": [10, 10, 10, 10]},  # unknown object
-            },
-        },
-    )
-    assert res.status_code == 400
-    # Nothing was written — the valid frame's override is absent.
-    get = client.get("/review/box-overrides", params={"jobId": "job-a"})
-    assert get.json() == {}
-
-
-def test_put_box_overrides_sync_empty_frames_400(review_client):
-    client, _ = review_client
-    res = client.put(
-        "/review/box-overrides/sync",
-        json={"jobId": "job-a", "frames": {}},
-    )
-    assert res.status_code == 400
-
-
-def test_put_box_overrides_sync_unknown_job_404(review_client):
-    client, _ = review_client
-    res = client.put(
-        "/review/box-overrides/sync",
-        json={"jobId": "nope", "frames": {"000000": {"1": [0, 0, 1, 1]}}},
-    )
-    assert res.status_code == 404
-
-
-def test_get_review_frame_returns_boxes_and_overrides(review_client):
-    """Issue 10C: GET /review/frame combines base boxes + that frame's
-    overrides in one response (replaces the two-call pattern)."""
-    client, _ = review_client
-
-    # No overrides yet: boxes present, overrides empty.
-    res = client.get("/review/frame", params={"jobId": "job-a", "frame": 0})
-    assert res.status_code == 200
-    body = res.json()
-    assert "boxes" in body and "overrides" in body
-    # Frame 0 has two objects (obj1 class 0, obj2 class 1).
-    assert len(body["boxes"]) == 2
-    assert body["overrides"] == {}
-
-    # Write an override for obj1 on frame 0, then re-fetch.
-    client.put(
-        "/review/box-override",
-        json={"jobId": "job-a", "frame": 0, "objectId": 1, "bbox": [50, 60, 30, 40]},
-    )
-    res = client.get("/review/frame", params={"jobId": "job-a", "frame": 0})
-    assert res.status_code == 200
-    body = res.json()
-    assert body["overrides"] == {"1": [50.0, 60.0, 30.0, 40.0]}
-    # Base boxes are still present (overrides are separate).
-    assert len(body["boxes"]) == 2
-
-
-def test_get_review_frame_frame_1_has_no_obj2(review_client):
-    """Frame 1 only has obj1 (obj2 ended on frame 0)."""
-    client, _ = review_client
-    res = client.get("/review/frame", params={"jobId": "job-a", "frame": 1})
-    assert res.status_code == 200
-    body = res.json()
-    assert len(body["boxes"]) == 1
-    assert body["boxes"][0]["objectId"] == 1
-    assert body["overrides"] == {}
-
-
-def test_get_review_frame_unknown_job_404(review_client):
-    client, _ = review_client
-    res = client.get("/review/frame", params={"jobId": "nope", "frame": 0})
-    assert res.status_code == 404
-
-
-def test_get_review_frame_out_of_range_400(review_client):
-    client, _ = review_client
-    for frame in (-1, 2):
-        res = client.get("/review/frame", params={"jobId": "job-a", "frame": frame})
-        assert res.status_code == 400
-
-
-# ---------------------------------------------------------------------------
-# /api/v1/jobs/{jobId}/review
-# ---------------------------------------------------------------------------
-
 V1 = "/api/v1/jobs/job-a/review"
 
 
@@ -569,3 +306,29 @@ def test_v1_review_is_owner_only(review_client):
     assert client.get("/api/v1/jobs/nope/review/frames/0").status_code == 404
     assert client.put("/api/v1/jobs/nope/review/overrides", json={"frames": {}}).status_code == 404
     assert client.post("/api/v1/jobs/nope/review/completion", json={"framesReviewed": 1, "totalFrames": 1}).status_code == 404
+
+
+def test_v1_overrides_for_an_unknown_object_or_a_bad_box_are_refused(review_client):
+    client, _ = review_client
+    unknown = client.put(f"{V1}/overrides", json={"frames": {"000000": {"99": [1, 2, 3, 4]}}})
+    assert unknown.status_code == 400
+    for bad in ([1, 2, 3], [1, 2, 0, 4], [1, 2, 3, -4], "box"):
+        assert client.put(f"{V1}/overrides", json={"frames": {"000000": {"1": bad}}}).status_code in (400, 422)
+    assert client.put(f"{V1}/overrides", json={"frames": {"000999": {"1": [1, 2, 3, 4]}}}).status_code == 400
+    assert client.get(f"{V1}/overrides").json() == {}  # nothing was saved
+
+
+def test_v1_a_null_box_removes_a_saved_override_and_later_saves_merge(review_client):
+    client, _ = review_client
+    client.put(f"{V1}/overrides", json={"frames": {"000000": {"1": [50, 60, 30, 40]}}})
+    client.put(f"{V1}/overrides", json={"frames": {"000001": {"1": [5, 6, 7, 8]}}})
+    assert set(client.get(f"{V1}/overrides").json()) == {"000000", "000001"}
+    client.put(f"{V1}/overrides", json={"frames": {"000000": {"1": None}}})
+    assert set(client.get(f"{V1}/overrides").json()) == {"000001"}
+
+
+def test_v1_completing_the_review_makes_the_next_step_available(review_client):
+    client, _ = review_client
+    assert client.post(f"{V1}/completion", json={"framesReviewed": 2, "totalFrames": 2}).status_code in (200, 201)
+    workflow = client.get("/api/v1/jobs/job-a", params={"include": "workflow"}).json()["workflow"]
+    assert workflow["steps"]["review"] == "done"

@@ -22,8 +22,8 @@ def client(fake_container):
 
 
 def _allocate_job(test_client) -> str:
-    response = test_client.post("/tracking/jobs/allocate-id")
-    assert response.status_code == 200
+    response = test_client.post("/api/v1/jobs", json={"classes": []})
+    assert response.status_code == 201
     return response.json()["jobId"]
 
 
@@ -55,40 +55,37 @@ def test_job_lists_expose_a_signed_thumbnail_link(client):
     job_id = _allocate_job(test_client)
     _give_job_a_video(container, job_id, "abc.mp4")
 
-    body = test_client.get(f"/tracking/jobs/{job_id}").json()
-    assert body["video_file"] == "abc.mp4"
-    # Lists carry the signed link; the single-job payload leaves it out.
-    assert body["thumbnail_url"] is None
-    listed = test_client.get("/tracking/jobs").json()["items"]
-    mine = next(item for item in listed if item["job_id"] == job_id)
-    assert f"{job_id}/abc.mp4.jpg" in mine["thumbnail_url"]
+    listed = test_client.get("/api/v1/jobs").json()["items"]
+    mine = next(item for item in listed if item["jobId"] == job_id)
+    assert mine["videoFile"] == "abc.mp4"
+    assert f"{job_id}/abc.mp4.jpg" in mine["thumbnailUrl"]
 
     # A draft job with no video has no thumbnail.
     draft_id = _allocate_job(test_client)
-    draft = test_client.get(f"/tracking/jobs/{draft_id}").json()
-    assert draft["video_file"] == ""
-    assert draft["thumbnail_url"] is None
+    draft = next(item for item in test_client.get("/api/v1/jobs").json()["items"] if item["jobId"] == draft_id)
+    assert not draft.get("videoFile") and not draft.get("thumbnailUrl")
 
 
-def test_thumbnail_link_points_at_the_stored_jpeg(client):
+def test_the_workspace_carries_signed_links_to_the_video_and_its_thumbnail(client):
     test_client, container = client
     job_id = _allocate_job(test_client)
     _give_job_a_video(container, job_id, "abc.mp4")
-    url = test_client.get(f"/tracking/jobs/{job_id}/media-url", params={"kind": "thumbnail"}).json()["url"]
-    assert f"{job_id}/abc.mp4.jpg" in url
+    media = test_client.get(f"/api/v1/jobs/{job_id}", params={"include": "media"}).json()["media"]
+    assert f"{job_id}/abc.mp4.jpg" in media["thumbnailUrl"]
+    assert f"{job_id}/abc.mp4" in media["videoUrl"]
 
 
-def test_media_url_is_refused_for_a_job_without_a_video_or_someone_elses(client):
+def test_media_links_are_missing_for_a_job_without_a_video_and_refused_for_someone_elses(client):
     from foundry_api.auth.service import USER_ID_BASE
     from foundry_api.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     test_client, container = client
     job_id = _allocate_job(test_client)
-    assert test_client.get(f"/tracking/jobs/{job_id}/media-url", params={"kind": "video"}).status_code == 404
+    assert test_client.get(f"/api/v1/jobs/{job_id}", params={"include": "media"}).json().get("media") is None
     other = TrackingJob(
         job_id="9999", video_file="v.mp4", output_dir="x", objects=[], status=TrackingJobStatus.COMPLETED,
         created_at="2026-11-14T00:00:00+00:00", updated_at="2026-11-14T00:00:00+00:00", user_id=USER_ID_BASE + 7,
     )
     container.job_repo.upsert(entities.job_to_entity(other))
-    assert test_client.get("/tracking/jobs/9999/media-url", params={"kind": "video"}).status_code == 404
+    assert test_client.get("/api/v1/jobs/9999", params={"include": "media"}).status_code == 404

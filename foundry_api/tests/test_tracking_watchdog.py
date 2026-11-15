@@ -34,21 +34,6 @@ def _find_function(tree, name):
     return None
 
 
-def test_no_fixed_wall_clock_deadline_in_tracking_routes():
-    """The old ``deadline = ... + 330.0`` cap killed healthy long runs.
-
-    A progress-based watchdog may keep a stall timeout (silence) and an
-    absolute safety cap, but there must be no fixed total-run deadline.
-    """
-    source = TRACKING_ROUTES.read_text(encoding="utf-8")
-    assert "Tracking container timed out" not in source, (
-        "the fixed 'Tracking container timed out' deadline must be removed"
-    )
-    assert "+ 330.0" not in source, (
-        "the fixed 330s wall-clock deadline must be removed"
-    )
-
-
 def test_tracking_routes_publish_live_speed_and_eta():
     """The client's run card shows a live frames/s + ETA.
 

@@ -179,13 +179,6 @@ def test_delete_foreign_video_is_404_and_keeps_blob(env):
     ) is not None
 
 
-def test_datasets_list_for_missing_job_is_empty(env):
-    client, _ = env
-    res = client.get("/datasets", params={"jobId": "no-such-job"})
-    assert res.status_code == 200
-    assert res.json() == []
-
-
 @pytest.mark.parametrize("mode,allowed", [("disabled", True), ("oidc", False)])
 def test_legacy_access_only_in_disabled_mode(mode, allowed):
     from foundry_api.auth.ownership import ensure_legacy_access
@@ -264,12 +257,6 @@ def test_unhandled_exception_returns_generic_body(env):
     assert res.json()["traceId"]
 
 
-def test_me_exposes_public_fields_only(env):
-    client, _ = env
-    body = client.get("/api/auth/me").json()
-    assert set(body) == {"user_id", "display_name", "email", "status", "created_at"}
-
-
 def test_payload_error_never_echoes_exception_text():
     from foundry_api.errors import payload_error
 
@@ -316,49 +303,6 @@ def test_mark_interrupted_keeps_drafts_and_dataset_path(fake_container):
 # ---------------------------------------------------------------------------
 # D7: class ids stay unique after a middle class is deleted
 # ---------------------------------------------------------------------------
-
-
-def test_new_class_never_overwrites_after_middle_delete(env):
-    client, _ = env
-    job_id = client.post("/tracking/jobs/allocate-id").json()["jobId"]
-    for name in ("a", "b", "c"):
-        assert client.post(f"/tracking/jobs/{job_id}/classes", json={"name": name}).status_code == 201
-    assert client.delete(f"/tracking/jobs/{job_id}/classes/1").status_code == 200  # ids now 0, 2
-    created = client.post(f"/tracking/jobs/{job_id}/classes", json={"name": "d"})
-    assert created.status_code == 201
-    assert created.json()["id"] == "3"  # was "2" -> overwrote class "c"
-    names = {c["name"] for c in client.get(f"/tracking/jobs/{job_id}/classes").json()}
-    assert names == {"a", "c", "d"}
-
-
-def test_explicit_duplicate_class_id_is_409(env):
-    client, _ = env
-    job_id = client.post("/tracking/jobs/allocate-id").json()["jobId"]
-    assert client.post(f"/tracking/jobs/{job_id}/classes", json={"id": "0", "name": "a"}).status_code == 201
-    res = client.post(f"/tracking/jobs/{job_id}/classes", json={"id": "0", "name": "other"})
-    assert res.status_code == 409
-    assert [c["name"] for c in client.get(f"/tracking/jobs/{job_id}/classes").json()] == ["a"]
-
-
-def test_starting_an_already_running_job_is_409(fake_container):
-    """D10: a retried/double-clicked start must not launch a second worker."""
-    from foundry_api.auth.service import USER_ID_BASE
-    from foundry_api.main import app
-
-    job = TrackingJob(
-        job_id="job-running",
-        video_file="v.mp4",
-        output_dir="blob://datasets/job-running/",
-        objects=[],
-        status=TrackingJobStatus.TRACKING,
-        created_at="2026-11-14T00:00:00+00:00",
-        updated_at="2026-11-14T00:00:00+00:00",
-        user_id=USER_ID_BASE,
-    )
-    fake_container.job_repo.upsert(entities.job_to_entity(job))
-    with TestClient(app) as client:
-        resp = client.post("/tracking/jobs", json={"job_id": "job-running", "objects": []})
-    assert resp.status_code == 409
 
 
 def test_delete_job_cascades_training_runs_and_log_archives(fake_container):

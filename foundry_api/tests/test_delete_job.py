@@ -1,4 +1,4 @@
-"""Regression tests for ``DELETE /tracking/jobs/{job_id}``.
+"""Regression tests for ``DELETE /api/v1/jobs/{job_id}``.
 
 Covers that deleting a job removes the table record, the uploaded video blob,
 the per-job dataset dir, and that the table no longer
@@ -60,9 +60,8 @@ def test_delete_job_removes_record_video_and_dataset(env):
     client, container, upload_root = env
     video_name, dataset = _seed_job(container, upload_root)
 
-    resp = client.delete("/tracking/jobs/1001")
+    resp = client.delete("/api/v1/jobs/1001")
     assert resp.status_code == 200
-    assert "deleted" in resp.json()["message"]
     # No orphaned artifacts on a clean delete.
     assert resp.json()["orphanedArtifacts"] == []
 
@@ -115,9 +114,8 @@ def test_delete_job_removes_active_and_removed_videos(env):
     )
     container.job_repo.upsert(entities.job_to_entity(job))
 
-    resp = client.delete(f"/tracking/jobs/{job_id}")
+    resp = client.delete(f"/api/v1/jobs/{job_id}")
     assert resp.status_code == 200
-    assert "deleted" in resp.json()["message"]
     # Both the active and the removed video are gone.
     assert container.blob_client.get_size(
         container.settings.blob.video_container, keys.video_key(job_id, active)
@@ -131,7 +129,7 @@ def test_delete_job_removes_active_and_removed_videos(env):
 
 def test_delete_missing_job_raises_404(env):
     client, _, _ = env
-    resp = client.delete("/tracking/jobs/9999")
+    resp = client.delete("/api/v1/jobs/9999")
     assert resp.status_code == 404
 
 
@@ -185,7 +183,7 @@ def test_delete_job_cascades_object_class_and_steps_rows(env):
     assert container.class_repo.get(job_id, "0") is not None
     assert container.steps_repo.get(job_id) is not None
 
-    resp = client.delete(f"/tracking/jobs/{job_id}")
+    resp = client.delete(f"/api/v1/jobs/{job_id}")
     assert resp.status_code == 200
 
     # All per-entity rows are gone.

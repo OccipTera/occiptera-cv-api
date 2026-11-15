@@ -53,14 +53,3 @@ def test_workers_and_api_read_the_same_list():
     assert MODEL_CONFIGS["base_plus"]["checkpoint"].endswith("/checkpoints/sam2.1_hiera_base_plus.pt")
     assert ALLOWED_MODELS == load_catalog().training_model_ids
 
-
-def test_catalog_endpoints_list_the_models(fake_container):
-    from foundry_api.main import app
-
-    with TestClient(app) as client:
-        legacy = client.get("/models").json()
-        v1 = client.get("/api/v1/catalog/tracking-models").json()
-        training = client.get("/api/v1/catalog/training-models").json()
-    assert [m["id"] for m in legacy] == [m["id"] for m in v1] == [m.id for m in load_catalog().tracking_models]
-    assert [m for m in v1 if m["default"]] == [next(m for m in v1 if m["id"] == "base_plus")]
-    assert [m["id"] for m in training] == list(load_catalog().training_model_ids)

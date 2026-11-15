@@ -24,15 +24,10 @@
 |---|---|---|---|
 | GET | `/api/v1/datasets` | Your datasets (jobs that have tracking output) | `datasets_list` |
 | GET | `/api/v1/jobs/{job_id}/dataset` | What the job's dataset contains | `dataset_get` |
+| POST | `/api/v1/jobs/{job_id}/dataset-links` | Signed links for dataset files | `datasetLinks_create` |
 | GET | `/api/v1/jobs/{job_id}/dataset/files` | List one folder of the dataset | `dataset_listFiles` |
 | GET | `/api/v1/jobs/{job_id}/dataset/files/content` | Read one small dataset file (image, text, JSON or XML) | `dataset_getFile` |
 | DELETE | `/api/v1/jobs/{job_id}/video` | Remove the job's video | `video_delete` |
-
-## Datasets
-
-| Method | Path | What it does | Operation id |
-|---|---|---|---|
-| POST | `/api/v1/jobs/{job_id}/dataset-links` | Signed links for dataset files | `datasetLinks_create` |
 
 ## Health
 

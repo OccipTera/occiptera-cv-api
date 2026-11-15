@@ -21,35 +21,9 @@ def _blob(container):
 
 
 def _allocate_job(test_client) -> str:
-    response = test_client.post("/tracking/jobs/allocate-id")
-    assert response.status_code == 200
+    response = test_client.post("/api/v1/jobs", json={"classes": []})
+    assert response.status_code == 201
     return response.json()["jobId"]
-
-
-def test_tracking_job_persists_blob_dataset_reference_not_api_path(client, monkeypatch):
-    test_client, container, upload_root = client
-    job_id = _allocate_job(test_client)
-    job = container.services["job"].get_live(job_id)
-    job.video_file = "video-guid.mp4"
-    import asyncio
-
-    asyncio.run(container.services["job"].persist(job))
-    async def no_op_dispatch(*_args):
-        return None
-
-    monkeypatch.setattr(
-        container.services["tracking"], "start_tracking", no_op_dispatch
-    )
-    response = test_client.post(
-        "/tracking/jobs",
-        json={"job_id": job_id, "objects": [], "modelId": "base_plus"},
-    )
-
-    assert response.status_code == 200
-    assert response.json()["output_dir"] == (
-        f"blob://{container.settings.blob.dataset_container}/{job_id}/"
-    )
-    assert not (upload_root / "tracking" / job_id).exists()
 
 
 def _store_video_facts(container, job_id, video_file, **facts):
@@ -63,30 +37,22 @@ def _store_video_facts(container, job_id, video_file, **facts):
     ))
 
 
-def test_metadata_endpoint_answers_from_what_the_media_check_stored(client):
+def test_the_workspace_reports_the_facts_the_media_check_stored(client):
+    import asyncio
+
     test_client, container, _ = client
     job_id, video_file = _allocate_job(test_client), "abc123.mp4"
     _store_video_facts(container, job_id, video_file)
+    job = container.services["job"].get_live(job_id)
+    job.video_file = video_file
+    asyncio.run(container.services["job"].persist(job))
 
-    response = test_client.get(f"/frames/metadata/{job_id}/{video_file}")
-    assert response.status_code == 200
-    assert response.json() == {"width": 1280, "height": 720, "fps": 50.0, "frame_count": 700}
+    video = test_client.get(f"/api/v1/jobs/{job_id}", params={"include": "video"}).json()["video"]
+    assert (video["width"], video["height"], video["fps"], video["frameCount"]) == (1280, 720, 50.0, 700)
 
-    # Nothing is downloaded or decoded to answer it.
-    svc = container.services["video"]
-    with pytest.raises(ValueError):
-        svc.get_metadata(job_id, "../clip.mp4")
-    with pytest.raises(ValueError):
-        svc.get_metadata("../outside", video_file)
-
-
-def test_metadata_endpoint_is_404_when_nothing_is_stored_or_it_belongs_to_another_job(client):
-    test_client, container, _ = client
-    job_id, other_job = _allocate_job(test_client), _allocate_job(test_client)
-    assert test_client.get(f"/frames/metadata/{job_id}/missing.mp4").status_code == 404
-    # A row still being checked has no facts yet.
-    _store_video_facts(container, job_id, "pending.mp4", width=None, height=None, fps=None, frame_count=None)
-    assert test_client.get(f"/frames/metadata/{job_id}/pending.mp4").status_code == 404
-    # The row belongs to a different job.
-    _store_video_facts(container, other_job, "theirs.mp4")
-    assert test_client.get(f"/frames/metadata/{job_id}/theirs.mp4").status_code == 404
+    # A video still being checked has no facts yet; a job without a video has no video block at all.
+    _store_video_facts(container, job_id, video_file, width=None, height=None, fps=None, frame_count=None)
+    pending = test_client.get(f"/api/v1/jobs/{job_id}", params={"include": "video"}).json()["video"]
+    assert not pending.get("width")
+    other = _allocate_job(test_client)
+    assert test_client.get(f"/api/v1/jobs/{other}", params={"include": "video"}).json().get("video") is None

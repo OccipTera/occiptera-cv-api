@@ -62,3 +62,16 @@ def test_every_training_run_route_checks_that_the_caller_owns_the_run():
         if "{run_id}" in r.path and "/tracking-runs/" not in r.path and require_run_access not in _calls(r.dependant)
     ]
     assert not missing, "training-run routes without require_run_access:\n" + "\n".join(missing)
+
+
+def test_the_app_serves_only_versioned_internal_and_health_routes():
+    """The first client's unversioned routes (/tracking, /training, /datasets, /quality-check, ...) are gone."""
+    from foundry_api.main import app
+
+    allowed = ("/api/v1/", "/internal/v1/", "/health/")
+    docs = {"/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect", "/"}
+    stray = sorted(
+        {route.path for route in app.routes if hasattr(route, "path")
+         and not route.path.startswith(allowed) and route.path not in docs}
+    )
+    assert stray == [], f"routes outside /api/v1, /internal/v1 and /health: {stray}"

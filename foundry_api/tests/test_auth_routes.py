@@ -14,13 +14,6 @@ from foundry_api.config import AuthSettings
 # /api/auth/mode (public)
 # ---------------------------------------------------------------------------
 
-def test_auth_mode_returns_disabled(fake_container):
-    with TestClient(_app_for(fake_container)) as client:
-        resp = client.get("/api/auth/mode")
-    assert resp.status_code == 200
-    assert resp.json() == {"mode": "disabled"}
-
-
 def _app_for(container):
     """Build a fresh FastAPI app wired to the given (fake) container.
 
@@ -29,7 +22,7 @@ def _app_for(container):
     """
     from fastapi import FastAPI
     from foundry_api.auth.pipeline import AuthPipelineMiddleware
-    from foundry_api.routes.auth import router as auth_router
+    from foundry_api.api.v1.me import router as auth_router
 
     app = FastAPI()
     app.state.container = container
@@ -39,17 +32,17 @@ def _app_for(container):
 
 
 # ---------------------------------------------------------------------------
-# /api/auth/me + profile (authenticated)
+# /api/v1/me + profile (authenticated)
 # ---------------------------------------------------------------------------
 
 def test_me_returns_dev_user_in_disabled_mode(fake_container):
     app = _app_for(fake_container)
     with TestClient(app) as client:
-        resp = client.get("/api/auth/me")
+        resp = client.get("/api/v1/me")
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "active"
-    assert body["user_id"] >= 1000
+    assert body["userId"] >= 1000
     # The dev identity is used.
     assert fake_container.user_identity_repo.get("local-dev", "local-dev") is not None
 
@@ -57,38 +50,9 @@ def test_me_returns_dev_user_in_disabled_mode(fake_container):
 def test_me_is_stable_across_requests(fake_container):
     app = _app_for(fake_container)
     with TestClient(app) as client:
-        first = client.get("/api/auth/me").json()
-        second = client.get("/api/auth/me").json()
-    assert first["user_id"] == second["user_id"]
-
-
-def test_update_profile(fake_container):
-    app = _app_for(fake_container)
-    with TestClient(app) as client:
-        user_id = client.get("/api/auth/me").json()["user_id"]
-        resp = client.put(
-            "/api/auth/profile", json={"display_name": "Renamed Dev"}
-        )
-    assert resp.status_code == 200
-    assert resp.json()["display_name"] == "Renamed Dev"
-
-
-def test_update_profile_rejects_blank(fake_container):
-    app = _app_for(fake_container)
-    with TestClient(app) as client:
-        client.get("/api/auth/me")
-        resp = client.put("/api/auth/profile", json={"display_name": "   "})
-    # The service raises ValueError -> FastAPI maps unexpected errors to 500,
-    # but the Pydantic min_length=1 rejects it first with 422.
-    assert resp.status_code == 422
-
-
-def test_logout_returns_null_in_disabled_mode(fake_container):
-    app = _app_for(fake_container)
-    with TestClient(app) as client:
-        resp = client.post("/api/auth/logout")
-    assert resp.status_code == 200
-    assert resp.json() == {"end_session_url": None}
+        first = client.get("/api/v1/me").json()
+        second = client.get("/api/v1/me").json()
+    assert first["userId"] == second["userId"]
 
 
 def test_logout_end_session_url_strips_v2_0():
@@ -139,7 +103,7 @@ def test_me_401_without_token_in_oidc_mode(fake_container, monkeypatch):
     _use_oidc_mode(fake_container, monkeypatch)
     app = _app_for(fake_container)
     with TestClient(app) as client:
-        resp = client.get("/api/auth/me")
+        resp = client.get("/api/v1/me")
     assert resp.status_code == 401
 
 
@@ -148,7 +112,7 @@ def test_me_401_with_malformed_bearer(fake_container, monkeypatch):
     app = _app_for(fake_container)
     with TestClient(app) as client:
         resp = client.get(
-            "/api/auth/me", headers={"Authorization": "Bearer not.a.jwt"}
+            "/api/v1/me", headers={"Authorization": "Bearer not.a.jwt"}
         )
     assert resp.status_code == 401
 
@@ -157,12 +121,12 @@ def test_me_403_for_suspended_user(fake_container, monkeypatch):
     # In disabled mode we get the dev user; suspend it, then /me must 403.
     app = _app_for(fake_container)
     with TestClient(app) as client:
-        user_id = client.get("/api/auth/me").json()["user_id"]
+        user_id = client.get("/api/v1/me").json()["userId"]
         # Suspend via the service directly.
         import asyncio
 
         asyncio.run(
             fake_container.services["user"].set_status(user_id, "suspended")
         )
-        resp = client.get("/api/auth/me")
+        resp = client.get("/api/v1/me")
     assert resp.status_code == 403

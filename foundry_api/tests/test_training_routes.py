@@ -101,6 +101,50 @@ def _make_dataset(container, upload_root: Path, job_id: str, with_overrides: boo
     return dataset_dir
 
 
+class _V1Shim:
+    """Lets the tests keep their shape while the calls go through ``/api/v1``.
+
+    ``/training/start`` -> ``POST /jobs/{id}/training-runs``, ``/training/runs`` -> ``GET /training-runs``,
+    ``/training/{id}/stop|metrics|model`` -> the run's ``cancel``, ``?include=metrics`` and weights link.
+    """
+
+    class _Metrics:
+        def __init__(self, response):
+            self._response = response
+            self.status_code = response.status_code
+
+        def json(self):
+            body = self._response.json()
+            return body.get("metrics", body) if self.status_code == 200 else body
+
+    def __init__(self, client):
+        self._client = client
+        self.app = client.app
+
+    def post(self, path, json=None, **kw):
+        if path == "/training/start":
+            body = dict(json or {})
+            job = body.pop("jobId", "")
+            return self._client.post(f"/api/v1/jobs/{job}/training-runs", json=body, **kw)
+        if path.startswith("/training/") and path.endswith("/stop"):
+            run = path.split("/")[2]
+            return self._client.post(f"/api/v1/training-runs/{run}/cancel", **kw)
+        raise AssertionError(f"no v1 route for POST {path}")
+
+    def get(self, path, params=None, **kw):
+        if path == "/training/runs":
+            return self._client.get("/api/v1/training-runs", params=params, **kw)
+        if path == "/training/models":
+            return self._client.get("/api/v1/catalog/training-models", **kw)
+        if path.startswith("/training/") and path.endswith("/metrics"):
+            run = path.split("/")[2]
+            return self._Metrics(self._client.get(f"/api/v1/training-runs/{run}", params={"include": "metrics"}, **kw))
+        if path.startswith("/training/") and path.endswith("/model"):
+            run = path.split("/")[2]
+            return self._client.get(f"/api/v1/training-runs/{run}/artifacts/model", **kw)
+        raise AssertionError(f"no v1 route for GET {path}")
+
+
 @pytest.fixture()
 def env(fake_container, monkeypatch):
     """Wire the app to the fake container and stub the cv2 image extraction.
@@ -147,7 +191,7 @@ def env(fake_container, monkeypatch):
     from foundry_api.main import app
 
     with TestClient(app) as client:
-        yield client, calls, training_service, upload_root, container.services["runs"]
+        yield _V1Shim(client), calls, training_service, upload_root, container.services["runs"]
 
 
 def _seed_job(container, upload_root: Path, job_id: str, video: Path):
@@ -238,10 +282,11 @@ def test_start_rejects_bad_model(env, tmp_path):
 
 @pytest.mark.parametrize(
     ("field", "value"),
-    [("epochs", 0), ("batchSize", 0), ("imageSize", 0), ("jobId", "")],
+    [("epochs", 0), ("batchSize", 0), ("imageSize", 0)],
 )
-def test_start_rejects_invalid_training_parameters(env, field, value):
+def test_start_rejects_invalid_training_parameters(env, tmp_path, field, value):
     client, *_ = env
+    _seed(env, tmp_path)
     payload = {"jobId": "job-1", "modelId": "yolov8n", field: value}
     res = client.post("/training/start", json=payload)
     assert res.status_code == 422
@@ -443,8 +488,8 @@ def test_stop_training_cancels_the_run_and_cleans_up(env, tmp_path):
 
     response = client.post(f"/training/{run_id}/stop")
 
-    assert response.status_code == 200
-    assert response.json() == {"status": "cancelling"}
+    assert response.status_code == 202
+    assert response.json()["status"] == "CANCELLING"
     assert training_service._runs[run_id]["status"] == "CANCELLING"
     assert _find_run(runs, run_id).cancel_requested_at is not None
 
@@ -543,7 +588,7 @@ def test_download_training_model_serves_weights(env, tmp_path):
     _wait_status(training_service, run_id)
 
     res = client.get(f"/training/{run_id}/model", follow_redirects=False)
-    assert res.status_code == 307
+    assert res.status_code == 302
     assert res.headers["location"] == (
         f"fake://blob/{container.settings.blob.training_container}/{model_key}"
     )

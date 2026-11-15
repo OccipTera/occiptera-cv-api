@@ -160,21 +160,6 @@ def test_worker_events_batch_publishes_to_the_job_stream(env):
     assert client.post(url, json=body, headers={"Authorization": "Bearer wrong"}).status_code == 401
 
 
-def test_job_list_carries_progress_for_running_jobs_only(env):
-    client, container = env
-    seed(container, "1002")  # also TRACKING
-    done = TrackingJob(job_id="1003", video_file="v.mp4", output_dir="x", objects=[],
-                       status=TrackingJobStatus.COMPLETED, created_at="2026-11-14T00:00:00+00:00",
-                       updated_at="2026-11-14T00:00:00+00:00", user_id=1000)
-    container.job_repo.upsert(entities.job_to_entity(done))
-    asyncio.run(container.events.publish(1000, {"jobId": "1001", "type": "progress", "scope": "tracking",
-                                                "data": {"percent": 37.0, "stage": "propagating"}}))
-    items = {i["job_id"]: i for i in client.get("/tracking/jobs").json()["items"]}
-    assert items["1001"]["live"]["percent"] == 37.0 and items["1001"]["live"]["stage"] == "propagating"
-    assert "live" in items["1002"]            # running, no snapshot yet: job-row baseline
-    assert "live" not in items["1003"]        # finished jobs carry none
-
-
 def _jwt_expiring_at(exp: float) -> str:
     import base64
     import time as _time  # noqa: F401
