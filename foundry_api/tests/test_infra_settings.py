@@ -113,3 +113,31 @@ def test_the_cloud_workers_need_no_tables_connection_and_one_message_per_run():
 def test_the_api_gets_the_sign_in_settings_a_production_start_needs():
     names = set(_api_env_names())
     assert {"AUTH_ISSUERS", "AUTH_CLIENT_ID", "AUTH_API_AUDIENCE"} <= names
+
+
+# -- no account keys, a budget -------------------------------------------------------------------------------------------
+
+
+def test_no_container_is_given_a_storage_key_or_connection_string():
+    infra = REPO / "infra"
+    for path in [infra / "main.bicep", *sorted((infra / "modules").glob("*.bicep"))]:
+        text = path.read_text(encoding="utf-8")
+        names = set(re.findall(r"\{ name: '([A-Z][A-Z0-9_]+)'", text))
+        keyish = {n for n in names if "CONNECTION_STRING" in n or n.endswith("_KEY")} - {"APPLICATIONINSIGHTS_CONNECTION_STRING"}
+        assert not keyish, f"{path.name} gives a container a secret by name: {sorted(keyish)}"
+        assert "allowSharedKeyAccess: true" not in text, f"{path.name} enables shared-key access on storage"
+
+
+def test_storage_keys_are_never_read_by_the_templates():
+    for path in (REPO / "infra").rglob("*.bicep"):
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(r"(\w+)\.listKeys\(", text):
+            # The Container Apps environment needs its Log Analytics workspace key to send logs; storage keys are never needed.
+            assert match.group(1) == "workspace", f"{path.name} reads keys from {match.group(1)}"
+
+
+def test_the_budget_module_is_wired_and_off_by_default():
+    assert "param budgetAmount int = 0" in MAIN
+    assert "module budget 'modules/budget.bicep' = if (budgetAmount > 0" in MAIN
+    budget = (REPO / "infra" / "modules" / "budget.bicep").read_text(encoding="utf-8")
+    assert "thresholdType: 'Forecasted'" in budget and "threshold: 80" in budget
