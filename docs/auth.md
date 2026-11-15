@@ -20,7 +20,10 @@ with interactive docs on. Set it in every deployed environment.
   cached; an unknown key id causes at most one refetch per
   `AUTH_JWKS_MIN_REFRESH_SECONDS` (default 300), so a flood of forged key ids cannot
   hammer the identity provider.
-- Issuer is in `AUTH_ISSUERS`; audience is `AUTH_API_AUDIENCE` (or the client id).
+- Issuer is in `AUTH_ISSUERS`; audience is `AUTH_API_AUDIENCE` (or the client id). Set `AUTH_API_AUDIENCE` to the API app's
+  Application ID URI, normally `api://<API app id>`: the browser's scope is built from it, and for that form the API also
+  accepts the bare app id, which is what Entra version 2.0 access tokens carry as `aud`. The API app registration must issue
+  version 2.0 tokens (`requestedAccessTokenVersion: 2`), because the issuer checked is the `/v2.0` one.
 - Not expired, with `AUTH_CLOCK_SKEW_SECONDS` of leeway (default 60).
 - Carries the `AUTH_REQUIRED_SCOPE` (default `access_as_user`) when it is an access token.
 
@@ -85,8 +88,8 @@ https. Inline styles are allowed because React sets style attributes.
 
 ## Not done yet
 
-- Entra app registrations (API app with `access_as_user`, SPA app, worker role) are not
-  scripted; create them by hand and set the variables above.
+- Entra app registrations: `infra/entra/entra_setup.py` creates them (API app with `access_as_user` and the `Worker` role, SPA app)
+  through Microsoft Graph; it has not been run against a real tenant, so read its `--dry-run` output first.
 - One shared auth package for all services (the API now uses `auth_core` for
   token checks and `foundry_api/auth` for the rest; merging them is cosmetic).
 - The CSP has not been checked in a browser against the deployed site, and the Observatory
