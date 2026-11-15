@@ -92,8 +92,8 @@ class LogArchiveRepository:
         for row in self.list_segments(job_id):
             try:
                 self._factory.execute(
-                    lambda r=row["RowKey"]: self._client.delete_entity(
-                        partition_key=partition_key_for(job_id), row_key=r
+                    lambda: self._client.delete_entity(
+                        partition_key=partition_key_for(job_id), row_key=row["RowKey"]
                     )
                 )
                 deleted += 1

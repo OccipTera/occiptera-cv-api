@@ -46,7 +46,8 @@ def clean_event(raw: dict[str, Any]) -> dict[str, Any]:
     level = "warning" if level == "warn" else level
     event_type = str(raw.get("type", "log"))
     scope = str(raw.get("scope", "job"))
-    data = raw.get("data") if isinstance(raw.get("data"), dict) else {}
+    raw_data = raw.get("data")
+    data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
     safe_data: dict[str, Any] = {}
     for key, value in list(data.items())[:MAX_DATA_KEYS]:
         if isinstance(value, (str, int, float, bool)) or value is None:

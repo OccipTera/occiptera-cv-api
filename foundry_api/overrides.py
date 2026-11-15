@@ -36,7 +36,7 @@ OVERRIDES_FILENAME = "box_overrides.json"
 _MASK_NAME = re.compile(r"^(\d{6})_obj(\d+)\.png$")
 
 
-def _overrides_path(dataset_dir: Path) -> Path:
+def _overrides_path(dataset_dir: Path | str) -> Path:
     return Path(dataset_dir) / "review" / OVERRIDES_FILENAME
 
 
@@ -180,7 +180,7 @@ def _mask_bbox(mask_path: Path) -> tuple[int, int, int, int] | None:
     return (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
 
 
-def _yolo_line(class_id: int, bbox: tuple[int, int, int, int], width: int, height: int) -> str:
+def _yolo_line(class_id: int, bbox: tuple[float, float, float, float], width: int, height: int) -> str:
     """``<class_id> <cx> <cy> <bw> <bh>`` at 6 dp — same conversion as
     ``bbox_to_yolo`` + ``format_yolo_line`` in ``workers/common.py``."""
     x1, y1, x2, y2 = bbox

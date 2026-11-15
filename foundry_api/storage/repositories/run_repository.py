@@ -88,7 +88,7 @@ class RunRepository:
         for row in self.list_for_job(job_id):
             try:
                 self._factory.execute(
-                    lambda r=row: self._client.delete_entity(partition_key=r["PartitionKey"], row_key=r["RowKey"])
+                    lambda: self._client.delete_entity(partition_key=row["PartitionKey"], row_key=row["RowKey"])
                 )
                 count += 1
             except HttpResponseError as exc:

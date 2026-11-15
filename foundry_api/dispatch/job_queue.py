@@ -145,6 +145,7 @@ class AzureJobQueue:
             if self._connection_string:
                 client = self._QueueClient.from_connection_string(self._connection_string, name)
             else:
+                assert self._account_url is not None, "account_url required when connection_string is absent"
                 client = self._QueueClient(
                     account_url=self._account_url, queue_name=name, credential=self._credential
                 )
