@@ -47,3 +47,69 @@ def test_the_container_health_probe_uses_a_route_that_exists():
     paths = {getattr(r, "path", None) for r in app.routes}
     paths |= {c.path for r in app.routes if hasattr(r, "effective_route_contexts") for c in r.effective_route_contexts()}
     assert probe and probe.group(1) in paths
+
+
+# -- the worker jobs ------------------------------------------------------------------------------------------------
+
+MAIN = (REPO / "infra" / "main.bicep").read_text(encoding="utf-8")
+JOB = (REPO / "infra" / "modules" / "worker-job.bicep").read_text(encoding="utf-8")
+STORAGE = (REPO / "infra" / "modules" / "storage.bicep").read_text(encoding="utf-8")
+
+
+def _job_modules() -> dict[str, list[str]]:
+    """Each worker job module in main.bicep with the queues it was given."""
+    found = {}
+    for match in re.finditer(r"module (\w+Job) 'modules/worker-job\.bicep'.*?\n}\n", MAIN, flags=re.S):
+        queues = re.search(r"queueNames: \[([^\]]*)\]", match.group(0))
+        found[match.group(1)] = re.findall(r"'([^']+)'", queues.group(1)) if queues else []
+    return found
+
+
+def test_all_three_workers_have_a_job_on_the_queues_the_dispatcher_uses():
+    from foundry_api.dispatch.messages import QUEUE_FOR_KIND
+
+    def queues_of(*kinds):
+        return {QUEUE_FOR_KIND[kind] for kind in kinds}
+
+    from foundry_api.dispatch.messages import JobKind
+
+    jobs = _job_modules()
+    assert set(jobs) == {"mediaJob", "trackingJob", "trainingJob"}
+    wanted = {
+        "mediaJob": queues_of(JobKind.MEDIA_PROBE, JobKind.QUALITY_RUN, JobKind.DATASET_PREPARE),
+        "trackingJob": queues_of(JobKind.TRACKING_RUN, JobKind.REANCHOR_RUN),
+        "trainingJob": queues_of(JobKind.TRAINING_RUN),
+    }
+    for name, queues in wanted.items():
+        assert set(jobs[name]) == queues, f"{name} listens to {jobs[name]}, the dispatcher uses {sorted(queues)}"
+
+
+def test_every_queue_a_job_listens_to_is_created_by_the_storage_template():
+    created = set(re.findall(r"'(jobs-[a-z]+(?:-poison)?)'", STORAGE))
+    for name, queues in _job_modules().items():
+        assert set(queues) <= created, f"{name}: queues the storage template does not create"
+
+
+def test_worker_job_variables_are_ones_the_workers_read():
+    names = set(re.findall(r"\{ name: '([A-Z][A-Z0-9_]+)'", JOB))
+    assert {"WORKER_MODE", "WORKER_QUEUES", "WORKER_API_URL", "WORKER_API_SCOPE", "AZURE_QUEUE_ACCOUNT_URL"} <= names
+    unknown = sorted(names - _documented() - PLATFORM)
+    assert not unknown, f"infra/modules/worker-job.bicep sets variables nothing reads: {unknown}"
+
+
+def test_workers_use_their_identity_not_the_shared_secret():
+    # No variable of that name is set on any container (comments may mention it).
+    assert "{ name: 'WORKER_SHARED_SECRET'" not in MAIN and "{ name: 'WORKER_SHARED_SECRET'" not in JOB
+    assert "WORKER_API_SCOPE" in JOB and "'.default'" not in JOB  # the scope is built from the API audience in main.bicep
+    assert "/.default" in MAIN
+
+
+def test_the_cloud_workers_need_no_tables_connection_and_one_message_per_run():
+    assert "'AZURE_TABLE_AUTH_MODE', value: 'disabled'" in JOB
+    assert "{ name: 'WORKER_MODE', value: 'single' }" in JOB
+    assert "replicaRetryLimit: 0" in JOB  # the queue's own retry decides, so a crash cannot run a message twice
+
+
+def test_the_api_gets_the_sign_in_settings_a_production_start_needs():
+    names = set(_api_env_names())
+    assert {"AUTH_ISSUERS", "AUTH_CLIENT_ID", "AUTH_API_AUDIENCE"} <= names
