@@ -123,6 +123,13 @@ async def lifespan(app: FastAPI):
     if container.table_factory is not None:
         try:
             container.table_factory.ensure_tables()
+            try:
+                # Copy rows from an old table layout to the new one (idempotent; the old tables are only read).
+                from foundry_api.storage.migrations import run_migrations
+
+                await asyncio.to_thread(run_migrations, container.table_factory)
+            except Exception:  # noqa: BLE001 - a failed copy must not stop the API; reads fall back to the old table
+                logger.exception("Storage migration failed; continuing with the old tables as a fallback")
             # Mark any job that was mid-run when the API last exited as FAILED.
             interrupted = container.services["job"].mark_interrupted()
             if interrupted:

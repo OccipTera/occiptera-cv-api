@@ -147,7 +147,7 @@ class VideoUploadService:
 
         # Resume: the same file for the same job while an upload is in progress
         # returns the existing upload (works from another tab or after a reload).
-        rows = await asyncio.to_thread(self._c.video_repo.list)
+        rows = await asyncio.to_thread(self._c.video_repo.list_for_job, job_id)
         for row in rows:
             if (
                 str(row.get("jobId") or "") == job_id
@@ -161,8 +161,9 @@ class VideoUploadService:
 
         # Quota: bytes this user already has in unfinished uploads.
         if owned_job_ids is not None:
+            in_progress = await asyncio.to_thread(self._c.video_repo.list_in_progress)
             pending = sum(
-                int(r.get("sizeBytes") or 0) for r in rows
+                int(r.get("sizeBytes") or 0) for r in in_progress
                 if r.get("stagingBlob") and r.get("status") == STATUS_UPLOADING
                 and str(r.get("jobId") or "") in owned_job_ids and not self._expired(r)
             )
@@ -361,8 +362,8 @@ class VideoUploadService:
             await self._publish(job, str(row["RowKey"]), "upload.rejected", REASONS[code], "warning", STATUS_REJECTED)
 
     async def _find_by_prefix(self, job_id: str, stem: str) -> dict[str, Any] | None:
-        for row in await asyncio.to_thread(self._c.video_repo.list):
-            if str(row.get("jobId") or "") == job_id and str(row["RowKey"]).startswith(stem):
+        for row in await asyncio.to_thread(self._c.video_repo.list_for_job, job_id):
+            if str(row["RowKey"]).startswith(stem):
                 return row
         return None
 

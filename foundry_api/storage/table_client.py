@@ -63,7 +63,11 @@ def etag_update_kwargs(entity: Any) -> dict[str, Any]:
 # Table names are fixed by the data model (plan §2). Centralizing them here
 # means the rest of the codebase never hardcodes a table name.
 TABLE_TRACKING_JOBS = "TrackingJobs"
-TABLE_JOB_REANNOTATION = "JobReannotations"
+# Quality-check findings and the reviewer's decisions, one row per job. It was called "JobReannotations" (the old
+# word for quality review); rows are copied over at start-up (storage/migrations.py) and the old table is read as a
+# fallback until it is dropped on purpose.
+TABLE_JOB_REANNOTATION = "QualityIssues"
+LEGACY_TABLE_JOB_REANNOTATION = "JobReannotations"
 TABLE_JOB_REVIEW = "JobReviews"
 TABLE_TRAINING_RUNS = "TrainingRuns"
 TABLE_JOB_TRAINING = "JobTraining"
@@ -222,6 +226,7 @@ __all__ = [
     "etag_update_kwargs",
     "TABLE_TRACKING_JOBS",
     "TABLE_JOB_REANNOTATION",
+    "LEGACY_TABLE_JOB_REANNOTATION",
     "TABLE_JOB_REVIEW",
     "TABLE_TRAINING_RUNS",
     "TABLE_JOB_TRAINING",

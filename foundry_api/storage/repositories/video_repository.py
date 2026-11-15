@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins  # the class has a method called `list`, which hides the built-in inside it
 from typing import Any
 
 from azure.core.exceptions import HttpResponseError
@@ -42,6 +43,21 @@ class VideoRepository:
     def list(self) -> list[dict[str, Any]]:
         entities = self._factory.execute(
             lambda: list(self._client.query_entities("PartitionKey eq 'videos'"))
+        )
+        return [dict(e) for e in entities]
+
+    def list_for_job(self, job_id: str) -> builtins.list[dict[str, Any]]:
+        """The video rows of one job. The filter runs in the service, so only that job's rows travel."""
+        safe = str(job_id).replace("'", "''")
+        entities = self._factory.execute(
+            lambda: list(self._client.query_entities(f"PartitionKey eq 'videos' and jobId eq '{safe}'"))
+        )
+        return [dict(e) for e in entities]
+
+    def list_in_progress(self) -> builtins.list[dict[str, Any]]:
+        """Uploads still being sent (every user's): the set a quota check needs, without reading every video."""
+        entities = self._factory.execute(
+            lambda: list(self._client.query_entities("PartitionKey eq 'videos' and status eq 'uploading'"))
         )
         return [dict(e) for e in entities]
 

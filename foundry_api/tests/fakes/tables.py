@@ -164,6 +164,12 @@ class FakeVideoRepository:
     def list(self) -> list[dict[str, Any]]:
         return [copy.deepcopy(row) for row in self._rows.values()]
 
+    def list_for_job(self, job_id: str) -> list[dict[str, Any]]:
+        return [copy.deepcopy(r) for r in self._rows.values() if str(r.get("jobId") or "") == str(job_id)]
+
+    def list_in_progress(self) -> list[dict[str, Any]]:
+        return [copy.deepcopy(r) for r in self._rows.values() if r.get("status") == "uploading"]
+
     def upsert(self, entity: dict[str, Any]) -> None:
         self._rows[str(entity["RowKey"])] = copy.deepcopy(entity)
 
