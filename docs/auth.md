@@ -37,8 +37,11 @@ an older client working.
 - `backend/foundry_api/tests/test_route_authorisation.py` walks the route table and
   fails if a new `/api/v1` route lacks the right dependency. Add the dependency to the
   router or route; do not rely on the handler remembering.
-- Workers authenticate to `/internal/v1/worker` with `WORKER_SHARED_SECRET` (at least
-  32 random bytes). They never see user tokens.
+- Workers authenticate to `/internal/v1/worker` in one of two ways. Locally, with `WORKER_SHARED_SECRET` (at least 32
+  random bytes). In the cloud, with an Entra app token from their managed identity that carries the `Worker` app role:
+  leave `WORKER_SHARED_SECRET` unset on the API and the workers and set `WORKER_API_SCOPE` (for example
+  `api://<api app id>/.default`) on the workers. A person's token never passes (it has no `Worker` role), and the secret stops
+  working the moment it is unset. Workers never see user tokens.
 
 ## Hardening already in place
 

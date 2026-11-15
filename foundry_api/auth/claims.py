@@ -36,6 +36,9 @@ from auth_core.claims import (
 from auth_core.claims import (
     validate_bearer as _validate_bearer,
 )
+from auth_core.claims import (
+    validate_worker_bearer as _validate_worker_bearer,
+)
 
 
 def _as_auth_config(settings: Any) -> AuthConfig:
@@ -62,6 +65,10 @@ async def validate_bearer(
     return await _validate_bearer(authorization_header, _as_auth_config(settings))
 
 
+async def validate_worker_bearer(authorization_header: str | None, settings: Any) -> dict[str, Any]:
+    return await _validate_worker_bearer(authorization_header, _as_auth_config(settings))
+
+
 async def extract_identity(
     request_headers: dict[str, str], settings: Any
 ):
@@ -77,6 +84,7 @@ __all__ = [
     "IdentityValidationError",
     "extract_identity",
     "validate_bearer",
+    "validate_worker_bearer",
     "end_session_url",
     "bearer_token_exp_seconds",
 ]
