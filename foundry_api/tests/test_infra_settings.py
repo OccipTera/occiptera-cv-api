@@ -132,8 +132,9 @@ def test_storage_keys_are_never_read_by_the_templates():
     for path in (REPO / "infra").rglob("*.bicep"):
         text = path.read_text(encoding="utf-8")
         for match in re.finditer(r"(\w+)\.listKeys\(", text):
-            # The Container Apps environment needs its Log Analytics workspace key to send logs; storage keys are never needed.
-            assert match.group(1) == "workspace", f"{path.name} reads keys from {match.group(1)}"
+            # The Container Apps environment needs its Log Analytics workspace key to send logs, and Redis here is key-authenticated
+            # (its key goes to Key Vault); storage keys are never needed.
+            assert match.group(1) in {"workspace", "redis"}, f"{path.name} reads keys from {match.group(1)}"
 
 
 def test_the_budget_module_is_wired_and_off_by_default():
@@ -141,3 +142,34 @@ def test_the_budget_module_is_wired_and_off_by_default():
     assert "module budget 'modules/budget.bicep' = if (budgetAmount > 0" in MAIN
     budget = (REPO / "infra" / "modules" / "budget.bicep").read_text(encoding="utf-8")
     assert "thresholdType: 'Forecasted'" in budget and "threshold: 80" in budget
+
+
+# -- findings from the infra review (Q16) --------------------------------------------------------------------------------
+
+
+def test_the_redis_key_reaches_the_api_through_key_vault_never_as_plain_text():
+    assert "{ name: 'REDIS_PASSWORD', secretRef: 'redis-key' }" in MAIN
+    assert "REDIS_PASSWORD', value" not in MAIN
+    assert "keyVaultUrl: keyvault.outputs.redisKeySecretUri" in MAIN
+    redis = (REPO / "infra" / "modules" / "redis.bicep").read_text(encoding="utf-8")
+    assert "@secure()\noutput primaryKey" in redis  # a secure output, not shown in deployment history
+    vault = (REPO / "infra" / "modules" / "keyvault.bicep").read_text(encoding="utf-8")
+    assert "@secure()" in vault and "Microsoft.KeyVault/vaults/secrets" in vault
+
+
+def test_the_api_identity_can_read_key_vault_secrets():
+    # The container resolves the secret with its own identity, so that identity needs the Key Vault Secrets User role.
+    vault_call = MAIN[MAIN.index("module keyvault"):]
+    vault_call = vault_call[: vault_call.index("\n}\n")]
+    assert "identities.outputs.apiPrincipalId" in vault_call
+
+
+def test_browser_uploads_do_not_depend_on_the_api_setting_cors_at_runtime():
+    # With a managed identity the API cannot change the account's CORS; this rule is what the browser meets in the cloud.
+    assert "allowedHeaders: ['*']" in STORAGE and "exposedHeaders: ['*']" in STORAGE
+    assert "'PUT'" in STORAGE and "'GET'" in STORAGE
+
+
+def test_a_slow_first_start_is_not_killed_by_the_liveness_probe():
+    app = (REPO / "infra" / "modules" / "api-app.bicep").read_text(encoding="utf-8")
+    assert "type: 'Startup'" in app and "type: 'Liveness'" in app
