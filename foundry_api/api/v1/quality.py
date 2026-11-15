@@ -18,6 +18,7 @@ from foundry_api.api.pagination import decode_cursor, encode_cursor
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user, get_quality_service
+from foundry_api.dispatch.runs import utcnow
 from foundry_api.errors import QUALITY_CHECK_FAILED
 from foundry_api.models import User
 
@@ -27,6 +28,10 @@ router = APIRouter(prefix="/api/v1/jobs/{job_id}", tags=["Quality"], dependencie
 IssueStatus = Literal["pending", "accepted", "reannotated", "ignored", "not_visible"]
 MAX_PAGE = 200
 MAX_FRAMES_PER_ACTION = 5000
+
+
+# How long a COMPLETED run may take to have its results stored before the check is called failed.
+RESULT_WAIT_SECONDS = 60.0
 
 
 class QualityCheckRun(CamelModel):
@@ -111,6 +116,15 @@ async def get_quality_check(job_id: str, check_id: str, request: Request, user: 
     entry = None
     if run.state.value == "COMPLETED":
         entry = await get_quality_service(request).get_reannotation(job_id)
+        if entry is None or entry.get("runId") != run.attempt_id:
+            # The run is marked COMPLETED a moment before its results are stored. Until they are,
+            # the check is still finishing (a client that listed the issues now would see none).
+            entry = None
+            waited = (utcnow() - run.finished_at).total_seconds() if run.finished_at else 0.0
+            if waited < RESULT_WAIT_SECONDS:
+                return QualityCheckRun(run_id=run.attempt_id, state="RUNNING", progress=run.progress)
+            return QualityCheckRun(run_id=run.attempt_id, state="FAILED", progress=run.progress,
+                                   error=QUALITY_CHECK_FAILED)
     return _view(run, entry)
 
 

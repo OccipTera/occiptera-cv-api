@@ -125,12 +125,17 @@ class QualityService:
         return issues
 
     async def persist_reannotation(
-        self, job_id: str, summary: dict[str, Any] | None, issues: list[dict[str, Any]]
+        self, job_id: str, summary: dict[str, Any] | None, issues: list[dict[str, Any]],
+        run_id: str | None = None,
     ) -> None:
         """Write the QC review state to the ``jobreannotation`` table.
 
         Also keeps the job's persisted ``steps`` in sync with the outcome: a
         clean pass records the ``reannotate`` step; open issues drop it.
+
+        ``run_id`` names the quality-check run these results belong to, so a caller following
+        that run can tell when its results are readable (the run is marked COMPLETED a moment
+        before they are stored). Later edits by a reviewer keep the id already stored.
         """
         if not job_id or any(part in job_id for part in ("/", "\\", "..")):
             raise ValueError("Invalid job id for quality-check persistence")
@@ -155,6 +160,10 @@ class QualityService:
             "updatedAt": _now_iso(),
         }
         entity = entities.reannotation_to_entity(job_id, reannotation)
+        if run_id is None:
+            previous = await asyncio.to_thread(self._c.reannotation_repo.get, job_id)
+            run_id = (previous or {}).get("runId")
+        entity["runId"] = run_id or ""
         entity["issuesBlobKey"] = issues_blob_key
         entity["issueCount"] = len(issues)
         await asyncio.to_thread(self._c.reannotation_repo.upsert, entity)
@@ -194,6 +203,8 @@ class QualityService:
         if entity is None:
             return None
         value = entities.reannotation_from_entity(entity)
+        if entity.get("runId"):
+            value["runId"] = entity["runId"]
         issues_blob_key = entity.get("issuesBlobKey")
         if issues_blob_key is not None:
             expected_key = keys.dataset_key(job_id, "review/quality-check.json")
@@ -293,7 +304,7 @@ class QualityService:
             result = json.loads(payload)
             issues = self.format_issues(result)
             summary = self._summary(result)
-            await self.persist_reannotation(run.job_id, summary, issues)
+            await self.persist_reannotation(run.job_id, summary, issues, run_id=run.attempt_id)
         except Exception:  # noqa: BLE001 - tell the waiting caller, never crash the worker API
             logger.exception("Could not store the quality-check result of %s/%s", run.job_id, run.attempt_id)
             self._outcomes[run.attempt_id] = RuntimeError("failed")
