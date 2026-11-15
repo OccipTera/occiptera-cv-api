@@ -12,9 +12,15 @@ from azure.core import MatchConditions
 from azure.core.exceptions import HttpResponseError, ResourceExistsError
 from azure.data.tables import TableClient, UpdateMode
 
+from foundry_api.dispatch.state_machine import TERMINAL, RunState
 from foundry_api.storage.table_client import TABLE_JOB_RUNS, TableClientFactory, entity_etag
 
-ACTIVE_STATES = ("QUEUED", "STARTING", "RUNNING", "FINALIZING", "RETRYING", "CANCELLING")
+# Every state that is not terminal (DRAFT and the COMPLETED/FAILED/CANCELLED
+# leaves are excluded). Derived from the state machine so the repository query
+# cannot silently desync from the transition rules.
+ACTIVE_STATES = tuple(
+    s.value for s in RunState if s not in TERMINAL and s is not RunState.DRAFT
+)
 
 
 class RunRepository:

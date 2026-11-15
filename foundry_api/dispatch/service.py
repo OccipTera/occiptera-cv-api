@@ -260,7 +260,9 @@ class RunService:
         def change(run: RunRecord) -> RunRecord:
             _require_lease(run, worker_id)
             if cancelled:
-                run.state = apply(run.state, Event.CANCEL_ACK) if run.state is RunState.CANCELLING else RunState.CANCELLED
+                # Route through the state machine so an invalid transition (e.g. a
+                # run that is not CANCELLING) surfaces as a 409 like any other.
+                run.state = apply(run.state, Event.CANCEL_ACK)
             else:
                 run.state = apply(
                     run.state, Event.FAIL, dequeue_count=run.dequeue_count,

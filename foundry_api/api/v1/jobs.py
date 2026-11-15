@@ -360,18 +360,27 @@ async def get_job(
     wanted = _parse_include(include)
     container = request.app.state.container
 
+    # The objects list is read at most once per request, however many parts
+    # (objects, workflow) ask for it.
+    objects_rows: dict[str, Any] = {}
+
+    async def objects_list() -> list:
+        if "rows" not in objects_rows:
+            objects_rows["rows"] = await get_objects_service(request).list(job_id)
+        return objects_rows["rows"]
+
     async def classes() -> list[dict[str, Any]]:
         return await get_classes_service(request).list(job_id)
 
     async def objects() -> list[dict[str, Any]]:
-        return [o.to_dict() for o in await get_objects_service(request).list(job_id)]
+        return [o.to_dict() for o in await objects_list()]
 
     async def workflow() -> dict[str, Any]:
         entry = await get_quality_service(request).get_reannotation(job_id)
         issues = (entry or {}).get("issues") or []
         runs = await get_training_service(request).list_runs(job_ids={job_id})
         review_row = await asyncio.to_thread(container.review_repo.get, job_id)
-        objects_count = job.objects_count or len(await get_objects_service(request).list(job_id))
+        objects_count = job.objects_count or len(await objects_list())
         return derive_workflow(WorkflowFacts(
             has_video=bool(job.video_file),
             object_count=objects_count,

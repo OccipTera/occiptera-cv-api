@@ -55,6 +55,9 @@ class UserSuspendedError(_SharedUserSuspendedError):
 
 
 LAST_LOGIN_WRITE_INTERVAL_SECONDS = 3600
+# The per-process identity cache is bounded: once it grows past this many
+# entries a sweep drops expired ones (and, if still over, the oldest).
+USER_CACHE_MAX_ENTRIES = 5_000
 
 
 def _last_login_is_stale(value: str | None) -> bool:
@@ -99,6 +102,8 @@ class UserService:
             user = await asyncio.to_thread(self._resolve_or_create_sync, identity)
             if ttl > 0:
                 self._user_cache[key] = (replace(user), time.monotonic() + ttl)
+                if len(self._user_cache) > USER_CACHE_MAX_ENTRIES:
+                    self._sweep_user_cache()
         if not user.is_active:
             audit("auth.suspended", user=user.user_id)
             raise UserSuspendedError(
@@ -181,6 +186,16 @@ class UserService:
     def _invalidate_cached_user(self, user_id: int) -> None:
         for key in [k for k, (u, _) in self._user_cache.items() if u.user_id == user_id]:
             self._user_cache.pop(key, None)
+
+    def _sweep_user_cache(self) -> None:
+        """Bound the cache: drop expired entries, then the oldest if still over."""
+        now = time.monotonic()
+        expired = [k for k, (_, expiry) in self._user_cache.items() if expiry <= now]
+        for key in expired:
+            del self._user_cache[key]
+        while len(self._user_cache) > USER_CACHE_MAX_ENTRIES:
+            oldest = min(self._user_cache, key=lambda k: self._user_cache[k][1])
+            del self._user_cache[oldest]
 
     async def update_profile(
         self, user_id: int, display_name: str | None = None
