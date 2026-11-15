@@ -72,8 +72,8 @@ def _make_dataset(container, upload_root: Path, job_id: str, with_overrides: boo
     )
 
     # Fake mask PNGs (320x240) so the mask-anchored override rebuild works.
-    from PIL import Image
     import numpy as np
+    from PIL import Image
 
     def _mask(x1: int, y1: int, x2: int, y2: int) -> Image.Image:
         arr = np.zeros((240, 320), dtype=np.uint8)
@@ -858,8 +858,8 @@ def test_the_api_hands_the_video_and_dataset_to_the_worker_instead_of_preparing_
     worker downloads, prepares and trains."""
     import asyncio
 
-    from foundry_api.blob import keys
     from foundry_api import training_prep
+    from foundry_api.blob import keys
 
     client, calls, training_service, upload_root, runs = env
     container = client.app.state.container

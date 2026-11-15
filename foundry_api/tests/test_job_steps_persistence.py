@@ -70,6 +70,7 @@ def _run(coro):
 def jobs_env(fake_container):
     """Yield (container, TestClient)."""
     from fastapi.testclient import TestClient
+
     from foundry_api.main import app
 
     with TestClient(app) as client:

@@ -1,5 +1,5 @@
-from foundry_api.training_metrics import parse_epoch_metrics
 from foundry_api.services.tracking_service import _QUEUE_OPERATION
+from foundry_api.training_metrics import parse_epoch_metrics
 
 
 def test_epoch_metrics_parse():

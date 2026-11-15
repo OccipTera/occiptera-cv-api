@@ -13,7 +13,6 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-
 # ---------------------------------------------------------------------------
 # Pure helpers: load_box_overrides / save_box_override
 # ---------------------------------------------------------------------------

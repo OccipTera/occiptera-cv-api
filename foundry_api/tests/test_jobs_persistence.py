@@ -7,7 +7,6 @@ Covers:
   all fields including review.
 """
 
-import pytest
 
 
 def test_legacy_removed_field_is_ignored_on_load():

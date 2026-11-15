@@ -44,17 +44,9 @@ directories; Blob Storage is the sole durable source.
 
 import json
 
-
-
 import pytest
-
 from fastapi.testclient import TestClient
-
 from PIL import Image
-
-
-
-
 
 VALID_OBJECT = {
 
@@ -91,8 +83,6 @@ def env(fake_container):
     """Yield (TestClient, container, upload_root, runs): ``runs`` is the in-memory run service."""
 
     from pathlib import Path
-
-
 
     from foundry_api.main import app
 
@@ -204,7 +194,6 @@ def _build_dataset(dataset_dir, objects, frames, size=(64, 64)):
 def _seed_completed_job(container, job_id, upload_root, objects):
 
     from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
-
     from foundry_api.storage import entities
 
 

@@ -214,10 +214,8 @@ def test_review_frame_and_reanchor(api, fake_container):
 def test_job_logs_and_stream(fake_container):
     """A page of history and the SSE frames of the same events, as the terminal reads them."""
     import asyncio
-    import dataclasses
 
     from foundry_api.auth.service import USER_ID_BASE
-    from foundry_api.main import app
     from foundry_api.realtime.hub import RealtimeHub, stream_events
     from foundry_api.realtime.publisher import EventPublisher, job_events_key
     from foundry_api.realtime.streams import InMemoryStreams
