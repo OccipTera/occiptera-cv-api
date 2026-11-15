@@ -33,6 +33,9 @@ def _problems() -> list[str]:
             path = (doc.parent / target.split("#")[0]).resolve()
             if not path.exists():
                 problems.append(f"{name}: link to {target} does not exist")
+        # Design documents describe files that are still to be written; their links must work, their paths need not exist yet.
+        if name.startswith("docs/design/"):
+            continue
         for ref in TICKED.findall(text):
             if "{" in ref or ref in ALLOWED_MISSING:
                 continue
