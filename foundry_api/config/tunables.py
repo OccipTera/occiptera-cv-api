@@ -153,6 +153,13 @@ class Tunables:
     def __init__(self, values: dict[str, Any]) -> None:
         self.__dict__.update(values)
 
+    def __getattr__(self, name: str) -> Any:
+        """Tells the type checker that the registry's names exist (they are set in ``__init__``).
+
+        Only reached when normal lookup fails, so an unknown name still raises ``AttributeError`` as before.
+        """
+        raise AttributeError(name)
+
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"Tunables({self.__dict__!r})"
 

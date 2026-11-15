@@ -365,9 +365,11 @@ async def get_job(
     objects_rows: dict[str, Any] = {}
 
     async def objects_list() -> list:
-        if "rows" not in objects_rows:
-            objects_rows["rows"] = await get_objects_service(request).list(job_id)
-        return objects_rows["rows"]
+        # Share one read between parts that run at the same time: cache the running read itself, not its result,
+        # or a second caller arriving before the first finishes would start another.
+        if "task" not in objects_rows:
+            objects_rows["task"] = asyncio.ensure_future(get_objects_service(request).list(job_id))
+        return await objects_rows["task"]
 
     async def classes() -> list[dict[str, Any]]:
         return await get_classes_service(request).list(job_id)
