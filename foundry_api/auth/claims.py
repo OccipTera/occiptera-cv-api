@@ -18,19 +18,24 @@ from __future__ import annotations
 from typing import Any
 
 from auth_core.claims import (
+    _JWKS_CACHE,  # noqa: F401  (shared JWKS cache — same object as auth_core)
     AuthConfig,
     IdentityValidationError,
     InsufficientScopeError,  # noqa: F401
-    _JWKS_CACHE,  # noqa: F401  (shared JWKS cache — same object as auth_core)
     _apply_jwks_host_override,  # noqa: F401  (test hook)
     _fetch_jwks,  # noqa: F401  (test hook)
     _fetch_jwks_sync,  # noqa: F401  (test hook)
-    bearer_token_exp_seconds as _bearer_token_exp_seconds,
     end_session_url,  # noqa: F401  (no settings arg; re-export as-is)
+)
+from auth_core.claims import (
+    bearer_token_exp_seconds as _bearer_token_exp_seconds,
+)
+from auth_core.claims import (
     extract_identity as _extract_identity,
+)
+from auth_core.claims import (
     validate_bearer as _validate_bearer,
 )
-from foundry_api.config import AuthSettings
 
 
 def _as_auth_config(settings: Any) -> AuthConfig:

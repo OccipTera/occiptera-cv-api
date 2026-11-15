@@ -21,11 +21,12 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
 from foundry_api.background import spawn
-from foundry_api.dispatch.messages import JobKind
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.container import Container
+from foundry_api.dispatch.messages import JobKind
 from foundry_api.errors import QUALITY_CHECK_FAILED, REANCHOR_FAILED, TRACKING_FAILED
 from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
 

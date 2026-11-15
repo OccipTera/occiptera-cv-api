@@ -12,7 +12,7 @@ import logging
 import time
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Protocol
 
 from foundry_api.dispatch.messages import JobMessage, poison_queue_for

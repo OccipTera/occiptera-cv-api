@@ -19,11 +19,11 @@ from foundry_api.auth.access import require_job_access, require_run_access
 from foundry_api.auth.ownership import ensure_job_owner, job_ids_for_user
 from foundry_api.blob import keys
 from foundry_api.blob.client import BlobStorageError
+from foundry_api.catalog import load_catalog
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import get_current_user, get_training_service
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from foundry_api.models import User
-from foundry_api.catalog import load_catalog
 from foundry_api.services.training_service import ALLOWED_MODELS
 
 router = APIRouter(tags=["Training runs"])

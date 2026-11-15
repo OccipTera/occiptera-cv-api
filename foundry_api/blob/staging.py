@@ -23,11 +23,10 @@ import os
 import shutil
 import time
 from collections.abc import Callable
-from pathlib import Path
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
-from foundry_api.blob.client import BlobClient
 from foundry_api.blob import keys
+from foundry_api.blob.client import BlobClient
 from foundry_api.config import Settings
 
 logger = logging.getLogger(__name__)

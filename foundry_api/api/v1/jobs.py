@@ -22,17 +22,19 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import Field
 from pydantic.alias_generators import to_camel
 
-from foundry_api.application.job_lock import JobBusy, job_write_lock
+from foundry_api.api.pagination import decode_cursor, encode_cursor
+from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.application.annotations import (
     AnnotationsRejected,
     ClassSpec,
     ClassStillInUse,
     annotations_etag,
     mark_modified_if_completed,
+)
+from foundry_api.application.annotations import (
     replace_annotations as apply_annotations,
 )
-from foundry_api.api.pagination import decode_cursor, encode_cursor
-from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.application.job_lock import JobBusy, job_write_lock
 from foundry_api.audit import audit
 from foundry_api.auth.access import require_job_access
 from foundry_api.blob import keys as blob_keys
@@ -48,10 +50,10 @@ from foundry_api.dependencies import (
     get_training_service,
 )
 from foundry_api.errors import STORAGE_UNAVAILABLE
-from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.media_links import media_links
+from foundry_api.models import BoundingBox, ObjectTrack, Reanchor, TrackingJob, User
+from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.workflow import WorkflowFacts, derive_workflow
-from foundry_api.models import TrackingJob, BoundingBox, ObjectTrack, Reanchor, User
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["Jobs"])
 

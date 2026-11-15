@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from azure.core.exceptions import HttpResponseError
-from azure.data.tables import UpdateMode, TableClient
+from azure.data.tables import TableClient, UpdateMode
 
 from foundry_api.storage.table_client import (
     TABLE_JOB_TRAINING,

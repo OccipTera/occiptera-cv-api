@@ -10,11 +10,11 @@ from typing import Any
 
 from PIL import Image
 
+from foundry_api.blob import keys
+from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.container import Container
 from foundry_api.config.tunables import get_tunables
 from foundry_api.models import TrackingJobStatus
-from foundry_api.blob import keys
-from foundry_api.blob.client import BlobStorageError
 
 logger = logging.getLogger(__name__)
 

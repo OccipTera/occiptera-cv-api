@@ -17,9 +17,9 @@ from typing import Any
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.job_queue import JobQueue
 from foundry_api.dispatch.messages import (
+    QUEUE_FOR_KIND,
     JobKind,
     JobMessage,
-    QUEUE_FOR_KIND,
     new_attempt_id,
     poison_queue_for,
     request_blob_key,
@@ -28,10 +28,10 @@ from foundry_api.dispatch.reconciler import Action, ActionKind, RunSnapshot, pla
 from foundry_api.dispatch.runs import RunRecord, utcnow
 from foundry_api.dispatch.state_machine import (
     ACTIVE,
+    TERMINAL,
     Event,
     InvalidTransition,
     RunState,
-    TERMINAL,
     apply,
 )
 

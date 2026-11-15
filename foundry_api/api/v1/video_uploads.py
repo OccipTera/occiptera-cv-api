@@ -7,9 +7,7 @@ hands the file to the media worker. No video bytes pass through the API.
 
 from __future__ import annotations
 
-
-from fastapi import APIRouter, Depends, Request
-from fastapi import Response
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import Field
 

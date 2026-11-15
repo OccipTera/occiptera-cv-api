@@ -18,11 +18,11 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from foundry_api.blob import keys
+from foundry_api.catalog import load_catalog
 from foundry_api.config.container import Container
 from foundry_api.dispatch.messages import JobKind
-from foundry_api.catalog import load_catalog
 from foundry_api.errors import TRAINING_FAILED
-from foundry_api.blob import keys
 from foundry_api.storage import entities
 
 logger = logging.getLogger(__name__)

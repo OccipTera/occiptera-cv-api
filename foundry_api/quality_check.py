@@ -39,7 +39,6 @@ from PIL import Image
 from foundry_api.config.tunables import get_tunables
 from foundry_api.overrides import MASK_FOREGROUND_THRESHOLD
 
-
 logger = logging.getLogger(__name__)
 
 # --- Thresholds (tunable) -------------------------------------------------

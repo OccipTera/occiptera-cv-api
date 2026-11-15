@@ -10,8 +10,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from azure.data.tables import UpdateMode, TableClient
 from azure.core.exceptions import HttpResponseError
+from azure.data.tables import TableClient, UpdateMode
 
 from foundry_api.storage.table_client import (
     TABLE_TRACKING_JOBS,

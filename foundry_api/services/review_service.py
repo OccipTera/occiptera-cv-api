@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from foundry_api.blob import keys
 from foundry_api.config.container import Container
 from foundry_api.config.tunables import get_tunables
 from foundry_api.overrides import (
@@ -30,10 +31,9 @@ from foundry_api.overrides import (
     save_box_override,
     save_box_overrides_bulk,
 )
-from foundry_api.review_index import INDEX_KEY, VERSION as INDEX_VERSION
-from foundry_api.blob import keys
+from foundry_api.review_index import INDEX_KEY
+from foundry_api.review_index import VERSION as INDEX_VERSION
 from foundry_api.storage import entities
-
 
 OVERRIDES_KEY = f"review/{OVERRIDES_FILENAME}"
 

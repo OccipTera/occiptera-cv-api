@@ -1,7 +1,7 @@
 import asyncio
-import time
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -9,14 +9,14 @@ from azure.core.exceptions import ServiceRequestError
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from foundry_api import dependencies  # noqa: F401  (re-exported for route use)
+from foundry_api.api.hardening import BodySizeLimitMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware
+from foundry_api.api.problem import install_problem_handlers, internal_error_response, problem_response
 from foundry_api.auth.pipeline import AuthPipelineMiddleware
 from foundry_api.config import load_settings
 from foundry_api.config.container import build_container
-from foundry_api.api.hardening import BodySizeLimitMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware
 from foundry_api.config.tunables import get_tunables
-from foundry_api.api.problem import install_problem_handlers, internal_error_response, problem_response
 from foundry_api.errors import STORAGE_UNAVAILABLE, new_trace_id
-from foundry_api import dependencies  # noqa: F401  (re-exported for route use)
 
 # Settings are loaded lazily in the lifespan (not at import time) so that
 # tests can set environment variables (e.g. UPLOAD_DIR) before the app starts.

@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from dataclasses import replace
-import logging
 from datetime import datetime, timezone
 from typing import Any
 
@@ -24,6 +24,7 @@ from azure.core.exceptions import HttpResponseError, ResourceExistsError
 
 from auth_core.pipeline import UserSuspendedError as _SharedUserSuspendedError
 from foundry_api.audit import audit
+from foundry_api.config.tunables import get_tunables
 from foundry_api.models import (
     USER_STATUS_ACTIVE,
     USER_STATUS_SUSPENDED,
@@ -31,7 +32,6 @@ from foundry_api.models import (
     User,
     _now_iso,
 )
-from foundry_api.config.tunables import get_tunables
 from foundry_api.storage import entities
 
 logger = logging.getLogger(__name__)

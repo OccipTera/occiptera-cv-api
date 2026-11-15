@@ -302,9 +302,8 @@ class TrackingJob:
         if not video_file:
             legacy_path = str(payload.get("video_path", "") or "")
             if legacy_path:
-                from urllib.parse import urlparse
-
                 from pathlib import PurePosixPath
+                from urllib.parse import urlparse
 
                 value = legacy_path
                 if value.startswith(("http://", "https://")):

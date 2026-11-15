@@ -10,6 +10,7 @@ depend on the Tracking API's ``JobService`` and container.
 from __future__ import annotations
 
 from fastapi import HTTPException, Request
+
 from auth_core.ownership import user_owns_job  # noqa: F401  (re-export)
 from foundry_api.audit import audit
 from foundry_api.models import User

@@ -16,7 +16,6 @@ from typing import Any
 from foundry_api.blob import BlobClient, StagingArea
 from foundry_api.cache import Cache, NullCache
 from foundry_api.config import Settings
-from foundry_api.storage.table_client import TableClientFactory
 from foundry_api.storage.repositories import (
     ClassRepository,
     CounterRepository,
@@ -25,13 +24,14 @@ from foundry_api.storage.repositories import (
     ObjectRepository,
     ReannotationRepository,
     ReviewRepository,
+    RunRepository,
     StepsRepository,
     TrainingRepository,
     UserIdentitiesRepository,
     UserRepository,
-    RunRepository,
     VideoRepository,
 )
+from foundry_api.storage.table_client import TableClientFactory
 
 
 @dataclass

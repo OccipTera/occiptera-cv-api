@@ -17,7 +17,6 @@ import asyncio
 from typing import Any
 
 from foundry_api.config.container import Container
-from foundry_api.models import _parse_job_classes
 from foundry_api.storage import entities
 
 

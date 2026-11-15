@@ -18,8 +18,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from foundry_api.api.schemas import CamelModel
-from foundry_api.auth.claims import bearer_token_exp_seconds
 from foundry_api.auth.access import require_job_access
+from foundry_api.auth.claims import bearer_token_exp_seconds
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import get_current_user
 from foundry_api.models import TrackingJob, User
