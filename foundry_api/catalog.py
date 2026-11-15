@@ -25,6 +25,10 @@ class TrackingModel:
     checkpoint: str
     config: str
     default: bool = False
+    # Where the checkpoint can be fetched from, and its SHA-256. A worker downloads (and verifies) a
+    # checkpoint that is not on disk yet; the default one is baked into the image.
+    url: str = ""
+    sha256: str = ""
 
 
 @dataclass(frozen=True)
@@ -70,6 +74,22 @@ def _entries(raw: Any, section: str, required: tuple[str, ...]) -> list[dict[str
     return raw
 
 
+def _url(entry: dict[str, Any]) -> str:
+    url = str(entry.get("url") or "")
+    if url and not url.startswith("https://"):
+        raise ValueError(f"catalog.yaml: model {entry['id']!r}: 'url' must be an https address")
+    return url
+
+
+def _sha256(entry: dict[str, Any]) -> str:
+    digest = str(entry.get("sha256") or "").lower()
+    if digest and not __import__("re").fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError(f"catalog.yaml: model {entry['id']!r}: 'sha256' must be 64 hex characters")
+    if entry.get("url") and not digest:
+        raise ValueError(f"catalog.yaml: model {entry['id']!r}: a 'url' needs its 'sha256'")
+    return digest
+
+
 def parse_catalog(text: str) -> Catalog:
     data = yaml.safe_load(text)
     if not isinstance(data, dict) or data.get("version") != 1:
@@ -78,6 +98,7 @@ def parse_catalog(text: str) -> Catalog:
         TrackingModel(
             id=e["id"], name=e["name"], description=e.get("description", ""),
             checkpoint=e["checkpoint"], config=e["config"], default=bool(e.get("default", False)),
+            url=_url(e), sha256=_sha256(e),
         )
         for e in _entries(data.get("tracking_models"), "tracking_models", ("id", "name", "checkpoint", "config"))
     )
