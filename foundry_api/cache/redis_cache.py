@@ -71,7 +71,9 @@ class RedisCache:
                 # a Redis outage degrades to a single quick connection attempt
                 # per op (the table read proceeds) instead of stalling for the
                 # default retry budget.
-                retry=Retry(NoBackoff(), retries=0),
+                # redis.asyncio.Redis's stub expects redis.asyncio.retry.Retry;
+                # the sync Retry is passed (retries=0, so it is never awaited).
+                retry=Retry(NoBackoff(), retries=0),  # type: ignore[arg-type]
             )
         return self._client
 

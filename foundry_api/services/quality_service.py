@@ -103,6 +103,20 @@ class QualityService:
         # Outcome of each finished run, picked up by a caller waiting for it.
         self._outcomes: dict[str, Any] = {}
 
+    # -- accessors ----------------------------------------------------------
+
+    @property
+    def _reannotation_repo(self):
+        if self._c.reannotation_repo is None:
+            raise RuntimeError("reannotation repository is not configured")
+        return self._c.reannotation_repo
+
+    @property
+    def _blob(self):
+        if self._c.blob_client is None:
+            raise RuntimeError("blob client is not configured")
+        return self._c.blob_client
+
     # -- formatting / persistence ------------------------------------------
 
     def format_issues(self, result: dict[str, Any]) -> list[dict[str, Any]]:
@@ -154,19 +168,19 @@ class QualityService:
             issues_blob_key,
             "application/json; charset=utf-8",
         )
-        reannotation = {
+        reannotation: dict[str, Any] = {
             "issues": [],
             "summary": summary,
             "updatedAt": _now_iso(),
         }
         entity = entities.reannotation_to_entity(job_id, reannotation)
         if run_id is None:
-            previous = await asyncio.to_thread(self._c.reannotation_repo.get, job_id)
+            previous = await asyncio.to_thread(self._reannotation_repo.get, job_id)
             run_id = (previous or {}).get("runId")
         entity["runId"] = run_id or ""
         entity["issuesBlobKey"] = issues_blob_key
         entity["issueCount"] = len(issues)
-        await asyncio.to_thread(self._c.reannotation_repo.upsert, entity)
+        await asyncio.to_thread(self._reannotation_repo.upsert, entity)
         # Write-through invalidation (plan §5.3): drop the cached read after
         # the table write succeeds. Failure is tolerated — the TTL is the
         # backstop and the table is authoritative.
@@ -199,7 +213,7 @@ class QualityService:
         cached = await self._c.cache.get_json(key)
         if cached is not None:
             return cached
-        entity = await asyncio.to_thread(self._c.reannotation_repo.get, job_id)
+        entity = await asyncio.to_thread(self._reannotation_repo.get, job_id)
         if entity is None:
             return None
         value = entities.reannotation_from_entity(entity)
@@ -251,7 +265,7 @@ class QualityService:
                 raise RuntimeError("running")
         container = self._c.settings.blob.dataset_container
         has_dataset = await asyncio.to_thread(
-            self._c.blob_client.list_blobs, container, keys.dataset_prefix(job_id)
+            self._blob.list_blobs, container, keys.dataset_prefix(job_id)
         )
         if not has_dataset:
             raise LookupError(f"No annotated dataset found for job {job_id}. Run tracking first.")
@@ -300,7 +314,7 @@ class QualityService:
         key = run.result.get("resultKey")
         container = self._c.settings.blob.dataset_container
         try:
-            payload = await asyncio.to_thread(self._c.blob_client.download_bytes, container, key)
+            payload = await asyncio.to_thread(self._blob.download_bytes, container, key)
             result = json.loads(payload)
             issues = self.format_issues(result)
             summary = self._summary(result)
@@ -312,7 +326,7 @@ class QualityService:
         finally:
             if key:
                 try:
-                    await asyncio.to_thread(self._c.blob_client.delete_prefix, container, key)
+                    await asyncio.to_thread(self._blob.delete_prefix, container, key)
                 except Exception:  # noqa: BLE001 - a stale scratch blob is harmless
                     logger.debug("Could not remove %s", key, exc_info=True)
         self._outcomes[run.attempt_id] = {"summary": summary, "issues": issues}
@@ -459,7 +473,7 @@ class QualityService:
             raise ValueError(f"Unsupported action: {action}")
 
         entry = await self.get_reannotation(job_id)
-        issues = [dict(item) for item in (entry.get("issues") if entry else [])]
+        issues = [dict(item) for item in ((entry.get("issues") or []) if entry else [])]
         issue = next((item for item in issues if item["frameId"] == frame_id), None)
 
         if issue is None and action in {"not_visible", "ignored"}:
@@ -506,7 +520,7 @@ class QualityService:
             raise ValueError("frameIds must not be empty.")
 
         entry = await self.get_reannotation(job_id)
-        issues = [dict(item) for item in (entry.get("issues") if entry else [])]
+        issues = [dict(item) for item in ((entry.get("issues") or []) if entry else [])]
         issues_by_frame = {item["frameId"]: item for item in issues}
 
         if action in {"not_visible", "ignored"}:
@@ -559,7 +573,7 @@ class QualityService:
             raise ValueError("frameIds must not be empty.")
 
         entry = await self.get_reannotation(job_id)
-        issues = [dict(item) for item in (entry.get("issues") if entry else [])]
+        issues = [dict(item) for item in ((entry.get("issues") or []) if entry else [])]
         issues_by_frame = {item["frameId"]: item for item in issues}
 
         # Frames not in the issue list are skipped (stale).

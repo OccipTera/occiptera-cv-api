@@ -42,6 +42,12 @@ class VideoService:
         return self._c.staging
 
     @property
+    def _video_repo(self):
+        if self._c.video_repo is None:
+            raise BlobStorageError("video repository is not configured")
+        return self._c.video_repo
+
+    @property
     def _video_container(self) -> str:
         return self._c.settings.blob.video_container
 
@@ -57,7 +63,7 @@ class VideoService:
         cached = await self._c.cache.get_json(key)
         if cached is not None:
             return cached
-        entities_list = await asyncio.to_thread(self._c.video_repo.list)
+        entities_list = await asyncio.to_thread(self._video_repo.list)
         value = [entities.video_from_entity(e) for e in entities_list]
         await self._c.cache.set_json(key, value, self._c.settings.cache.default_ttl_seconds)
         return value
@@ -72,7 +78,7 @@ class VideoService:
             raise ValueError("Invalid video file")
         if not _JOB_ID_PATTERN.fullmatch(job_id):
             raise ValueError("Invalid job id")
-        row = self._c.video_repo.get(keys.normalize_video_id(video_file))
+        row = self._video_repo.get(keys.normalize_video_id(video_file))
         if row is None or str(row.get("jobId") or "") != job_id:
             return None
         fps, frames = row.get("fps"), row.get("frameCount")
@@ -93,7 +99,7 @@ class VideoService:
         honestly (finding 1.5).
         """
         vid = keys.normalize_video_id(filename)
-        entity = self._c.video_repo.get(vid)
+        entity = self._video_repo.get(vid)
         job_id = str(entity.get("jobId", "") or "") if entity else ""
         if job_id:
             blob_key = keys.video_key(job_id, vid)
@@ -109,7 +115,7 @@ class VideoService:
             logging.getLogger(__name__).warning(
                 "Failed to delete video blob %s: %s", blob_key, exc
             )
-        await asyncio.to_thread(self._c.video_repo.delete, vid)
+        await asyncio.to_thread(self._video_repo.delete, vid)
         if job_id:
             self._staging.unstage_video(job_id, vid)
         else:

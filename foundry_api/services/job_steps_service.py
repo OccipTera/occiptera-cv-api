@@ -11,11 +11,12 @@ dict, applies the transform, and writes the row back.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, cast
 
 from foundry_api.config.container import Container
 from foundry_api.models import (
     WORKFLOW_STEP_INDEX,
+    TrackingJob,
     _now_iso,
     invalidate_steps_from,
     record_step,
@@ -28,11 +29,19 @@ class JobStepsService:
         self._c = container
         self._jobs = container.services["job"]
 
+    # -- accessors ----------------------------------------------------------
+
+    @property
+    def _steps_repo(self):
+        if self._c.steps_repo is None:
+            raise RuntimeError("steps repository is not configured")
+        return self._c.steps_repo
+
     # -- queries ------------------------------------------------------------
 
     async def get_steps(self, job_id: str) -> dict[str, Any] | None:
         """Return the job's steps dict (``None`` when no steps row exists)."""
-        entity = await asyncio.to_thread(self._c.steps_repo.get, job_id)
+        entity = await asyncio.to_thread(self._steps_repo.get, job_id)
         if entity is None:
             return None
         return entities.steps_from_entity(entity)
@@ -87,7 +96,7 @@ class JobStepsService:
         steps = await self.get_steps(job_id)
         if steps is None:
             steps = {}
-        record_step(_StepsHolder(steps), step)
+        record_step(cast(TrackingJob, _StepsHolder(steps)), step)
         await self._persist(job_id, steps)
 
     async def invalidate_steps_from(self, job_id: str, step: str) -> None:
@@ -101,17 +110,17 @@ class JobStepsService:
         steps = await self.get_steps(job_id)
         if steps is None:
             return
-        invalidate_steps_from(_StepsHolder(steps), step)
+        invalidate_steps_from(cast(TrackingJob, _StepsHolder(steps)), step)
         await self._persist(job_id, steps)
 
     async def delete_by_job(self, job_id: str) -> None:
-        await asyncio.to_thread(self._c.steps_repo.delete_by_job, job_id)
+        await asyncio.to_thread(self._steps_repo.delete_by_job, job_id)
 
     # -- internals ----------------------------------------------------------
 
     async def _persist(self, job_id: str, steps: dict[str, Any]) -> None:
         entity = entities.steps_to_entity(job_id, steps)
-        await asyncio.to_thread(self._c.steps_repo.upsert, entity)
+        await asyncio.to_thread(self._steps_repo.upsert, entity)
 
 
 class _StepsHolder:

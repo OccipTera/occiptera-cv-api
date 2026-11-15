@@ -65,6 +65,26 @@ class JobService:
         self._dataset_paths: dict[str, str | None] = {}
         self._loaded = False
 
+    # -- accessors ----------------------------------------------------------
+
+    @property
+    def _job_repo(self):
+        if self._c.job_repo is None:
+            raise RuntimeError("job repository is not configured")
+        return self._c.job_repo
+
+    @property
+    def _object_repo(self):
+        if self._c.object_repo is None:
+            raise RuntimeError("object repository is not configured")
+        return self._c.object_repo
+
+    @property
+    def _class_repo(self):
+        if self._c.class_repo is None:
+            raise RuntimeError("class repository is not configured")
+        return self._c.class_repo
+
     # -- working-set access -------------------------------------------------
 
     def get_live(self, job_id: str) -> TrackingJob | None:
@@ -201,7 +221,7 @@ class JobService:
         self._loaded = True
 
     def _load_from_table(self) -> None:
-        for entity in self._c.job_repo.list():
+        for entity in self._job_repo.list():
             try:
                 job = entities.job_from_entity(entity)
             except Exception:  # noqa: BLE001 - skip a corrupt row, keep the rest
@@ -222,7 +242,7 @@ class JobService:
         """
         dataset_path = self._dataset_paths.get(job.job_id)
         entity = entities.job_to_entity(job, dataset_path=dataset_path)
-        await asyncio.to_thread(self._c.job_repo.upsert, entity)
+        await asyncio.to_thread(self._job_repo.upsert, entity)
 
     def mark_interrupted(self) -> int:
         """Mark every non-terminal working-set job FAILED (restart recovery).
@@ -256,7 +276,7 @@ class JobService:
                 entity = entities.job_to_entity(
                     job, dataset_path=self._dataset_paths.get(job.job_id)
                 )
-                self._c.job_repo.upsert(entity)
+                self._job_repo.upsert(entity)
         return interrupted
 
     # -- commands -----------------------------------------------------------
@@ -300,11 +320,11 @@ class JobService:
         classes_service = self._c.services["classes"]
         for obj in objects:
             await asyncio.to_thread(
-                self._c.object_repo.upsert, entities.object_to_entity(job_id, obj)
+                self._object_repo.upsert, entities.object_to_entity(job_id, obj)
             )
         for class_def in classes or []:
             await asyncio.to_thread(
-                self._c.class_repo.upsert, entities.class_to_entity(job_id, class_def)
+                self._class_repo.upsert, entities.class_to_entity(job_id, class_def)
             )
         # The objects service re-syncs the count (idempotent here) so the
         # job row's objectsCount is authoritative from the first read.
@@ -371,7 +391,7 @@ class JobService:
     async def delete_job(self, job_id: str) -> None:
         self._jobs.pop(job_id, None)
         self._dataset_paths.pop(job_id, None)
-        await asyncio.to_thread(self._c.job_repo.delete, job_id)
+        await asyncio.to_thread(self._job_repo.delete, job_id)
         # Clean the sibling per-job rows too (best-effort).
         for repo_name in ("reannotation_repo", "review_repo"):
             repo = getattr(self._c, repo_name, None)
@@ -434,7 +454,7 @@ class JobService:
         job = self._jobs.get(job_id)
         if job is not None:
             return job
-        entity = await asyncio.to_thread(self._c.job_repo.get, job_id)
+        entity = await asyncio.to_thread(self._job_repo.get, job_id)
         if entity is None:
             return None
         try:
