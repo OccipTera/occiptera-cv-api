@@ -18,7 +18,6 @@ from foundry_api.config.container import build_container as _real_build_containe
 from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
-
 # ---------------------------------------------------------------------------
 # Pipeline: public allowlist + 401/403/200 matrix
 # ---------------------------------------------------------------------------
@@ -27,8 +26,8 @@ def test_oidc_mode_401_without_token(monkeypatch, fake_container):
     monkeypatch.setenv("AUTH_MODE", "oidc")
     monkeypatch.setenv("AUTH_ISSUERS", "https://login.example.com/tenant/v2.0")
     monkeypatch.setenv("AUTH_CLIENT_ID", "client-123")
-    from foundry_api.config import load_settings
     import foundry_api.config.container as container_module
+    from foundry_api.config import load_settings
 
     settings = load_settings()
     assert settings.auth.mode == "oidc"

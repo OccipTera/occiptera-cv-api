@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 def client(fake_container):
     """Yield (TestClient, container, upload_root)."""
     from pathlib import Path
+
     from foundry_api.main import app
 
     upload_root = Path(fake_container.settings.upload_dir)

@@ -16,7 +16,6 @@ Covers:
 import pytest
 from fastapi.testclient import TestClient
 
-
 VALID_OBJECT = {
     "object_id": 1,
     "class_id": 0,

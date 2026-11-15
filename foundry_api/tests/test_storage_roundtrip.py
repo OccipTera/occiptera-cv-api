@@ -11,7 +11,6 @@ link, video, and counter.
 
 import pytest
 
-
 # ---------------------------------------------------------------------------
 # jobreannotation
 # ---------------------------------------------------------------------------
@@ -437,8 +436,9 @@ def test_encode_raises_when_property_exceeds_limit():
 
 
 def test_encode_allows_values_under_limit():
-    from foundry_api.storage import entities
     import json
+
+    from foundry_api.storage import entities
 
     value = {"key": "x" * 1000}
     encoded = entities._encode(value)

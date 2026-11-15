@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 
 from foundry_api.config import AuthSettings
 
-
 # ---------------------------------------------------------------------------
 # /api/auth/mode (public)
 # ---------------------------------------------------------------------------
@@ -21,8 +20,9 @@ def _app_for(container):
     (``get_current_user`` is a plain read of ``request.state.user``).
     """
     from fastapi import FastAPI
-    from foundry_api.auth.pipeline import AuthPipelineMiddleware
+
     from foundry_api.api.v1.me import router as auth_router
+    from foundry_api.auth.pipeline import AuthPipelineMiddleware
 
     app = FastAPI()
     app.state.container = container

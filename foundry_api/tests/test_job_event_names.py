@@ -13,7 +13,6 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from foundry_api.services import tracking_service as trs  # noqa: E402
 
-
 # -- catalogue event-name mapping (pure) ------------------------------------
 
 @pytest.mark.parametrize(

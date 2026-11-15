@@ -1,6 +1,5 @@
 """Plan 08 platform hardening: headers, body limit, rate limit, CORS lists."""
 
-import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 

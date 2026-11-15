@@ -110,8 +110,8 @@ def test_a_partial_stage_fetches_only_the_files_asked_for(fake_container, tmp_pa
 
 
 def test_updating_the_index_for_a_range_leaves_other_frames_alone(fake_container, tmp_path):
-    from PIL import Image
     import numpy as np
+    from PIL import Image
 
     from foundry_api.review_index import update_review_index
 

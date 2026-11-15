@@ -1,7 +1,6 @@
 """Plan 04 §4.6: a finished job's events are copied to Blob Storage and served from there."""
 
 import asyncio
-import dataclasses
 import gzip
 import json
 
@@ -22,7 +21,6 @@ JOB = "1001"
 def env(fake_container):
     from foundry_api.auth.service import USER_ID_BASE
     from foundry_api.main import app
-
     from foundry_api.tests.fakes.tables import FakeLogArchiveRepository
 
     c = fake_container
