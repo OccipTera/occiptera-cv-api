@@ -50,14 +50,41 @@ an older client working.
   `AUTH_USER_CACHE_TTL_SECONDS`, so a suspension takes effect within that time.
 - Tokens never travel in a URL. Live updates use `fetch` streaming with the header.
 
+## Audit events
+
+Sensitive actions write one structured line each on the `foundry.audit` logger, carrying opaque
+ids only (internal user id, job id, video id, a reason code), never names, e-mail addresses,
+tokens or file names. Route that logger to its own sink in production.
+
+| Event | When |
+|---|---|
+| `auth.signup` | A first sign-in created the account |
+| `auth.signin` | A returning user, at most once per hour (the same throttle as the last-login write) |
+| `auth.suspended` | A suspended account used the API |
+| `access.denied` | A job the caller does not own, or that does not exist (`found` says which) |
+| `job.deleted` | A job and its data were deleted |
+| `upload.rejected` | A video failed the media check (`reason` is the stable code) |
+
+## Content-Security-Policy
+
+The policy names the API and the storage account, which differ per environment, so it is added
+to the built site config at deploy time instead of being kept in `web/public/`:
+
+```
+cd web && npm run build
+API_ORIGIN=https://api.example.com STORAGE_ORIGIN=https://<account>.blob.core.windows.net   node scripts/apply-csp.mjs
+```
+
+It allows scripts only from the site itself, connections to the API, storage and the sign-in
+authority (`AUTHORITY_ORIGIN`, default `https://login.microsoftonline.com`), videos and images
+from storage, and forbids framing and plugins. The script fails when an origin is missing or not
+https. Inline styles are allowed because React sets style attributes.
+
 ## Not done yet
 
-- **Access tokens.** The web app (`web/`) signs in with MSAL (authorisation code + PKCE, tokens in
-  `sessionStorage`), sends an access token for the API scope, renews it silently, and shows a
-  "session ended" prompt instead of redirecting mid-work.
 - Entra app registrations (API app with `access_as_user`, SPA app, worker role) are not
   scripted; create them by hand and set the variables above.
-- One shared auth package for all services, and audit events for sign-in, denied
-  access and deletions.
-- Content-Security-Policy for the SPA host (written for the Static Web App config in
-  `infra/`, not deployed).
+- One shared auth package for all services (the API now uses `auth_core` for
+  token checks and `foundry_api/auth` for the rest; merging them is cosmetic).
+- The CSP has not been checked in a browser against the deployed site, and the Observatory
+  scan from the plan's acceptance list has not been run.

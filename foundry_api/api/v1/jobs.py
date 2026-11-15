@@ -33,6 +33,7 @@ from foundry_api.application.annotations import (
 )
 from foundry_api.api.pagination import decode_cursor, encode_cursor
 from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.audit import audit
 from foundry_api.auth.access import require_job_access
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
@@ -329,6 +330,7 @@ async def delete_job(
                 status_code=409, detail="A training run for this job is still active. Stop it first."
             ) from exc
         raise
+    audit("job.deleted", user=user.user_id, job=job_id)
     return DeleteResult(orphaned_artifacts=list(orphaned or []))
 
 

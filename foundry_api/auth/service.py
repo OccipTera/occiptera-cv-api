@@ -23,6 +23,7 @@ from typing import Any
 from azure.core.exceptions import HttpResponseError, ResourceExistsError
 
 from auth_core.pipeline import UserSuspendedError as _SharedUserSuspendedError
+from foundry_api.audit import audit
 from foundry_api.models import (
     USER_STATUS_ACTIVE,
     USER_STATUS_SUSPENDED,
@@ -99,6 +100,7 @@ class UserService:
             if ttl > 0:
                 self._user_cache[key] = (replace(user), time.monotonic() + ttl)
         if not user.is_active:
+            audit("auth.suspended", user=user.user_id)
             raise UserSuspendedError(
                 f"User {user.user_id} is suspended"
             )
@@ -149,6 +151,7 @@ class UserService:
             raise
 
         logger.info("Created user %d for identity %s/%s", user_id, identity.issuer, identity.subject)
+        audit("auth.signup", user=user_id)
         return user
 
     # -- queries -----------------------------------------------------------
@@ -269,6 +272,7 @@ class UserService:
         if not _last_login_is_stale(user.last_login_at):
             return
         user.last_login_at = _now_iso()
+        audit("auth.signin", user=user.user_id)
         try:
             self._user_repo.update(entities.user_to_entity(user))
         except Exception:  # noqa: BLE001 - last-login is best-effort

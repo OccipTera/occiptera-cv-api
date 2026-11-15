@@ -22,6 +22,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from foundry_api.audit import audit
 from foundry_api.blob import keys
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.messages import JobKind
@@ -282,6 +283,7 @@ class VideoUploadService:
 
     async def _reject(self, row: dict[str, Any], code: str) -> None:
         job_id, video_id = str(row["jobId"]), str(row["RowKey"])
+        audit("upload.rejected", job=job_id, video=video_id, reason=code)
         await self._discard(job_id, video_id, keep_row=True)
         await asyncio.to_thread(
             self._c.video_repo.upsert, {**row, "status": STATUS_REJECTED, "reasonCode": code}
