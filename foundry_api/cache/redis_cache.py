@@ -25,6 +25,7 @@ import time
 from typing import Any
 
 from foundry_api.config import CacheSettings
+from foundry_api.config.tunables import get_tunables
 
 logger = logging.getLogger(__name__)
 
@@ -57,18 +58,22 @@ class RedisCache:
                 host=self._settings.host,
                 port=self._settings.port,
                 db=self._settings.db,
+                ssl=self._settings.ssl,
+                password=self._settings.password,
                 decode_responses=True,
                 # Small pool: the cache is a fast side-channel, not the main
                 # data path. Bounded timeouts keep a slow/dead server from
                 # stalling requests (degradation, not failure).
-                max_connections=8,
-                socket_connect_timeout=2.0,
-                socket_timeout=2.0,
+                max_connections=get_tunables().redis_pool_size,
+                socket_connect_timeout=get_tunables().redis_connect_timeout_seconds,
+                socket_timeout=get_tunables().redis_socket_timeout_seconds,
                 # Fail fast on a dead server: no client-side retry/backoff, so
                 # a Redis outage degrades to a single quick connection attempt
                 # per op (the table read proceeds) instead of stalling for the
                 # default retry budget.
-                retry=Retry(NoBackoff(), retries=0),
+                # redis.asyncio.Redis's stub expects redis.asyncio.retry.Retry;
+                # the sync Retry is passed (retries=0, so it is never awaited).
+                retry=Retry(NoBackoff(), retries=0),  # type: ignore[arg-type]
             )
         return self._client
 

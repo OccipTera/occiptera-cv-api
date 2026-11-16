@@ -27,7 +27,7 @@ class UserRepository:
         self._factory = factory
         self._client: TableClient = factory.get(TABLE_USERS)
 
-    def get(self, user_id: int) -> dict[str, Any] | None:
+    def get(self, user_id: int | str) -> dict[str, Any] | None:
         """Return the raw entity for a user (with ``etag``), or ``None``."""
         try:
             entity = self._factory.execute(

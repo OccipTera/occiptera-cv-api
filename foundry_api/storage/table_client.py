@@ -63,7 +63,11 @@ def etag_update_kwargs(entity: Any) -> dict[str, Any]:
 # Table names are fixed by the data model (plan §2). Centralizing them here
 # means the rest of the codebase never hardcodes a table name.
 TABLE_TRACKING_JOBS = "TrackingJobs"
-TABLE_JOB_REANNOTATION = "JobReannotations"
+# Quality-check findings and the reviewer's decisions, one row per job. It was called "JobReannotations" (the old
+# word for quality review); rows are copied over at start-up (storage/migrations.py) and the old table is read as a
+# fallback until it is dropped on purpose.
+TABLE_JOB_REANNOTATION = "QualityIssues"
+LEGACY_TABLE_JOB_REANNOTATION = "JobReannotations"
 TABLE_JOB_REVIEW = "JobReviews"
 TABLE_TRAINING_RUNS = "TrainingRuns"
 TABLE_JOB_TRAINING = "JobTraining"
@@ -120,7 +124,7 @@ def _is_transient(exc: Exception) -> bool:
 # outer ``execute()`` wrapper is the single retry authority for this app.
 # (These are client kwargs consumed by TablesRetryPolicy; ``transport_config``
 # only governs the urllib3 transport and does NOT cap the pipeline policy.)
-_CLIENT_RETRY_KWARGS = {
+_CLIENT_RETRY_KWARGS: dict[str, int | float] = {
     "retry_total": 0,
     "retry_backoff_factor": 0.0,
 }
@@ -139,12 +143,14 @@ class TableClientFactory:
             self._service_client = TableServiceClient(
                 endpoint=settings.account_url,
                 credential=self._credential,
-                **_CLIENT_RETRY_KWARGS,
+                retry_total=_CLIENT_RETRY_KWARGS["retry_total"],
+                retry_backoff_factor=_CLIENT_RETRY_KWARGS["retry_backoff_factor"],
             )
         elif settings.connection_string:
             self._service_client = TableServiceClient.from_connection_string(
                 settings.connection_string,
-                **_CLIENT_RETRY_KWARGS,
+                retry_total=_CLIENT_RETRY_KWARGS["retry_total"],
+                retry_backoff_factor=_CLIENT_RETRY_KWARGS["retry_backoff_factor"],
             )
         elif settings.auth_mode == "disabled":
             raise ValueError("Table Storage is disabled for this process")
@@ -220,6 +226,7 @@ __all__ = [
     "etag_update_kwargs",
     "TABLE_TRACKING_JOBS",
     "TABLE_JOB_REANNOTATION",
+    "LEGACY_TABLE_JOB_REANNOTATION",
     "TABLE_JOB_REVIEW",
     "TABLE_TRAINING_RUNS",
     "TABLE_JOB_TRAINING",

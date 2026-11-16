@@ -21,4 +21,7 @@ async def ready(request: Request):
     table_ok = bool(getattr(state, "table_store_healthy", False))
     blob_ok = bool(getattr(state, "blob_store_healthy", False))
     body = {"status": "ok" if table_ok and blob_ok else "degraded", "tables": table_ok, "blob": blob_ok}
+    probe = getattr(state, "loop_lag", None)
+    if probe is not None:
+        body["eventLoopLag"] = probe.summary()
     return JSONResponse(status_code=200 if table_ok and blob_ok else 503, content=body)

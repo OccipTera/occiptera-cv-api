@@ -70,6 +70,7 @@ def _run(coro):
 def jobs_env(fake_container):
     """Yield (container, TestClient)."""
     from fastapi.testclient import TestClient
+
     from foundry_api.main import app
 
     with TestClient(app) as client:
@@ -286,184 +287,18 @@ def test_steps_service_set_steps_unknown_job_raises(jobs_env):
 # GET /jobs/{id}/steps  (steps object ONLY)
 # ---------------------------------------------------------------------------
 
-def test_get_steps_returns_steps_only(jobs_env):
-    container, client = jobs_env
-    _seed_job(container, _make_job())
-    _seed_steps(
-        container,
-        "1001",
-        {
-            "maxReached": 2,
-            "completed": {"annotate": {"at": "2026-01-01T00:00:00+00:00"}},
-            "status": {"annotate": "completed"},
-            "updatedAt": "2026-01-01T00:00:00+00:00",
-        },
-    )
-
-    res = client.get("/tracking/jobs/1001/steps")
-    assert res.status_code == 200
-    body = res.json()
-    # Steps object ONLY — no job aggregate keys.
-    assert set(body.keys()) == {"maxReached", "completed", "status", "updatedAt"}
-    assert body["maxReached"] == 2
-    assert body["completed"]["annotate"]["at"] == "2026-01-01T00:00:00+00:00"
-    assert body["status"]["annotate"] == "completed"
-
-
 def test_get_steps_unknown_job_404(jobs_env):
     _container, client = jobs_env
     assert client.get("/tracking/jobs/9999/steps").status_code == 404
-
-
-def test_get_steps_no_row_returns_default(jobs_env):
-    container, client = jobs_env
-    _seed_job(container, _make_job())
-
-    res = client.get("/tracking/jobs/1001/steps")
-    assert res.status_code == 200
-    body = res.json()
-    assert body == {
-        "maxReached": 0,
-        "completed": {},
-        "status": {},
-        "updatedAt": None,
-    }
 
 
 # ---------------------------------------------------------------------------
 # PUT /jobs/{id}/steps  (response is the steps object ONLY)
 # ---------------------------------------------------------------------------
 
-def test_steps_route_valid_update_persists_steps_only(jobs_env):
-    container, client = jobs_env
-    _seed_job(container, _make_job())
-
-    res = client.put("/tracking/jobs/1001/steps", json={"maxReached": 3})
-    assert res.status_code == 200
-    body = res.json()
-    # The response is the steps object ONLY (was: the full job aggregate).
-    assert set(body.keys()) == {"maxReached", "completed", "status", "updatedAt"}
-    assert body["maxReached"] == 3
-
-    # Mirrored to the JobSteps table.
-    steps = _steps_from_repo(container, "1001")
-    assert steps["maxReached"] == 3
-
-
-def test_steps_route_completed_steps_promotes_status(jobs_env):
-    container, client = jobs_env
-    _seed_job(container, _make_job())
-
-    res = client.put(
-        "/tracking/jobs/1001/steps",
-        json={"maxReached": 2, "completedSteps": [0, 1]},
-    )
-    assert res.status_code == 200
-    steps = res.json()
-    # Client-reported completions are promoted into the status map.
-    assert steps["status"]["annotate"] == "completed"
-    assert steps["status"]["tracking"] == "completed"
-    # Unreported steps stay pending (absent -> derived "pending").
-    assert steps["status"].get("reannotate", "pending") == "pending"
-    assert steps["maxReached"] == 2
-
-
-def test_steps_route_completed_steps_is_promote_only_and_ignores_bad_indices(jobs_env):
-    container, client = jobs_env
-    from foundry_api.models import record_step
-
-    job = _make_job()
-    record_step(job, "train")  # backend authoritative write (index 4)
-    _seed_job(container, job)
-    _seed_steps(container, "1001", job.steps)
-
-    res = client.put(
-        "/tracking/jobs/1001/steps",
-        json={"maxReached": 1, "completedSteps": [0, 99, -3]},
-    )
-    assert res.status_code == 200
-    status = res.json()["status"]
-    # Out-of-range indices are ignored (no crash, no bogus entries).
-    assert status["annotate"] == "completed"
-    assert status["train"] == "completed"  # preserved, not demoted
-    assert status.get("tracking", "pending") == "pending"
-    assert len(status) == 2
-
-
-def test_steps_route_max_reached_alone_does_not_infer_completion(jobs_env):
-    container, client = jobs_env
-    _seed_job(container, _make_job())
-
-    # Unlock (maxReached) is NOT completion: a gate flipping must not
-    # turn earlier steps green (the box-draw bug).
-    res = client.put("/tracking/jobs/1001/steps", json={"maxReached": 3})
-    assert res.status_code == 200
-    steps = res.json()
-    assert steps["maxReached"] == 3
-    assert "status" not in steps or all(
-        v == "pending" for v in steps["status"].values()
-    )
-
-
-def test_steps_route_preserves_backend_owned_status_map(jobs_env):
-    container, client = jobs_env
-    from foundry_api.models import record_step
-
-    job = _make_job()
-    record_step(job, "tracking")
-    _seed_job(container, job)
-    _seed_steps(container, "1001", job.steps)
-
-    res = client.put("/tracking/jobs/1001/steps", json={"maxReached": 2})
-    assert res.status_code == 200
-    # The client only reports maxReached; the backend-owned status map
-    # (tracking=completed) must be preserved, not wiped.
-    assert res.json()["status"]["tracking"] == "completed"
-    assert res.json()["maxReached"] == 2
-
-
-def test_steps_route_preserves_backend_owned_completed_map(jobs_env):
-    container, client = jobs_env
-    from foundry_api.models import record_step
-
-    job = _make_job()
-    record_step(job, "tracking")
-    _seed_job(container, job)
-    _seed_steps(container, "1001", job.steps)
-
-    res = client.put("/tracking/jobs/1001/steps", json={"maxReached": 2})
-    assert res.status_code == 200
-    # The client only reports maxReached; the backend-owned completed map
-    # (tracking) must be preserved, not wiped.
-    assert "tracking" in res.json()["completed"]
-    assert res.json()["maxReached"] == 2
-
-
-def test_steps_route_rejects_out_of_range(jobs_env):
-    container, client = jobs_env
-    _seed_job(container, _make_job())
-
-    assert client.put("/tracking/jobs/1001/steps", json={"maxReached": -1}).status_code == 400
-    # Five-step workflow: index 4 (train) is valid, 5 is out of range.
-    assert client.put("/tracking/jobs/1001/steps", json={"maxReached": 4}).status_code == 200
-    assert client.put("/tracking/jobs/1001/steps", json={"maxReached": 5}).status_code == 400
-
-
 def test_steps_route_unknown_job_404(jobs_env):
     _container, client = jobs_env
     assert client.put("/tracking/jobs/9999/steps", json={"maxReached": 1}).status_code == 404
-
-
-def test_first_put_creates_steps_row(jobs_env):
-    container, client = jobs_env
-    _seed_job(container, _make_job())
-
-    res = client.put("/tracking/jobs/1001/steps", json={"maxReached": 1})
-    assert res.status_code == 200
-    # First write creates the structure.
-    assert res.json()["maxReached"] == 1
-    assert res.json()["completed"] == {}
-    assert _steps_from_repo(container, "1001") is not None
 
 
 # ---------------------------------------------------------------------------

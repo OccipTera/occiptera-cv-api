@@ -58,6 +58,11 @@ def thumbnail_key(job_id: str, video_file: str) -> str:
     return f"{job_id}/{video_file}.jpg"
 
 
+def scrub_key(job_id: str, video_file: str) -> str:
+    """Container-relative key for the timeline preview sprite (``{job_id}/{video_file}.sprite.jpg``)."""
+    return f"{job_id}/{video_file}.sprite.jpg"
+
+
 def legacy_video_key(video_id: str) -> str:
     """Container-relative key for a pre job-anchoring upload (``{video_id}``).
 
@@ -112,6 +117,7 @@ __all__ = [
     "REMOVED_DIR",
     "video_key",
     "removed_video_key",
+    "scrub_key",
     "thumbnail_key",
     "legacy_video_key",
     "dataset_prefix",

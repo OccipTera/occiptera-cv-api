@@ -17,9 +17,9 @@ from typing import Any
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.job_queue import JobQueue
 from foundry_api.dispatch.messages import (
+    QUEUE_FOR_KIND,
     JobKind,
     JobMessage,
-    QUEUE_FOR_KIND,
     new_attempt_id,
     poison_queue_for,
     request_blob_key,
@@ -28,10 +28,10 @@ from foundry_api.dispatch.reconciler import Action, ActionKind, RunSnapshot, pla
 from foundry_api.dispatch.runs import RunRecord, utcnow
 from foundry_api.dispatch.state_machine import (
     ACTIVE,
+    TERMINAL,
     Event,
     InvalidTransition,
     RunState,
-    TERMINAL,
     apply,
 )
 
@@ -46,8 +46,18 @@ class RunNotFound(LookupError):
     pass
 
 
+# Runs that use GPU time and count against a user's limit (the media check
+# that follows an upload does not).
+USER_LIMITED_KINDS = (JobKind.TRACKING_RUN, JobKind.REANCHOR_RUN, JobKind.TRAINING_RUN)
+USER_LIMITED_VALUES = frozenset(k.value for k in USER_LIMITED_KINDS)
+
+
 class RunConflict(Exception):
     """The requested change conflicts with the run's current state (HTTP 409)."""
+
+
+class RunLimitReached(RunConflict):
+    """The user already has as many active runs as they are allowed."""
 
 
 class LeaseLost(RunConflict):
@@ -103,6 +113,35 @@ class RunService:
         data = await asyncio.to_thread(self._blob.download_bytes, self._container, run.request_ref)
         return json.loads(data)
 
+    async def queue_position(self, run: RunRecord) -> int | None:
+        """1-based place in line among queued runs of the same kind (1 = next),
+        or None when the run is not waiting."""
+        if run.state is not RunState.QUEUED:
+            return None
+        rows = await asyncio.to_thread(self._repo.list_active)
+        ahead = 0
+        for row in rows:
+            other = RunRecord.from_entity(row)
+            if other.kind is run.kind and other.state is RunState.QUEUED and other.attempt_id != run.attempt_id:
+                if (other.queued_at, other.attempt_id) < (run.queued_at, run.attempt_id):
+                    ahead += 1
+        return ahead + 1
+
+    async def ensure_capacity(self, user_id: int) -> None:
+        """Raise RunLimitReached when the user is at their active-run limit."""
+        limit = get_tunables().dispatch_max_active_runs_per_user
+        if limit <= 0:
+            return
+        rows = await asyncio.to_thread(self._repo.list_active)
+        active = sum(
+            1 for r in rows
+            if int(r.get("userId", 0)) == int(user_id) and r.get("kind") in USER_LIMITED_VALUES
+        )
+        if active >= limit:
+            raise RunLimitReached(
+                f"You already have {active} run(s) in progress. Wait for one to finish or cancel it."
+            )
+
     # -- commands: API side ---------------------------------------------------
 
     async def start_run(
@@ -115,6 +154,8 @@ class RunService:
         receives the message can always claim it. If the send fails the run
         stays QUEUED and the reconciler re-sends it.
         """
+        if kind in USER_LIMITED_KINDS:
+            await self.ensure_capacity(user_id)
         for existing in await self.list_for_job(job_id):
             if existing.kind is kind and existing.state not in TERMINAL:
                 raise RunConflict(f"A {kind.value} run is already in progress for this job.")
@@ -219,7 +260,9 @@ class RunService:
         def change(run: RunRecord) -> RunRecord:
             _require_lease(run, worker_id)
             if cancelled:
-                run.state = apply(run.state, Event.CANCEL_ACK) if run.state is RunState.CANCELLING else RunState.CANCELLED
+                # Route through the state machine so an invalid transition (e.g. a
+                # run that is not CANCELLING) surfaces as a 409 like any other.
+                run.state = apply(run.state, Event.CANCEL_ACK)
             else:
                 run.state = apply(
                     run.state, Event.FAIL, dequeue_count=run.dequeue_count,
@@ -344,5 +387,5 @@ def _require_lease(run: RunRecord, worker_id: str) -> None:
 
 
 __all__ = [
-    "RunService", "RunNotFound", "RunConflict", "LeaseLost", "QUEUE_FOR_KIND", "poison_queue_for",
+    "RunService", "RunNotFound", "RunConflict", "RunLimitReached", "LeaseLost", "QUEUE_FOR_KIND", "poison_queue_for",
 ]

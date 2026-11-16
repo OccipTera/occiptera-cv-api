@@ -215,3 +215,82 @@ def test_publisher_survives_a_dead_backend():
         assert await EventPublisher(Dead()).publish(1, log()) is None
 
     run(go())
+
+
+def test_the_stream_ends_with_reauth_when_the_callers_token_expires():
+    async def go():
+        backend = InMemoryStreams()
+        hub = RealtimeHub(backend)
+        pub = EventPublisher(backend)
+        key = job_events_key("cvf:", "J")
+        await pub.publish(1, log(message="before"))
+        now = {"t": 1000.0}
+        frames = []
+
+        async def pull():
+            async for frame in stream_events(
+                hub, backend, key, "0-0", heartbeat_seconds=5, expires_at=1002.0, clock=lambda: now["t"],
+            ):
+                frames.append(frame)
+                if len([f for f in frames if not f.startswith(":")]) == 1:
+                    now["t"] = 1003.0  # the token runs out after the first event is delivered
+
+        await asyncio.wait_for(pull(), 10)
+        events = parse(frames)
+        assert len(events) == 2 and events[-1][0] == "reauth"
+        assert events[0][1]["message"] == "before"
+        # The client resumes from the last event it was sent.
+        assert events[-1][1]["lastEventId"] == [f for f in frames if "id: " in f][-1].split("id: ")[1].split("\n")[0]
+        await hub.close()
+
+    run(go())
+
+
+def test_the_wait_is_shortened_so_expiry_is_noticed_between_heartbeats():
+    async def go():
+        backend = InMemoryStreams()
+        hub = RealtimeHub(backend)
+        key = job_events_key("cvf:", "J")
+        started = asyncio.get_running_loop().time()
+        frames = [f async for f in stream_events(
+            hub, backend, key, None, heartbeat_seconds=30, expires_at=time_after(0.3),
+        )]
+        assert any(f.startswith("event: reauth") for f in frames)
+        assert asyncio.get_running_loop().time() - started < 5  # not the 30 s heartbeat
+        await hub.close()
+
+    run(go())
+
+
+def time_after(seconds):
+    import time
+
+    return time.time() + seconds
+
+
+def test_a_worker_flood_stays_bounded_and_fast():
+    """10k events: the job stream is capped, the card feed only sees meaningful moves,
+    every call returns an id, and the whole burst takes well under the API's budget."""
+    import time
+
+    async def go():
+        backend = InMemoryStreams()
+        pub = EventPublisher(backend, stream_maxlen=2000, user_stream_maxlen=500)
+        started = time.perf_counter()
+        ids = []
+        for i in range(10_000):
+            ids.append(await pub.publish(7, {
+                "jobId": "J", "type": "progress", "event": "tracking.progress", "scope": "tracking",
+                "data": {"percent": i / 100.0, "stage": "propagating", "currentFrame": i},
+            }))
+        elapsed = time.perf_counter() - started
+        assert all(ids)
+        stored = await backend.range_after(job_events_key("cvf:", "J"), "0-0", 100_000)
+        assert len(stored) <= 2000
+        cards = await backend.range_after(user_updates_key("cvf:", 7), "0-0", 100_000)
+        assert 0 < len(cards) <= 500
+        assert elapsed < 5, f"10k events took {elapsed:.2f}s"
+        snap = (await pub.progress_snapshots(["J"]))["J"]
+        assert snap["currentFrame"] == "9999"
+
+    run(go())

@@ -180,13 +180,6 @@ def test_cancel_removes_the_upload(env):
     assert not c.blob_client.exists("uploads-staging", f"{JOB}/{uid}")
 
 
-def test_the_legacy_purge_leaves_block_uploads_alone(env):
-    client, c = env
-    uid = create(client).json()["uploadId"]
-    c.services["video"]._purge_stale_upload_rows(JOB)
-    assert c.video_repo.get(uid) is not None
-
-
 def test_without_the_queue_the_start_is_refused_up_front(env):
     """So a client can fall back to the single-request upload before sending bytes."""
     client, c = env

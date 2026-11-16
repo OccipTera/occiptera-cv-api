@@ -160,16 +160,39 @@ def test_worker_events_batch_publishes_to_the_job_stream(env):
     assert client.post(url, json=body, headers={"Authorization": "Bearer wrong"}).status_code == 401
 
 
-def test_job_list_carries_progress_for_running_jobs_only(env):
+def _jwt_expiring_at(exp: float) -> str:
+    import base64
+    import time as _time  # noqa: F401
+
+    def part(obj) -> str:
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).decode().rstrip("=")
+
+    return f"{part({'alg': 'RS256', 'typ': 'JWT'})}.{part({'exp': exp})}.sig"
+
+
+def test_an_expired_token_gets_a_reauth_event_and_the_stream_ends(env):
+    import time
+
+    from starlette.requests import Request
+
+    from foundry_api.api.v1.realtime import job_events
+    from foundry_api.main import app
+
     client, container = env
-    seed(container, "1002")  # also TRACKING
-    done = TrackingJob(job_id="1003", video_file="v.mp4", output_dir="x", objects=[],
-                       status=TrackingJobStatus.COMPLETED, created_at="2026-11-14T00:00:00+00:00",
-                       updated_at="2026-11-14T00:00:00+00:00", user_id=1000)
-    container.job_repo.upsert(entities.job_to_entity(done))
-    asyncio.run(container.events.publish(1000, {"jobId": "1001", "type": "progress", "scope": "tracking",
-                                                "data": {"percent": 37.0, "stage": "propagating"}}))
-    items = {i["job_id"]: i for i in client.get("/tracking/jobs").json()["items"]}
-    assert items["1001"]["live"]["percent"] == 37.0 and items["1001"]["live"]["stage"] == "propagating"
-    assert "live" in items["1002"]            # running, no snapshot yet: job-row baseline
-    assert "live" not in items["1003"]        # finished jobs carry none
+    last = publish(container, "only")
+    token = _jwt_expiring_at(time.time() - 5)
+    request = Request({
+        "type": "http", "method": "GET", "path": f"/api/v1/jobs/{JOB}/events", "app": app,
+        "headers": [(b"authorization", f"Bearer {token}".encode()), (b"last-event-id", b"0-0")],
+        "query_string": b"",
+    })
+
+    async def read():
+        response = await job_events(JOB, request, None, None)
+        return [frame async for frame in response.body_iterator]
+
+    frames = asyncio.run(read())
+    kinds = [f.split("\n", 1)[0] for f in frames if not f.startswith(":")]
+    # The missed event is delivered, then the stream ends asking for a fresh sign-in.
+    assert kinds[-1] == "event: reauth" and any(k.startswith("id: ") for k in kinds[:-1])
+    assert json.loads(frames[-1].split("data: ", 1)[1])["lastEventId"] == last

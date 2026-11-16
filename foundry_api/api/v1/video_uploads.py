@@ -7,20 +7,18 @@ hands the file to the media worker. No video bytes pass through the API.
 
 from __future__ import annotations
 
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, Request
-from fastapi import Response
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import Field
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
-from foundry_api.auth.ownership import ensure_job_owner, job_ids_for_user
+from foundry_api.auth.access import require_job_access
+from foundry_api.auth.ownership import job_ids_for_user
 from foundry_api.dependencies import get_current_user
 from foundry_api.models import User
 from foundry_api.services.video_upload_service import VideoUploadService
 
-router = APIRouter(prefix="/api/v1/jobs/{job_id}/video-uploads", tags=["Video uploads"])
+router = APIRouter(prefix="/api/v1/jobs/{job_id}/video-uploads", tags=["Video uploads"], dependencies=[Depends(require_job_access)])
 
 
 def get_upload_service(request: Request) -> VideoUploadService:
@@ -66,7 +64,6 @@ async def create_upload(
     block size and the parallelism to use. Asking again for the same file while
     an upload is in progress returns the existing upload, so a reload or another
     tab can resume it."""
-    await ensure_job_owner(user, job_id, request)
     ticket = await service.create(
         job_id, body.file_name, body.size_bytes, await job_ids_for_user(user, request),
     )
@@ -82,7 +79,6 @@ async def renew_upload(
     job_id: str, upload_id: str, request: Request, user: User = Depends(get_current_user),
     service: VideoUploadService = Depends(get_upload_service),
 ):
-    await ensure_job_owner(user, job_id, request)
     return await service.renew(job_id, upload_id)
 
 
@@ -92,7 +88,6 @@ async def get_upload(
     job_id: str, upload_id: str, request: Request, user: User = Depends(get_current_user),
     service: VideoUploadService = Depends(get_upload_service),
 ):
-    await ensure_job_owner(user, job_id, request)
     return await service.status(job_id, upload_id)
 
 
@@ -105,7 +100,6 @@ async def complete_upload(
     """Verifies the committed size, copies the file out of the upload container
     and queues the media check. Poll the status or watch the job stream for
     `upload.ready` / `upload.rejected`."""
-    await ensure_job_owner(user, job_id, request)
     return await service.complete(job_id, upload_id)
 
 
@@ -115,6 +109,5 @@ async def cancel_upload(
     job_id: str, upload_id: str, request: Request, user: User = Depends(get_current_user),
     service: VideoUploadService = Depends(get_upload_service),
 ):
-    await ensure_job_owner(user, job_id, request)
     await service.cancel(job_id, upload_id)
     return Response(status_code=204)

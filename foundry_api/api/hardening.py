@@ -122,6 +122,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._limits = {"read": read_per_minute, "write": write_per_minute}
         self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
         self._window = 60.0
+        # Memory is bounded: a key is dropped the moment its window empties, and
+        # a cheap sweep (every 1000th check, or once past 10k keys) drops the
+        # rest whose newest hit is already older than the window.
+        self._checks = 0
 
     async def dispatch(self, request, call_next):
         path = request.url.path
@@ -146,10 +150,25 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     def _check(self, who: str, bucket: str, limit: int) -> int | None:
         now = time.monotonic()
+        self._checks += 1
         hits = self._hits[(who, bucket)]
         while hits and now - hits[0] >= self._window:
             hits.popleft()
+        if not hits:
+            # The window fully elapsed: drop the key so idle callers free memory.
+            del self._hits[(who, bucket)]
+        if self._checks % 1000 == 0 or len(self._hits) > 10_000:
+            self._sweep(now)
+        # Re-fetch after the sweep (it may have dropped the key); the local
+        # reference must point at the dict's live deque before we append.
+        hits = self._hits[(who, bucket)]
         if len(hits) >= limit:
             return max(1, int(self._window - (now - hits[0])) + 1)
         hits.append(now)
         return None
+
+    def _sweep(self, now: float) -> None:
+        """Drop every key that is empty or whose newest hit is older than the window."""
+        stale = [k for k, dq in self._hits.items() if not dq or now - dq[-1] >= self._window]
+        for k in stale:
+            del self._hits[k]

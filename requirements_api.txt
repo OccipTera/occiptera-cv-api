@@ -1,3 +1,6 @@
+# The image installs requirements_api.lock (every package at an exact version, with hashes). After changing this file,
+# regenerate it (pip install uv; run from backend/):
+#   uv pip compile requirements_api.txt --python-platform linux --python-version 3.12 --generate-hashes --no-header -o requirements_api.lock
 fastapi==0.141.1
 starlette==1.6.0
 pydantic==2.13.5
@@ -5,20 +8,11 @@ python-multipart==0.0.32
 uvicorn[standard]==0.53.0
 numpy==2.5.2
 pillow==12.3.0
-opencv-python-headless==5.0.0.93
 PyYAML==6.0.3
 azure-data-tables==12.7.0
 azure-storage-blob==12.25.0
 azure-storage-queue==12.12.0
 azure-identity==1.25.1
 redis==8.1.0
-# Centralized logging pipeline (plan CENTRALIZED-LOGGING-PLAN.md): the API
-# runs the process-wide bounded publisher, which publishes job/quality events
-# to NATS (the Log Gateway + archiver consume them). The WS log gateway is a
-# separate service (Dockerfile.log-gateway), not part of this image.
-nats-py==2.9.0
-# Authentication (plan AUTH-USER-MANAGEMENT-PLAN.md): JWT validation for the
-# OIDC (PKCE) path. PyJWT is pure-Python and depends only on `cryptography`
-# (already present transitively via azure-identity, now pinned explicitly).
 PyJWT[crypto]==2.15.1
 cryptography==50.0.2

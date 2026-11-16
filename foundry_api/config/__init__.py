@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -119,6 +119,9 @@ class CacheSettings:
     port: int
     db: int
     default_ttl_seconds: int
+    # Azure Cache for Redis only accepts TLS (port 6380) and a key.
+    ssl: bool = False
+    password: str | None = None
 
 
 @dataclass(frozen=True)
@@ -158,31 +161,9 @@ class AuthSettings:
     api_audience: str = ""
     required_scope: str = "access_as_user"
     # Transitional: accept the SPA's id_token as the bearer (plan 08).
-    accept_id_token: bool = True
+    accept_id_token: bool = False
     jwks_min_refresh_seconds: int = 300
     clock_skew_seconds: int = 60
-
-
-@dataclass(frozen=True)
-class NatsSettings:
-    """NATS / JetStream for the centralized logging pipeline.
-
-    ``enabled=False`` (the local default when no NATS host is configured)
-    keeps the Log Gateway in a degraded no-op state: the WS endpoint
-    answers but no live events flow, and the API boots without a NATS
-    dependency. The token is env-only (never committed); it is optional on
-    the internal Docker network for local dev and required in production
-    (see plan/CENTRALIZED-LOGGING-PLAN.md §10, resolved).
-    """
-
-    enabled: bool
-    url: str
-    auth_token: str | None
-    # JetStream stream that captures the log subjects (created at boot).
-    stream_name: str
-    stream_subjects: tuple[str, ...]
-    stream_max_age_hours: int
-    stream_max_bytes: int
 
 
 @dataclass(frozen=True)
@@ -193,10 +174,8 @@ class Settings:
     blob: BlobSettings
     cache: CacheSettings
     auth: AuthSettings
-    nats: NatsSettings
     # Existing filesystem / network tunables folded in from env vars.
     upload_dir: str
-    tracking_jobs_dir: str
     cors_origins: tuple[str, ...]
     max_video_upload_bytes: int
     # Serve the interactive OpenAPI docs (/docs, /redoc, /openapi.json).
@@ -205,27 +184,46 @@ class Settings:
     # Bind address for ``python -m foundry_api.main`` and the background log archiver switch.
     host: str = "0.0.0.0"
     port: int = 8000
-    log_archiver_enabled: bool = True
     # Durable dispatch (plan 03). Empty = dispatch disabled: the run endpoints
-    # answer 503 and the legacy file-based path stays in use.
+    # answer 503.
     queue_connection_string: str = ""
     queue_account_url: str = ""
     # Shared secret the workers present to /internal/v1/worker (local/dev; the
     # cloud uses the Worker app role instead). Empty disables the worker API.
     worker_shared_secret: str = ""
-    # How tracking work reaches the GPU worker: "file" (legacy shared-volume
-    # handoff, default) or "queue" (durable Storage Queue dispatch, plan 03).
-    dispatch_mode: str = "file"
     # Live logs/progress over Redis Streams + SSE (plan 04). Uses the same
     # Redis as the cache (REDIS_HOST/PORT/DB). Off by default.
     realtime_enabled: bool = False
 
 
-def _dispatch_mode() -> str:
-    value = os.environ.get("DISPATCH_MODE", "file").strip().lower() or "file"
-    if value not in ("file", "queue"):
-        raise ValueError(f"Environment variable DISPATCH_MODE must be 'file' or 'queue', got {value!r}")
-    return value
+def _check_production(storage, blob, cors_origins, worker_secret: str) -> None:
+    """Refuse to start a production deployment with a development-grade setup.
+
+    Runs only when ``AUTH_REQUIRE_PRODUCTION`` is set. Every message names the
+    setting to change, so a failed start tells the operator exactly what to fix.
+    """
+    problems: list[str] = []
+    if storage.auth_mode != "managed_identity":
+        problems.append(
+            f"the Tables connection uses {storage.auth_mode!r}; production must use managed identity "
+            "(leave AZURE_STORAGE_CONNECTION_STRING unset and set AZURE_TABLE_ACCOUNT_URL to the real account)"
+        )
+    if blob.auth_mode != "managed_identity":
+        problems.append(
+            f"the Blob connection uses {blob.auth_mode!r}; production must use managed identity "
+            "(leave AZURE_BLOB_CONNECTION_STRING unset and set the real blob account URL)"
+        )
+    if not cors_origins:
+        problems.append("CORS_ORIGINS is empty; list the exact browser origins")
+    elif any(origin.strip() == "*" for origin in cors_origins):
+        problems.append("CORS_ORIGINS contains '*'; list the exact browser origins")
+    if worker_secret and len(worker_secret) < 32:
+        problems.append("WORKER_SHARED_SECRET is shorter than 32 characters")
+    if problems:
+        raise ValueError(
+            "AUTH_REQUIRE_PRODUCTION is set but this configuration is not production-safe:\n  - "
+            + "\n  - ".join(problems)
+        )
 
 
 def load_settings(path: Path | None = None) -> Settings:
@@ -385,6 +383,8 @@ def load_settings(path: Path | None = None) -> Settings:
         default_ttl_seconds=_env_int(
             "CACHE_DEFAULT_TTL_SECONDS", int(cache_cfg.get("defaultTtlSeconds", 300))
         ),
+        ssl=_env_bool("REDIS_SSL", False),
+        password=os.environ.get("REDIS_PASSWORD") or None,
     )
 
     cors_raw = _env_str("CORS_ORIGINS", "http://localhost:5173")
@@ -434,32 +434,9 @@ def load_settings(path: Path | None = None) -> Settings:
         ).strip(),
         api_audience=_env_str("AUTH_API_AUDIENCE", "").strip(),
         required_scope=_env_str("AUTH_REQUIRED_SCOPE", "access_as_user").strip(),
-        accept_id_token=_env_bool("AUTH_ACCEPT_ID_TOKEN", True),
+        accept_id_token=_env_bool("AUTH_ACCEPT_ID_TOKEN", False),
         jwks_min_refresh_seconds=_env_int("AUTH_JWKS_MIN_REFRESH_SECONDS", 300),
         clock_skew_seconds=_env_int("AUTH_CLOCK_SKEW_SECONDS", 60),
-    )
-
-    # Centralized logging pipeline (plan/CENTRALIZED-LOGGING-PLAN.md). The
-    # URL defaults to the compose service DNS name; the token is env-only.
-    # ``LOG_NATS_ENABLED=false`` disables the gateway (unit tests, or a
-    # deployment without NATS) — the API still boots.
-    nats_cfg = defaults.get("nats", {}) if isinstance(defaults, dict) else {}
-    nats = NatsSettings(
-        enabled=_env_bool("LOG_NATS_ENABLED", bool(nats_cfg.get("enabled", True))),
-        url=_env_str("NATS_URL", str(nats_cfg.get("url", "nats://nats:4222"))),
-        auth_token=(os.environ.get("NATS_AUTH_TOKEN") or None),
-        stream_name=_env_str(
-            "LOG_JETSTREAM_STREAM", str(nats_cfg.get("streamName", "logs"))
-        ),
-        stream_subjects=("logs.*",),
-        stream_max_age_hours=_env_int(
-            "LOG_JETSTREAM_MAX_AGE_HOURS",
-            int(nats_cfg.get("streamMaxAgeHours", 72)),
-        ),
-        stream_max_bytes=_env_int(
-            "LOG_JETSTREAM_MAX_BYTES",
-            int(nats_cfg.get("streamMaxBytes", 1024 * 1024 * 1024)),
-        ),
     )
 
     # API docs expose the full route surface, so they default to on only for
@@ -472,26 +449,25 @@ def load_settings(path: Path | None = None) -> Settings:
             "Production must not publish the interactive API docs."
         )
 
+    if require_production:
+        _check_production(storage, blob, cors_origins, os.environ.get("WORKER_SHARED_SECRET", ""))
+
     return Settings(
         storage=storage,
         blob=blob,
         cache=cache,
         auth=auth,
-        nats=nats,
         docs_enabled=docs_enabled,
         upload_dir=_env_str("UPLOAD_DIR", "/opt/uploads"),
-        tracking_jobs_dir=_env_str("TRACKING_JOBS_DIR", "/opt/tracking_jobs"),
         cors_origins=cors_origins,
         max_video_upload_bytes=_env_int(
             "MAX_VIDEO_UPLOAD_BYTES", 2 * 1024 * 1024 * 1024
         ),
         host=_env_str("API_HOST", "0.0.0.0"),
         port=_env_int("API_PORT", 8000),
-        log_archiver_enabled=_env_bool("LOG_ARCHIVER_ENABLED", True),
         queue_connection_string=os.environ.get("AZURE_QUEUE_CONNECTION_STRING", ""),
         queue_account_url=os.environ.get("AZURE_QUEUE_ACCOUNT_URL", ""),
         worker_shared_secret=os.environ.get("WORKER_SHARED_SECRET", ""),
-        dispatch_mode=_dispatch_mode(),
         realtime_enabled=_env_bool("REALTIME_ENABLED", False),
     )
 

@@ -9,6 +9,7 @@ strings (written for the client) are passed through.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from http import HTTPStatus
 from typing import Any
 
@@ -22,6 +23,48 @@ from foundry_api.errors import INTERNAL_ERROR, new_trace_id
 logger = logging.getLogger(__name__)
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
+
+
+# Stable machine-readable codes for the errors clients act on, matched on the status and
+# a phrase in the message (lower case). First match wins, so specific phrases come first.
+# Anything not listed gets ``http.<status>``. docs/api.md lists these.
+CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
+    (404, "job not found", "job.not_found", "The job does not exist or is not yours."),
+    (404, "run not found", "run.not_found", "The run does not exist or is not yours."),
+    (404, "training run", "run.not_found", "The run does not exist or is not yours."),
+    (404, "re-anchor operation", "reanchor.not_found", "The re-anchor operation is unknown for this job."),
+    (404, "folder not found", "dataset.folder_not_found", "That dataset folder does not exist."),
+    (404, "file not found", "dataset.file_not_found", "That dataset file does not exist."),
+    (404, "dataset", "dataset.not_found", "The job has no dataset (yet)."),
+    (404, "no video", "video.not_found", "The job has no video."),
+    (404, "object", "object.not_found", "An object in the request is not part of the job."),
+    (404, "issue", "quality.issue_not_found", "A flagged frame in the request does not exist."),
+    (409, "already running", "run.already_running", "A run of this kind is already in progress."),
+    (409, "already in progress", "run.already_running", "A run of this kind is already in progress."),
+    (409, "training run", "job.training_active", "A training run is still using the job."),
+    (409, "job is running", "job.running", "The job is running; stop it first."),
+    (412, "", "precondition.failed", "The resource changed since you read it; reload and retry."),
+    (413, "", "file.too_large", "The file is too large to preview."),
+    (415, "", "file.unsupported_type", "That kind of file cannot be previewed."),
+    (428, "", "precondition.required", "Send If-Match with the ETag you last read."),
+    (429, "", "limit.reached", "You are over a rate or concurrency limit."),
+    (400, "cursor", "request.invalid_cursor", "The page cursor is not valid."),
+    (400, "include", "request.invalid_include", "An include value is not recognised."),
+    (422, "upload a video", "run.no_video", "Tracking needs a video."),
+    (422, "at least one object", "run.no_objects", "Tracking needs at least one object."),
+    (502, "queued", "run.queue_failed", "The run could not be queued."),
+    (503, "dispatch", "dispatch.unavailable", "Work queues are not configured."),
+    (503, "storage", "storage.unavailable", "Storage is temporarily unavailable."),
+)
+
+
+def code_for(status: int, detail: str) -> str | None:
+    """The stable code for a deliberately raised error, if it has one."""
+    text = detail.lower()
+    for rule_status, phrase, code, _ in CODE_RULES:
+        if rule_status == status and phrase in text:
+            return code
+    return None
 
 
 def _title(status: int) -> str:
@@ -58,7 +101,7 @@ def problem_response(
     *,
     code: str | None = None,
     errors: list[dict[str, Any]] | None = None,
-    headers: dict[str, str] | None = None,
+    headers: Mapping[str, str] | None = None,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status,
@@ -88,10 +131,10 @@ def install_problem_handlers(app: FastAPI) -> None:
             trace_id = new_trace_id()
             logger.error("HTTP %s on %s %s [traceId=%s]: %s", exc.status_code, request.method,
                          request.url.path, trace_id, detail)
-            body = problem_body(exc.status_code, detail, trace_id=trace_id)
+            body = problem_body(exc.status_code, detail, code=code_for(exc.status_code, detail), trace_id=trace_id)
             return JSONResponse(status_code=exc.status_code, content=body,
                                 media_type=PROBLEM_MEDIA_TYPE, headers=exc.headers)
-        return problem_response(exc.status_code, detail, headers=exc.headers)
+        return problem_response(exc.status_code, detail, code=code_for(exc.status_code, detail), headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:

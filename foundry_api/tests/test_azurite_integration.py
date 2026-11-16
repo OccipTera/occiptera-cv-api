@@ -487,3 +487,19 @@ def test_pinned_download_against_real_blob_storage(blob_client, tmp_path):
         assert not (tmp_path / "b").exists()
     finally:
         blob_client.delete("videos", key)
+
+
+@pytest.mark.skipif(not _blob_reachable(), reason="Azurite blob endpoint is not reachable on 127.0.0.1:10000")
+def test_lock_lease_against_real_blob_storage(blob_client):
+    key = f"locks/it-{uuid.uuid4().hex[:8]}"
+    first = blob_client.acquire_lock("videos", key, 15)
+    try:
+        assert first
+        assert blob_client.acquire_lock("videos", key, 15) is None
+        assert blob_client.renew_lock("videos", key, first) is True
+        blob_client.release_lock("videos", key, first)
+        second = blob_client.acquire_lock("videos", key, 15)
+        assert second and second != first
+        blob_client.release_lock("videos", key, second)
+    finally:
+        blob_client.delete("videos", key)

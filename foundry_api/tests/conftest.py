@@ -8,8 +8,8 @@ exercised in unit tests. It overrides the app's lifespan-built container by
 patching ``build_container`` before the ``TestClient`` context enters.
 """
 
-import sys
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -32,21 +32,18 @@ os.environ.setdefault("AZURE_BLOB_CONNECTION_STRING", _AZURITE_CONNECTION_STRING
 def fake_container(tmp_path, monkeypatch):
     """Build the app against in-memory fake repositories.
 
-    Sets ``UPLOAD_DIR`` / ``TRACKING_JOBS_DIR`` to the temp tree and patches
+    Sets ``UPLOAD_DIR`` to the temp tree and patches
     ``foundry_api.config.container.build_container`` so the app's lifespan wires
     fakes instead of a live table service. Yields the fake container.
     """
     upload_root = tmp_path / "uploads"
     (upload_root / "tracking").mkdir(parents=True)
-    worker_dir = tmp_path / "tracking_jobs"
-    worker_dir.mkdir(parents=True)
     monkeypatch.setenv("UPLOAD_DIR", str(upload_root))
-    monkeypatch.setenv("TRACKING_JOBS_DIR", str(worker_dir))
 
-    from foundry_api.blob.fake import FakeBlobClient
     from foundry_api.blob.staging import StagingArea
     from foundry_api.config import load_settings
-    from foundry_api.storage.fakes import build_fake_container
+    from foundry_api.tests.fakes.blob import FakeBlobClient
+    from foundry_api.tests.fakes.tables import build_fake_container
 
     settings = load_settings()
     # Blob-backed video flow: a FakeBlobClient over a temp dir (no Azurite).
@@ -61,10 +58,30 @@ def fake_container(tmp_path, monkeypatch):
     staging = StagingArea(fake_blob, settings)
     container = build_fake_container(settings, blob_client=fake_blob, staging=staging)
 
+    # Work is always dispatched through the durable queue; tests use an in-memory one.
+    from foundry_api.dispatch.job_queue import InMemoryJobQueue
+    from foundry_api.dispatch.service import RunService
+
+    fake_blob.ensure_containers(["job-requests"])
+    container.job_queue = InMemoryJobQueue()
+    container.services["runs"] = RunService(
+        container.run_repo, container.job_queue, fake_blob, "job-requests"
+    )
+    container.services["tracking"].register_run_listener()
+    container.services["training"].register_run_listener()
+    container.services["quality"].register_run_listener()
+
     import foundry_api.config.container as container_module
     import foundry_api.main as main_module
 
     monkeypatch.setattr(container_module, "build_container", lambda s: container)
     monkeypatch.setattr(main_module, "build_container", lambda s: container)
 
-    yield container
+    from foundry_api.tests.inline_worker import InlineWorker
+
+    worker = InlineWorker(container, fake_blob, monkeypatch)
+    worker.start()
+    try:
+        yield container
+    finally:
+        worker.stop()

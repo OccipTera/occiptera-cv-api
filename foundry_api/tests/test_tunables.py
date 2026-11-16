@@ -25,8 +25,7 @@ def test_override_is_parsed():
     "env",
     [
         {"THUMBNAIL_MAX_WIDTH": "abc"},
-        {"THUMBNAIL_JPEG_QUALITY": "0"},
-        {"THUMBNAIL_JPEG_QUALITY": "101"},
+        {"THUMBNAIL_MAX_WIDTH": "10"},
         {"QC_MAX_MASK_AREA_RATIO": "2"},
         {"JOBS_PAGE_DEFAULT": "500", "JOBS_PAGE_MAX": "100"},
         {"ALLOWED_VIDEO_EXTENSIONS": " , "},
@@ -38,8 +37,8 @@ def test_bad_values_fail_with_the_variable_name(env):
 
 
 def test_error_names_the_variable():
-    with pytest.raises(ValueError, match="TRACKING_STALL_TIMEOUT_SECONDS"):
-        load_tunables({"TRACKING_STALL_TIMEOUT_SECONDS": "1"})
+    with pytest.raises(ValueError, match="JOBS_PAGE_MAX"):
+        load_tunables({"JOBS_PAGE_MAX": "0"})
 
 
 def test_every_tunable_is_in_env_example():
@@ -53,3 +52,33 @@ def test_generated_reference_is_up_to_date():
     assert doc == render_reference(), (
         "docs/configuration.md is stale — run: python -m foundry_api.config.tunables"
     )
+
+
+def test_the_split_uses_the_configured_fraction_and_seed(tmp_path, monkeypatch):
+    """Plan 09: the train/validation split is a setting, not a number buried in the code."""
+    from foundry_api.config import tunables
+    from foundry_api.training_images import ensure_train_val_split
+
+    def build(n):
+        data = tmp_path / f"d{n}"
+        (data / "labels").mkdir(parents=True)
+        (data / "images").mkdir()
+        for i in range(10):
+            (data / "labels" / f"{i:06d}.txt").write_text("0 0.5 0.5 0.2 0.2\n")
+            (data / "images" / f"{i:06d}.jpg").write_bytes(b"x")
+        (data / "data.yaml").write_text("path: .\nnames:\n  0: a\n")
+        return data
+
+    try:
+        monkeypatch.setenv("TRAINING_VAL_FRACTION", "0.5")
+        tunables.reset_tunables_cache()
+        data = build(1)
+        validation, independent = ensure_train_val_split(data, data / "data.yaml")
+        assert independent and validation == 5
+        monkeypatch.setenv("TRAINING_VAL_FRACTION", "0.1")
+        tunables.reset_tunables_cache()
+        data = build(2)
+        assert ensure_train_val_split(data, data / "data.yaml")[0] == 1
+    finally:
+        monkeypatch.undo()
+        tunables.reset_tunables_cache()

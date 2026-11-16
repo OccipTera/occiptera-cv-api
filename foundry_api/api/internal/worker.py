@@ -2,13 +2,14 @@
 
 Workers never touch Tables or Redis; every state change is validated here by
 the run state machine. Authentication is a shared secret (local/dev) compared
-in constant time; the cloud uses the ``Worker`` app role (plan 08). Excluded
+in constant time, or (in the cloud) an Entra app token with the ``Worker`` role. Excluded
 from the public OpenAPI.
 """
 
 from __future__ import annotations
 
 import hmac
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -19,20 +20,44 @@ from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.dispatch.service import LeaseLost, RunConflict, RunNotFound, RunService
 
+logger = logging.getLogger(__name__)
+
 INTERNAL_PREFIX = "/internal/v1/worker/"
 
 router = APIRouter(prefix="/internal/v1/worker", include_in_schema=False, tags=["Worker"])
 
 
-def require_worker(request: Request) -> None:
-    settings = request.app.state.container.settings
+async def require_worker(request: Request) -> None:
+    """Let a worker in: it presents the shared secret (local) or an Entra app token with the ``Worker`` role (cloud).
+
+    The secret works only while ``WORKER_SHARED_SECRET`` is set, so a cloud deployment that leaves it unset accepts tokens
+    only. A person's token never passes: it lacks the role.
+    """
+    container = request.app.state.container
+    settings = container.settings
     secret = settings.worker_shared_secret
-    if not secret:
-        raise HTTPException(status_code=503, detail="The worker API is not enabled.")
     header = request.headers.get("authorization", "")
     scheme, _, token = header.partition(" ")
-    if scheme.lower() != "bearer" or not hmac.compare_digest(token.encode(), secret.encode()):
+    if scheme.lower() != "bearer" or not token:
+        if not secret and settings.auth.mode != "oidc":
+            raise HTTPException(status_code=503, detail="The worker API is not enabled.")
         raise HTTPException(status_code=401, detail="Unauthorized")
+    if secret and hmac.compare_digest(token.encode(), secret.encode()):
+        return
+    if settings.auth.mode == "oidc":
+        from foundry_api.auth.claims import IdentityValidationError, validate_worker_bearer
+        from foundry_api.config import auth_config_from_settings
+
+        try:
+            await validate_worker_bearer(header, auth_config_from_settings(settings.auth))
+            return
+        except IdentityValidationError:
+            pass
+        except Exception:  # noqa: BLE001 - a key-fetch or decoding failure is a refusal, never a 500
+            logger.warning("Could not validate a worker token", exc_info=True)
+    elif not secret:
+        raise HTTPException(status_code=503, detail="The worker API is not enabled.")
+    raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 def get_run_service(request: Request) -> RunService:

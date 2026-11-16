@@ -10,7 +10,9 @@ depend on the Tracking API's ``JobService`` and container.
 from __future__ import annotations
 
 from fastapi import HTTPException, Request
+
 from auth_core.ownership import user_owns_job  # noqa: F401  (re-export)
+from foundry_api.audit import audit
 from foundry_api.models import User
 
 
@@ -29,6 +31,7 @@ async def ensure_job_owner(user: User, job_id: str, request: Request):
     job_service = request.app.state.container.services["job"]
     job = await job_service.get_job(job_id)
     if job is None or not user_owns_job(user, job, _disabled_mode(request)):
+        audit("access.denied", user=user.user_id, job=job_id, found=job is not None)
         raise HTTPException(status_code=404, detail="Job not found")
     return job
 

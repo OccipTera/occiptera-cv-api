@@ -30,9 +30,13 @@ from starlette.responses import JSONResponse
 from auth_core.claims import InsufficientScopeError
 from auth_core.pipeline import (
     UserSuspendedError,
+)
+from auth_core.pipeline import (
     resolve_headers_user as _shared_resolve_headers_user,
 )
-from foundry_api.auth.service import UserSuspendedError as _ServiceUserSuspendedError  # noqa: F401  (re-export)
+from foundry_api.auth.service import (
+    UserSuspendedError as _ServiceUserSuspendedError,  # noqa: F401  (re-export)
+)
 from foundry_api.models import User
 
 logger = logging.getLogger(__name__)
@@ -48,6 +52,7 @@ PUBLIC_ROUTES: frozenset[str] = frozenset(
         "/health/live",
         "/health/ready",
         "/api/auth/mode",
+        "/api/v1/auth/config",
         "/models",
         "/training/models",
     }

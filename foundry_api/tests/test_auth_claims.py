@@ -11,7 +11,6 @@ import time
 
 import jwt as pyjwt
 import pytest
-from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from foundry_api.auth import claims as claims_module
@@ -31,6 +30,7 @@ def _settings():
         dev_user="local-dev",
         require_production=False,
         jwks_host_override="",
+        accept_id_token=True,  # these tests are about ID tokens; the default now rejects them
     )
 
 

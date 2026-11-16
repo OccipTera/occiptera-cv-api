@@ -15,6 +15,7 @@ everything downstream keeps working unchanged.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -22,6 +23,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from foundry_api.audit import audit
 from foundry_api.blob import keys
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.messages import JobKind
@@ -145,7 +147,7 @@ class VideoUploadService:
 
         # Resume: the same file for the same job while an upload is in progress
         # returns the existing upload (works from another tab or after a reload).
-        rows = await asyncio.to_thread(self._c.video_repo.list)
+        rows = await asyncio.to_thread(self._c.video_repo.list_for_job, job_id)
         for row in rows:
             if (
                 str(row.get("jobId") or "") == job_id
@@ -159,8 +161,9 @@ class VideoUploadService:
 
         # Quota: bytes this user already has in unfinished uploads.
         if owned_job_ids is not None:
+            in_progress = await asyncio.to_thread(self._c.video_repo.list_in_progress)
             pending = sum(
-                int(r.get("sizeBytes") or 0) for r in rows
+                int(r.get("sizeBytes") or 0) for r in in_progress
                 if r.get("stagingBlob") and r.get("status") == STATUS_UPLOADING
                 and str(r.get("jobId") or "") in owned_job_ids and not self._expired(r)
             )
@@ -258,7 +261,8 @@ class VideoUploadService:
         pinned = await asyncio.to_thread(self._blob.get_properties, self._video_container, canonical)
         await asyncio.to_thread(self._blob.delete, self._staging_container, staging_key)
 
-        row = {**row, "status": STATUS_PROBING, "etag": (pinned or {}).get("etag", "")}
+        row = {**row, "status": STATUS_PROBING, "etag": (pinned or {}).get("etag", ""),
+               "blobEtag": (pinned or {}).get("etag", "")}
         await asyncio.to_thread(self._c.video_repo.upsert, row)
 
         job = await self._c.services["job"].get_job(job_id)
@@ -281,6 +285,7 @@ class VideoUploadService:
 
     async def _reject(self, row: dict[str, Any], code: str) -> None:
         job_id, video_id = str(row["jobId"]), str(row["RowKey"])
+        audit("upload.rejected", job=job_id, video=video_id, reason=code)
         await self._discard(job_id, video_id, keep_row=True)
         await asyncio.to_thread(
             self._c.video_repo.upsert, {**row, "status": STATUS_REJECTED, "reasonCode": code}
@@ -318,6 +323,9 @@ class VideoUploadService:
                 await asyncio.to_thread(
                     self._blob.delete, self._video_container, keys.thumbnail_key(job_id, old_video)
                 )
+                await asyncio.to_thread(
+                    self._blob.delete, self._video_container, keys.scrub_key(job_id, old_video)
+                )
             except Exception:  # noqa: BLE001 - cleanup only
                 logger.warning("Could not retire previous video %s for job %s", old_video, job_id, exc_info=True)
 
@@ -329,8 +337,13 @@ class VideoUploadService:
         )
         ready.update({
             "displayName": row.get("displayName"), "etag": meta.get("etag") or row.get("etag", ""),
+            # The blob's version the probe checked. Kept apart from "etag": reading a row replaces
+            # "etag" with the table row's own concurrency tag, which is a different thing.
+            "blobEtag": meta.get("etag") or row.get("blobEtag", ""),
             "durationSeconds": meta.get("durationSeconds"), "codec": meta.get("codec"),
             "container": meta.get("container"), "stagingBlob": row.get("stagingBlob"),
+            # How the timeline preview sprite is laid out ("" when the video has none).
+            "scrub": json.dumps(meta["scrub"], separators=(",", ":")) if isinstance(meta.get("scrub"), dict) else "",
         })
         await asyncio.to_thread(self._c.video_repo.upsert, ready)
         await self._c.cache.delete("video:list")
@@ -349,8 +362,8 @@ class VideoUploadService:
             await self._publish(job, str(row["RowKey"]), "upload.rejected", REASONS[code], "warning", STATUS_REJECTED)
 
     async def _find_by_prefix(self, job_id: str, stem: str) -> dict[str, Any] | None:
-        for row in await asyncio.to_thread(self._c.video_repo.list):
-            if str(row.get("jobId") or "") == job_id and str(row["RowKey"]).startswith(stem):
+        for row in await asyncio.to_thread(self._c.video_repo.list_for_job, job_id):
+            if str(row["RowKey"]).startswith(stem):
                 return row
         return None
 

@@ -5,13 +5,13 @@ from datetime import timedelta
 
 import pytest
 
-from foundry_api.blob.fake import FakeBlobClient
 from foundry_api.dispatch.job_queue import InMemoryJobQueue
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import utcnow
 from foundry_api.dispatch.service import LeaseLost, RunConflict, RunService
 from foundry_api.dispatch.state_machine import RunState
-from foundry_api.storage.fakes import FakeRunRepository
+from foundry_api.tests.fakes.blob import FakeBlobClient
+from foundry_api.tests.fakes.tables import FakeRunRepository
 
 REQUEST = {"objects": [1, 2], "modelId": "base_plus"}
 
@@ -166,3 +166,27 @@ def test_conditional_write_loses_when_the_row_changed_underneath(env):
     run(service.request_cancel("1001", record.attempt_id))  # row moves on
     assert repo.update_if_match({**stale_row, "state": "STARTING"}, stale_row["etag"]) is False
     assert run(service.get("1001", record.attempt_id)).state is RunState.CANCELLED
+
+
+def test_a_user_at_their_active_run_limit_cannot_start_another(env, monkeypatch):
+    from foundry_api.config import tunables
+    from foundry_api.dispatch.service import RunLimitReached
+
+    service, *_ = env
+    monkeypatch.setenv("DISPATCH_MAX_ACTIVE_RUNS_PER_USER", "2")
+    tunables.reset_tunables_cache()
+    try:
+        start(service, "1001")
+        start(service, "1002")
+        with pytest.raises(RunLimitReached):
+            start(service, "1003")
+        # Another user is unaffected, and the media check never counts.
+        run(service.start_run("1004", JobKind.TRACKING_RUN, user_id=2000, request=REQUEST))
+        run(service.start_run("1003", JobKind.MEDIA_PROBE, user_id=1000, request=REQUEST))
+        # A finished run frees a slot.
+        first = run(service.list_for_job("1001"))[0]
+        run(service.request_cancel("1001", first.attempt_id))
+        start(service, "1003")
+    finally:
+        monkeypatch.undo()
+        tunables.reset_tunables_cache()

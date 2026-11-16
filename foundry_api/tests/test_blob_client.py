@@ -69,7 +69,7 @@ def test_pinned_download_refuses_a_changed_file(tmp_path):
     import pytest
 
     from foundry_api.blob.client import BlobModifiedError
-    from foundry_api.blob.fake import FakeBlobClient
+    from foundry_api.tests.fakes.blob import FakeBlobClient
 
     blob = FakeBlobClient(tmp_path / "blob")
     blob.upload_bytes(b"validated", "videos", "1/a.mp4")
@@ -81,3 +81,40 @@ def test_pinned_download_refuses_a_changed_file(tmp_path):
         blob.download("videos", "1/a.mp4", tmp_path / "bad.mp4", etag=pinned)
     # No etag = unconditional (videos uploaded before checks existed).
     assert blob.download("videos", "1/a.mp4", tmp_path / "any.mp4") > 0
+
+
+def test_a_lock_has_one_holder_until_released(tmp_path):
+    from foundry_api.tests.fakes.blob import FakeBlobClient
+
+    blob = FakeBlobClient(tmp_path)
+    first = blob.acquire_lock("job-requests", "locks/reconciler", 30)
+    assert first and blob.acquire_lock("job-requests", "locks/reconciler", 30) is None
+    assert blob.renew_lock("job-requests", "locks/reconciler", first) is True
+    assert blob.renew_lock("job-requests", "locks/reconciler", "someone-else") is False
+    blob.release_lock("job-requests", "locks/reconciler", first)
+    assert blob.acquire_lock("job-requests", "locks/reconciler", 30)
+
+
+def test_user_delegation_key_is_reused_until_it_cannot_cover_the_link():
+    """A job list mints a link per card; the key is fetched once, not once per link."""
+    from datetime import datetime, timedelta, timezone
+
+    from foundry_api.blob.client import BlobClient
+
+    calls = []
+
+    class Service:
+        def get_user_delegation_key(self, key_start_time, key_expiry_time):
+            calls.append(key_expiry_time)
+            return object()
+
+    client = BlobClient.__new__(BlobClient)
+    client._service_client = Service()
+    client._retry_max, client._retry_backoff = 0, 0.0
+    now = datetime.now(timezone.utc)
+    first = client._delegation_key(now + timedelta(minutes=15))
+    assert client._delegation_key(now + timedelta(minutes=16)) is first
+    assert len(calls) == 1
+    # A link that outlives the cached key needs a new one.
+    client._delegation_key(now + timedelta(hours=3))
+    assert len(calls) == 2

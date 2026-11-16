@@ -23,11 +23,13 @@ from azure.core.exceptions import (
     ClientAuthenticationError,
     HttpResponseError,
     IncompleteReadError,
+    ResourceExistsError,
     ServiceRequestError,
 )
 from azure.storage.blob import BlobServiceClient, ContentSettings
 
 from foundry_api.config import BlobSettings
+from foundry_api.config.tunables import get_tunables
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +57,7 @@ def _is_transient(exc: Exception) -> bool:
     return False
 
 
-def _is_missing(exc: Exception) -> bool:
+def _is_missing(exc: BaseException) -> bool:
     """True for a 404 (blob/container not found)."""
     if isinstance(exc, HttpResponseError):
         return getattr(exc, "status_code", None) == 404
@@ -361,6 +363,64 @@ class BlobClient:
             "content_type": getattr(content, "content_type", None),
         }
 
+    # -- locks (blob leases) -------------------------------------------------
+
+    def acquire_lock(self, container: str, key: str, seconds: int = 30) -> str | None:
+        """Take a short exclusive lock on ``container/key`` (a blob lease).
+
+        Returns the lease id, or None when another holder has it. Lease
+        durations are 15-60 seconds; the holder must :meth:`renew_lock` before
+        they run out, and a crashed holder simply stops renewing.
+        """
+        from azure.storage.blob import BlobLeaseClient
+
+        blob = self._container(container).get_blob_client(key)
+
+        def attempt() -> str | None:
+            try:
+                if not blob.exists():
+                    blob.upload_blob(b"", overwrite=False)
+            except ResourceExistsError:
+                pass
+            try:
+                lease = BlobLeaseClient(blob)
+                lease.acquire(lease_duration=max(15, min(60, seconds)))
+                return lease.id
+            except HttpResponseError as exc:
+                if getattr(exc, "status_code", None) == 409:
+                    return None
+                raise
+
+        return self._execute(attempt, f"acquire_lock {container}/{key}")
+
+    def renew_lock(self, container: str, key: str, lease_id: str) -> bool:
+        """Extend a lock this process holds. False when it was lost."""
+        from azure.storage.blob import BlobLeaseClient
+
+        blob = self._container(container).get_blob_client(key)
+
+        def attempt() -> bool:
+            try:
+                BlobLeaseClient(blob, lease_id=lease_id).renew()
+                return True
+            except HttpResponseError as exc:
+                if getattr(exc, "status_code", None) in (404, 409, 412):
+                    return False
+                raise
+
+        return self._execute(attempt, f"renew_lock {container}/{key}")
+
+    def release_lock(self, container: str, key: str, lease_id: str) -> None:
+        """Give a lock back early (best effort; it expires on its own anyway)."""
+        from azure.storage.blob import BlobLeaseClient
+
+        try:
+            BlobLeaseClient(
+                self._container(container).get_blob_client(key), lease_id=lease_id
+            ).release()
+        except Exception:  # noqa: BLE001 - expiry covers a failed release
+            logger.debug("release_lock %s/%s failed", container, key, exc_info=True)
+
     def copy(self, src_container: str, src_key: str, dest_container: str, dest_key: str) -> None:
         """Server-side copy between containers of this account (no bytes pass
         through the API). Waits for completion; a failed copy raises and leaves
@@ -372,7 +432,7 @@ class BlobClient:
             dest.start_copy_from_url(src.url)
             import time as _time
 
-            for _ in range(7200):  # up to an hour for very large blobs
+            for _ in range(max(1, int(get_tunables().blob_copy_timeout_seconds / 0.5))):
                 props = dest.get_blob_properties()
                 status = getattr(props.copy, "status", None) if getattr(props, "copy", None) else None
                 if status in (None, "success"):
@@ -404,7 +464,7 @@ class BlobClient:
             # copy_status as None/pending until the service flips it to success.
             import time as _time
 
-            for _ in range(120):
+            for _ in range(max(1, int(get_tunables().blob_copy_timeout_seconds / 0.5))):
                 props = dest.get_blob_properties()
                 status = getattr(props, "copy_status", None)
                 if status == "success":
@@ -490,6 +550,7 @@ class BlobClient:
         from azure.storage.blob import generate_blob_sas
 
         account_name = self._service_client.account_name
+        assert account_name is not None, "blob service client has no account name"
         account_key = self._account_key()
         # Backdate the start to tolerate clock skew between API and storage.
         start = datetime.now(timezone.utc) - timedelta(minutes=5)
@@ -506,14 +567,7 @@ class BlobClient:
                 protocol=protocol,
             )
 
-        now = datetime.now(timezone.utc)
-        delegation_key = self._execute(
-            lambda: self._service_client.get_user_delegation_key(
-                key_start_time=now - timedelta(minutes=5),
-                key_expiry_time=expiry,
-            ),
-            f"get user delegation key for {container}/{key}",
-        )
+        delegation_key = self._delegation_key(expiry)
         return generate_blob_sas(
             account_name=account_name,
             container_name=container,
@@ -524,6 +578,28 @@ class BlobClient:
             start=start,
             protocol=protocol,
         )
+
+    def _delegation_key(self, expiry: datetime):
+        """A user-delegation key valid at least until ``expiry``.
+
+        Asking storage for a key is a network call, and a job list mints a link
+        per card, so one key (valid for an hour) is reused until it can no longer
+        cover the requested expiry.
+        """
+        cached = getattr(self, "_delegation_cache", None)
+        if cached is not None and cached[1] >= expiry:
+            return cached[0]
+        now = datetime.now(timezone.utc)
+        key_expiry = max(expiry, now + timedelta(hours=1))
+        fetched = self._execute(
+            lambda: self._service_client.get_user_delegation_key(
+                key_start_time=now - timedelta(minutes=5),
+                key_expiry_time=key_expiry,
+            ),
+            "get user delegation key",
+        )
+        self._delegation_cache = (fetched, key_expiry)
+        return fetched
 
     def _public_url(self, url: str) -> str:
         """Rewrite a blob URL's host to the browser-reachable public host.

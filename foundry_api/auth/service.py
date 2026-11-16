@@ -13,15 +13,18 @@ id is discarded, leaving at most one harmless orphaned ``Users`` row).
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
 import time
 from dataclasses import replace
-import logging
 from datetime import datetime, timezone
 from typing import Any
 
 from azure.core.exceptions import HttpResponseError, ResourceExistsError
 
 from auth_core.pipeline import UserSuspendedError as _SharedUserSuspendedError
+from foundry_api.audit import audit
+from foundry_api.config.tunables import get_tunables
 from foundry_api.models import (
     USER_STATUS_ACTIVE,
     USER_STATUS_SUSPENDED,
@@ -29,7 +32,6 @@ from foundry_api.models import (
     User,
     _now_iso,
 )
-from foundry_api.config.tunables import get_tunables
 from foundry_api.storage import entities
 
 logger = logging.getLogger(__name__)
@@ -53,6 +55,9 @@ class UserSuspendedError(_SharedUserSuspendedError):
 
 
 LAST_LOGIN_WRITE_INTERVAL_SECONDS = 3600
+# The per-process identity cache is bounded: once it grows past this many
+# entries a sweep drops expired ones (and, if still over, the oldest).
+USER_CACHE_MAX_ENTRIES = 5_000
 
 
 def _last_login_is_stale(value: str | None) -> bool:
@@ -97,7 +102,10 @@ class UserService:
             user = await asyncio.to_thread(self._resolve_or_create_sync, identity)
             if ttl > 0:
                 self._user_cache[key] = (replace(user), time.monotonic() + ttl)
+                if len(self._user_cache) > USER_CACHE_MAX_ENTRIES:
+                    self._sweep_user_cache()
         if not user.is_active:
+            audit("auth.suspended", user=user.user_id)
             raise UserSuspendedError(
                 f"User {user.user_id} is suspended"
             )
@@ -148,6 +156,7 @@ class UserService:
             raise
 
         logger.info("Created user %d for identity %s/%s", user_id, identity.issuer, identity.subject)
+        audit("auth.signup", user=user_id)
         return user
 
     # -- queries -----------------------------------------------------------
@@ -178,6 +187,16 @@ class UserService:
         for key in [k for k, (u, _) in self._user_cache.items() if u.user_id == user_id]:
             self._user_cache.pop(key, None)
 
+    def _sweep_user_cache(self) -> None:
+        """Bound the cache: drop expired entries, then the oldest if still over."""
+        now = time.monotonic()
+        expired = [k for k, (_, expiry) in self._user_cache.items() if expiry <= now]
+        for key in expired:
+            del self._user_cache[key]
+        while len(self._user_cache) > USER_CACHE_MAX_ENTRIES:
+            oldest = min(self._user_cache, key=lambda k: self._user_cache[k][1])
+            del self._user_cache[oldest]
+
     async def update_profile(
         self, user_id: int, display_name: str | None = None
     ) -> User:
@@ -186,6 +205,29 @@ class UserService:
         return await asyncio.to_thread(
             self._update_profile_sync, user_id, display_name
         )
+
+    async def get_preferences(self, user_id: int) -> dict[str, Any]:
+        """The user's saved interface preferences (empty when none were saved)."""
+        row = await asyncio.to_thread(self._user_repo.get, user_id)
+        if row is None:
+            raise UserNotFoundError(f"User {user_id} does not exist")
+        try:
+            value = json.loads(row.get("preferences") or "{}")
+        except (TypeError, ValueError):
+            return {}
+        return value if isinstance(value, dict) else {}
+
+    async def set_preferences(self, user_id: int, preferences: dict[str, Any]) -> dict[str, Any]:
+        """Replace the user's preferences with ``preferences`` (the caller merges)."""
+        text = json.dumps(preferences, separators=(",", ":"), sort_keys=True)
+        if len(text) > 16_000:
+            raise ValueError("preferences are too large")
+        row = await asyncio.to_thread(self._user_repo.get, user_id)
+        if row is None:
+            raise UserNotFoundError(f"User {user_id} does not exist")
+        entity = {"PartitionKey": row["PartitionKey"], "RowKey": row["RowKey"], "preferences": text}
+        await asyncio.to_thread(self._user_repo.update, entity)
+        return preferences
 
     def _update_profile_sync(
         self, user_id: int, display_name: str | None
@@ -245,6 +287,7 @@ class UserService:
         if not _last_login_is_stale(user.last_login_at):
             return
         user.last_login_at = _now_iso()
+        audit("auth.signin", user=user.user_id)
         try:
             self._user_repo.update(entities.user_to_entity(user))
         except Exception:  # noqa: BLE001 - last-login is best-effort

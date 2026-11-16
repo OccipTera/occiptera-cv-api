@@ -2,8 +2,7 @@
 
 Holds the single :class:`BlobClient` (the only place the Azure Blob SDK is
 touched), the key layout (:mod:`foundry_api.blob.keys`), the local
-:class:`StagingArea` (blob -> local file for cv2/GPU), and a
-:class:`FakeBlobClient` for unit tests.
+:class:`StagingArea` (blob -> local file for the GPU workers).
 
 This is a **leaf** package (like ``cache/``) — it imports only ``config`` and
 never ``services`` or ``config.container`` — so it cannot create a circular
@@ -13,7 +12,6 @@ import through the DI container.
 from __future__ import annotations
 
 from foundry_api.blob.client import BlobClient, BlobStorageError
-from foundry_api.blob.fake import FakeBlobClient
 from foundry_api.blob.staging import StagingArea
 from foundry_api.config import Settings
 
@@ -26,7 +24,6 @@ def build_blob_client(settings: Settings) -> BlobClient:
 __all__ = [
     "BlobClient",
     "BlobStorageError",
-    "FakeBlobClient",
     "StagingArea",
     "build_blob_client",
 ]

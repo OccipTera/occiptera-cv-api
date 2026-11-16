@@ -46,7 +46,8 @@ def clean_event(raw: dict[str, Any]) -> dict[str, Any]:
     level = "warning" if level == "warn" else level
     event_type = str(raw.get("type", "log"))
     scope = str(raw.get("scope", "job"))
-    data = raw.get("data") if isinstance(raw.get("data"), dict) else {}
+    raw_data = raw.get("data")
+    data: dict[str, Any] = raw_data if isinstance(raw_data, dict) else {}
     safe_data: dict[str, Any] = {}
     for key, value in list(data.items())[:MAX_DATA_KEYS]:
         if isinstance(value, (str, int, float, bool)) or value is None:
@@ -81,6 +82,9 @@ class EventPublisher:
         self._retention = retention_seconds
         self._last_card_percent: dict[str, float] = {}
         self._last_card_stage: dict[str, str] = {}
+        # Called with (user_id, job_id) when a job reaches a terminal status; the
+        # archive uses it to copy the stream to Blob Storage.
+        self.on_terminal = None
 
     @property
     def backend(self) -> StreamBackend:
@@ -133,6 +137,16 @@ class EventPublisher:
         if terminal:
             await self._backend.expire(job_events_key(self._prefix, job_id), self._retention)
             await self._backend.expire(progress_key, self._retention)
+
+        training_status = data.get("trainingStatus")
+        archive_now = terminal or (
+            isinstance(training_status, str) and training_status.upper() in TERMINAL_STATUSES
+        )
+        if archive_now and self.on_terminal is not None:
+            try:
+                self.on_terminal(user_id, job_id)
+            except Exception:  # noqa: BLE001 - never fail the producer
+                logger.warning("Terminal hook failed for job %s", job_id, exc_info=True)
 
         if user_id is None:
             return

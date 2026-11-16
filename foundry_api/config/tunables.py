@@ -34,14 +34,15 @@ TUNABLES: tuple[Tunable, ...] = (
             "Default page size of the job list.", 1, 1000, "api"),
     Tunable("jobs_page_max", "JOBS_PAGE_MAX", "int", 100,
             "Largest page size the job list accepts.", 1, 1000, "api"),
-    Tunable("tracking_stall_timeout_seconds", "TRACKING_STALL_TIMEOUT_SECONDS", "float", 300.0,
-            "Fail a tracking run that logs no progress for this long.", 30, 86400, "api"),
-    Tunable("tracking_max_run_seconds", "TRACKING_MAX_RUN_SECONDS", "float", 6 * 3600.0,
-            "Safety cap on one tracking run.", 60, 7 * 86400, "api"),
-    Tunable("training_deadline_seconds", "TRAINING_DEADLINE_SECONDS", "float", 6 * 3600.0,
-            "Safety cap on one training run.", 60, 7 * 86400, "api"),
-    Tunable("training_heartbeat_seconds", "TRAINING_HEARTBEAT_SECONDS", "float", 30.0,
-            "Interval of training progress heartbeats.", 1, 600, "api"),
+    Tunable("reanchor_max_span_frames", "REANCHOR_MAX_SPAN_FRAMES", "int", 0,
+            "Re-track at most this many frames after a re-anchor's start frame (0 = to the end of the video).",
+            0, None, "worker"),
+    Tunable("api_io_threads", "API_IO_THREADS", "int", 64,
+            "Threads for the API's blocking storage calls. Python's default is tied to the CPU count (6 on a 2-CPU replica), "
+            "which a few slow storage calls can exhaust.", 4, 512, "api"),
+    Tunable("qc_wait_timeout_seconds", "QC_WAIT_TIMEOUT_SECONDS", "float", 900.0,
+            "How long a request that waits for a quality check (the older endpoint, the check after tracking) gives the worker.",
+            10, 7200, "api"),
     Tunable("qc_min_mask_pixels", "QC_MIN_MASK_PIXELS", "int", 200,
             "Quality check: masks smaller than this many pixels are suspect.", 1, None, "api"),
     Tunable("qc_max_mask_area_ratio", "QC_MAX_MASK_AREA_RATIO", "float", 0.70,
@@ -51,13 +52,31 @@ TUNABLES: tuple[Tunable, ...] = (
     Tunable("qc_area_change_ratio", "QC_AREA_CHANGE_RATIO", "float", 0.60,
             "Quality check: area change above this fraction between frames is a jump.", 0.01, 10.0, "api"),
     Tunable("thumbnail_max_width", "THUMBNAIL_MAX_WIDTH", "int", 640,
-            "Maximum width of generated video thumbnails (pixels).", 64, 4096, "api"),
-    Tunable("thumbnail_jpeg_quality", "THUMBNAIL_JPEG_QUALITY", "int", 80,
-            "JPEG quality of generated thumbnails.", 1, 100, "api"),
+            "Maximum width of generated video thumbnails (pixels).", 64, 4096, "worker"),
+    Tunable("scrub_tile_width", "SCRUB_TILE_WIDTH", "int", 160,
+            "Width of each preview picture shown while dragging the video timeline (pixels).", 32, 640, "worker"),
+    Tunable("scrub_max_tiles", "SCRUB_MAX_TILES", "int", 100,
+            "Most preview pictures cut from one video (they are spread evenly over its length).", 10, 400, "worker"),
+    Tunable("scrub_max_source_bytes", "SCRUB_MAX_SOURCE_BYTES", "int", 2 * 1024**3,
+            "Videos larger than this get no timeline previews (cutting them reads the whole file).", 1024**2, 100 * 1024**3, "worker"),
     Tunable("user_cache_ttl_seconds", "AUTH_USER_CACHE_TTL_SECONDS", "int", 60,
             "How long a resolved user is cached per API process. A suspension takes effect within this time (0 disables the cache).", 0, 3600, "api"),
-    Tunable("media_stream_chunk_bytes", "MEDIA_STREAM_CHUNK_BYTES", "int", 4 * 1024 * 1024,
-            "Chunk size when the API proxies video bytes. Bounds API memory per request regardless of file size.", 65536, 64 * 1024 * 1024, "api"),
+    Tunable("redis_pool_size", "REDIS_POOL_SIZE", "int", 8,
+            "Connections the API keeps to Redis for caching. Raise it for many replicas' worth of traffic per process.", 1, 256, "api"),
+    Tunable("redis_connect_timeout_seconds", "REDIS_CONNECT_TIMEOUT_SECONDS", "float", 2.0,
+            "How long to wait to connect to Redis before treating it as down (the API keeps working without it).", 0.1, 60.0, "api"),
+    Tunable("redis_socket_timeout_seconds", "REDIS_SOCKET_TIMEOUT_SECONDS", "float", 2.0,
+            "How long a cache read or write may take before it is skipped.", 0.1, 60.0, "api"),
+    Tunable("blob_copy_timeout_seconds", "BLOB_COPY_TIMEOUT_SECONDS", "int", 3600,
+            "How long to wait for a server-side blob copy (moving a finished upload into place) before failing.", 5, 86400, "api"),
+    Tunable("dataset_preview_max_bytes", "DATASET_PREVIEW_MAX_BYTES", "int", 10 * 1024 * 1024,
+            "Largest dataset file the API will send for in-page preview (bigger files get 413).", 1024, 256 * 1024 * 1024, "api"),
+    Tunable("training_val_fraction", "TRAINING_VAL_FRACTION", "float", 0.2,
+            "Share of annotated frames held out to validate a training run.", 0.05, 0.5, "worker"),
+    Tunable("training_split_seed", "TRAINING_SPLIT_SEED", "int", 42,
+            "Seed for the train/validation split, so the same dataset always splits the same way.", 0, 2**31 - 1, "worker"),
+    Tunable("training_max_dataloader_workers", "TRAINING_MAX_DATALOADER_WORKERS", "int", 4,
+            "Most data-loading processes the training worker starts (it uses fewer when CPUs or shared memory are scarce).", 0, 64, "worker"),
     Tunable("dispatch_lease_seconds", "DISPATCH_LEASE_SECONDS", "int", 300,
             "How long a worker owns a job (queue visibility timeout and run lease) between heartbeats.", 30, 3600, "api,worker"),
     Tunable("dispatch_heartbeat_seconds", "DISPATCH_HEARTBEAT_SECONDS", "int", 60,
@@ -68,6 +87,8 @@ TUNABLES: tuple[Tunable, ...] = (
             "A cancel the worker has not acknowledged after this long is forced to CANCELLED.", 10, 3600, "api"),
     Tunable("dispatch_requeue_after_seconds", "DISPATCH_REQUEUE_AFTER_SECONDS", "int", 900,
             "A QUEUED run unclaimed for this long gets its message sent again (lost enqueue recovery).", 60, 86400, "api"),
+    Tunable("dispatch_max_active_runs_per_user", "DISPATCH_MAX_ACTIVE_RUNS_PER_USER", "int", 3,
+            "Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit.", 0, 1000, "api"),
     Tunable("dispatch_reconcile_interval_seconds", "DISPATCH_RECONCILE_INTERVAL_SECONDS", "int", 60,
             "How often the reconciler repairs expired leases and lost messages. 0 disables it.", 0, 3600, "api"),
     Tunable("job_requests_container", "JOB_REQUESTS_CONTAINER", "str", "job-requests",
@@ -131,6 +152,13 @@ class Tunables:
 
     def __init__(self, values: dict[str, Any]) -> None:
         self.__dict__.update(values)
+
+    def __getattr__(self, name: str) -> Any:
+        """Tells the type checker that the registry's names exist (they are set in ``__init__``).
+
+        Only reached when normal lookup fails, so an unknown name still raises ``AttributeError`` as before.
+        """
+        raise AttributeError(name)
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return f"Tunables({self.__dict__!r})"

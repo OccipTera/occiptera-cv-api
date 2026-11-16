@@ -18,10 +18,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from foundry_api.api.schemas import CamelModel
-from foundry_api.auth.ownership import ensure_job_owner
+from foundry_api.auth.access import require_job_access
+from foundry_api.auth.claims import bearer_token_exp_seconds
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import get_current_user
-from foundry_api.models import User
+from foundry_api.models import TrackingJob, User
 from foundry_api.realtime.hub import stream_events
 from foundry_api.realtime.publisher import job_events_key, user_updates_key
 from foundry_api.realtime.streams import id_key
@@ -50,11 +51,13 @@ def _valid_id(value: str | None) -> str | None:
     return value
 
 
-def _sse(container, key: str, after: str | None) -> StreamingResponse:
+def _sse(container, request: Request, key: str, after: str | None) -> StreamingResponse:
     t = get_tunables()
     body = stream_events(
         container.realtime_hub, container.events.backend, key, after,
         catchup_max=t.realtime_catchup_max, heartbeat_seconds=t.realtime_heartbeat_seconds,
+        # In sign-in mode the stream ends when the token does; local no-auth mode has no expiry.
+        expires_at=bearer_token_exp_seconds(request.headers.get("authorization")),
     )
     return StreamingResponse(body, media_type="text/event-stream", headers=SSE_HEADERS)
 
@@ -64,6 +67,7 @@ async def job_events(
     job_id: str,
     request: Request,
     after: Annotated[str | None, Query(description="Resume after this event id (also the Last-Event-ID header).")] = None,
+    job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> StreamingResponse:
     """Server-sent events for the job: logs, progress and status from every scope.
@@ -74,9 +78,8 @@ async def job_events(
     ``/logs``.
     """
     container = _realtime(request)
-    await ensure_job_owner(user, job_id, request)
     resume = _valid_id(request.headers.get("last-event-id") or after)
-    return _sse(container, job_events_key(container.events.key_prefix, job_id), resume)
+    return _sse(container, request, job_events_key(container.events.key_prefix, job_id), resume)
 
 
 @router.get("/me/job-updates", operation_id="jobUpdates_stream", summary="Live card updates for my jobs (SSE)")
@@ -87,7 +90,7 @@ async def my_job_updates(
 ) -> StreamingResponse:
     container = _realtime(request)
     resume = _valid_id(request.headers.get("last-event-id") or after)
-    return _sse(container, user_updates_key(container.events.key_prefix, user.user_id), resume)
+    return _sse(container, request, user_updates_key(container.events.key_prefix, user.user_id), resume)
 
 
 class LogPage(CamelModel):
@@ -108,11 +111,11 @@ async def job_logs(
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 200,
     min_level: Annotated[str, Query(alias="minLevel")] = "info",
     scopes: str | None = None,
+    job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> LogPage:
     """A page of events, oldest first. With neither cursor: the latest ``limit``."""
     container = _realtime(request)
-    await ensure_job_owner(user, job_id, request)
     if after and before:
         raise HTTPException(status_code=400, detail="Use either after or before, not both.")
     if min_level not in LEVEL_ORDER:
@@ -152,9 +155,26 @@ async def job_logs(
     has_older = bool(
         first_returned and oldest_in_stream and id_key(first_returned) > id_key(oldest_in_stream)
     )
+    source = "live"
+    archive = container.services.get("log_archive")
+    if archive is not None and not rows:
+        # Redis no longer has this range (expired or trimmed): use the copy in Blob Storage.
+        try:
+            rows = await archive.read(job.user_id, job_id, after=after_id, before=before_id, limit=limit)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=503, detail="History is unavailable.") from exc
+        if rows:
+            source = "archive"
+            for stream_id, event in rows:
+                if keep(event):
+                    items.append(event)
+            first_returned = rows[0][0]
+            first_archived = await archive.first_id(job.user_id, job_id)
+            has_older = bool(first_archived and id_key(first_returned) > id_key(first_archived))
     return LogPage(
         items=items,
         next_cursor=rows[-1][0] if rows else None,
         prev_cursor=first_returned,
         has_older=has_older,
+        source=source,
     )

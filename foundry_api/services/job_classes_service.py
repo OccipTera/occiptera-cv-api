@@ -17,7 +17,6 @@ import asyncio
 from typing import Any
 
 from foundry_api.config.container import Container
-from foundry_api.models import _parse_job_classes
 from foundry_api.storage import entities
 
 
@@ -38,17 +37,25 @@ class JobClassesService:
         self._c = container
         self._jobs = container.services["job"]
 
+    # -- accessors ----------------------------------------------------------
+
+    @property
+    def _class_repo(self):
+        if self._c.class_repo is None:
+            raise RuntimeError("class repository is not configured")
+        return self._c.class_repo
+
     # -- queries ------------------------------------------------------------
 
     async def list(self, job_id: str) -> list[dict[str, Any]]:
         """Return the job's classes in STABLE ORDER (by ``id``)."""
-        rows = await asyncio.to_thread(self._c.class_repo.list, job_id)
+        rows = await asyncio.to_thread(self._class_repo.list, job_id)
         classes = [entities.class_from_entity(row) for row in rows]
         classes.sort(key=lambda item: _class_sort_key(item.get("id", "")))
         return classes
 
     async def get(self, job_id: str, class_id: int | str) -> dict[str, Any] | None:
-        entity = await asyncio.to_thread(self._c.class_repo.get, job_id, class_id)
+        entity = await asyncio.to_thread(self._class_repo.get, job_id, class_id)
         if entity is None:
             return None
         return entities.class_from_entity(entity)
@@ -69,7 +76,7 @@ class JobClassesService:
         if class_def.get("id") in (None, ""):
             class_def["id"] = str(await self._next_id(job_id))
         entity = entities.class_to_entity(job_id, class_def)
-        await asyncio.to_thread(self._c.class_repo.upsert, entity)
+        await asyncio.to_thread(self._class_repo.upsert, entity)
         return entities.class_from_entity(entity)
 
     async def _next_id(self, job_id: str) -> int:
@@ -82,14 +89,14 @@ class JobClassesService:
         self, job_id: str, class_id: int | str, changes: dict[str, Any]
     ) -> dict[str, Any] | None:
         """Update a class row's ``name`` / ``color`` (None when absent)."""
-        entity = await asyncio.to_thread(self._c.class_repo.get, job_id, class_id)
+        entity = await asyncio.to_thread(self._class_repo.get, job_id, class_id)
         if entity is None:
             return None
         if changes.get("name") is not None:
             entity["name"] = str(changes["name"])
         if changes.get("color") is not None:
             entity["color"] = str(changes["color"])
-        await asyncio.to_thread(self._c.class_repo.upsert, entity)
+        await asyncio.to_thread(self._class_repo.upsert, entity)
         return entities.class_from_entity(entity)
 
     async def delete(self, job_id: str, class_id: int | str) -> None:
@@ -101,10 +108,10 @@ class JobClassesService:
                 raise ClassInUseError(
                     f"Class {class_id} is referenced by object {obj.object_id}."
                 )
-        await asyncio.to_thread(self._c.class_repo.delete, job_id, class_id)
+        await asyncio.to_thread(self._class_repo.delete, job_id, class_id)
 
     async def delete_by_job(self, job_id: str) -> None:
-        await asyncio.to_thread(self._c.class_repo.delete_by_job, job_id)
+        await asyncio.to_thread(self._class_repo.delete_by_job, job_id)
 
     # -- validation ---------------------------------------------------------
 

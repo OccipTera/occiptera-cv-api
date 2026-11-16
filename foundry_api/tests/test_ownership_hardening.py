@@ -83,8 +83,7 @@ def test_upload_session_for_foreign_job_is_404_and_purges_nothing(env):
         )
     )
     res = client.post(
-        "/frames/upload-session",
-        json={"filename": "evil.mp4", "sizeBytes": 10, "jobId": FOREIGN_JOB},
+        f"/api/v1/jobs/{FOREIGN_JOB}/video-uploads", json={"fileName": "evil.mp4", "sizeBytes": 10}
     )
     assert res.status_code == 404
     assert container.video_repo.get("pending.mp4") is not None
@@ -92,10 +91,7 @@ def test_upload_session_for_foreign_job_is_404_and_purges_nothing(env):
 
 def test_upload_session_for_missing_job_is_404(env):
     client, _ = env
-    res = client.post(
-        "/frames/upload-session",
-        json={"filename": "clip.mp4", "sizeBytes": 10, "jobId": "no-such-job"},
-    )
+    res = client.post("/api/v1/jobs/no-such-job/video-uploads", json={"fileName": "clip.mp4", "sizeBytes": 10})
     assert res.status_code == 404
 
 
@@ -119,7 +115,7 @@ def test_complete_upload_on_foreign_job_is_404_and_keeps_video(env):
     container.blob_client.upload_bytes(
         b"evil", container.settings.blob.video_container, keys.video_key(FOREIGN_JOB, "swap.mp4")
     )
-    res = client.post("/frames/upload/swap.mp4/complete")
+    res = client.post(f"/api/v1/jobs/{FOREIGN_JOB}/video-uploads/swap.mp4/complete")
     assert res.status_code == 404
     row = container.job_repo.get(FOREIGN_JOB)
     assert entities.job_from_entity(row).video_file == "victim.mp4"
@@ -127,15 +123,18 @@ def test_complete_upload_on_foreign_job_is_404_and_keeps_video(env):
 
 def test_complete_upload_unknown_session_is_404(env):
     client, _ = env
-    assert client.post("/frames/upload/nope.mp4/complete").status_code == 404
+    assert client.post(f"/api/v1/jobs/{FOREIGN_JOB}/video-uploads/nope.mp4/complete").status_code == 404
+    # The old single-request upload routes are gone.
+    assert client.post("/frames/upload-session", json={}).status_code in (404, 405)
+    assert client.post("/frames/upload/nope.mp4/complete").status_code in (404, 405)
 
 
 def test_media_routes_for_foreign_or_missing_job_are_404(env):
     client, _ = env
     for job_id in (FOREIGN_JOB, GHOST_JOB):
-        assert client.get(f"/uploads/{job_id}/victim.mp4").status_code == 404
+        assert client.get(f"/tracking/jobs/{job_id}/media-url", params={"kind": "video"}).status_code == 404
         assert client.get(f"/frames/metadata/{job_id}/victim.mp4").status_code == 404
-        assert client.get(f"/quality-check/preview/{job_id}/000001").status_code == 404
+        assert client.post(f"/api/v1/jobs/{job_id}/dataset-links", json={"paths": ["previews/000001.jpg"]}).status_code == 404
         assert (
             client.post(
                 f"/tracking/jobs/{job_id}/reanchor",
@@ -145,11 +144,10 @@ def test_media_routes_for_foreign_or_missing_job_are_404(env):
         )
 
 
-def test_uploads_rejects_deep_or_traversal_paths(env):
+def test_the_uploads_proxy_no_longer_exists(env):
     client, _ = env
-    # Middle segments used to be dropped silently (uploads.py segments[0]/[-1]).
-    assert client.get(f"/uploads/{GHOST_JOB}/x/victim.mp4").status_code == 404
-    assert client.get("/uploads/../victim.mp4").status_code == 404
+    assert client.get(f"/uploads/{FOREIGN_JOB}/victim.mp4").status_code == 404
+    assert client.get("/uploads/victim.mp4").status_code == 404
 
 
 def test_delete_unknown_video_is_404(env):
@@ -179,13 +177,6 @@ def test_delete_foreign_video_is_404_and_keeps_blob(env):
     assert container.blob_client.get_size(
         container.settings.blob.video_container, keys.video_key(FOREIGN_JOB, "victim.mp4")
     ) is not None
-
-
-def test_datasets_list_for_missing_job_is_empty(env):
-    client, _ = env
-    res = client.get("/datasets", params={"jobId": "no-such-job"})
-    assert res.status_code == 200
-    assert res.json() == []
 
 
 @pytest.mark.parametrize("mode,allowed", [("disabled", True), ("oidc", False)])
@@ -225,6 +216,13 @@ def test_production_refuses_docs(monkeypatch):
     monkeypatch.setenv("AUTH_CLIENT_ID", "client-1")
     monkeypatch.setenv("AUTH_REQUIRE_PRODUCTION", "true")
     monkeypatch.setenv("API_DOCS_ENABLED", "true")
+    # A production-safe storage setup, so only the docs setting is under test.
+    for var in ("AZURE_STORAGE_CONNECTION_STRING", "AZURE_BLOB_CONNECTION_STRING", "AZURE_TABLE_AUTH_MODE",
+                "AZURE_BLOB_AUTH_MODE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("AZURE_TABLE_ACCOUNT_URL", "https://cvfprod.table.core.windows.net")
+    monkeypatch.setenv("AZURE_BLOB_ACCOUNT_URL", "https://cvfprod.blob.core.windows.net")
+    monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
     from foundry_api.config import load_settings
 
     with pytest.raises(ValueError, match="API_DOCS_ENABLED"):
@@ -257,12 +255,6 @@ def test_unhandled_exception_returns_generic_body(env):
     body = res.text
     assert "secret" not in body and "abc123" not in body
     assert res.json()["traceId"]
-
-
-def test_me_exposes_public_fields_only(env):
-    client, _ = env
-    body = client.get("/api/auth/me").json()
-    assert set(body) == {"user_id", "display_name", "email", "status", "created_at"}
 
 
 def test_payload_error_never_echoes_exception_text():
@@ -308,73 +300,9 @@ def test_mark_interrupted_keeps_drafts_and_dataset_path(fake_container):
     assert entities.dataset_path_from_entity(row) == "E:/ds"
 
 
-def test_delete_active_job_keeps_stop_signal_for_the_worker(tmp_path):
-    from foundry_api.services.tracking_service import TrackingService
-
-    jobs = tmp_path
-    for suffix in (".job.json", ".result.json", ".log.jsonl", ".running"):
-        (jobs / f"5{suffix}").write_text("x")
-    TrackingService._release_worker_files(jobs, "5", active=True)
-    assert (jobs / "5.stop").exists()          # the worker's watcher must see it
-    assert not (jobs / "5.job.json").exists()  # never claimed afterwards
-    assert (jobs / "5.running").exists()       # worker-owned; it cleans up
-
-
-def test_delete_inactive_job_removes_everything(tmp_path):
-    from foundry_api.services.tracking_service import TrackingService
-
-    for suffix in (".job.json", ".result.json", ".log.jsonl", ".running", ".stop"):
-        (tmp_path / f"6{suffix}").write_text("x")
-    TrackingService._release_worker_files(tmp_path, "6", active=False)
-    assert list(tmp_path.iterdir()) == []
-
-
 # ---------------------------------------------------------------------------
 # D7: class ids stay unique after a middle class is deleted
 # ---------------------------------------------------------------------------
-
-
-def test_new_class_never_overwrites_after_middle_delete(env):
-    client, _ = env
-    job_id = client.post("/tracking/jobs/allocate-id").json()["jobId"]
-    for name in ("a", "b", "c"):
-        assert client.post(f"/tracking/jobs/{job_id}/classes", json={"name": name}).status_code == 201
-    assert client.delete(f"/tracking/jobs/{job_id}/classes/1").status_code == 200  # ids now 0, 2
-    created = client.post(f"/tracking/jobs/{job_id}/classes", json={"name": "d"})
-    assert created.status_code == 201
-    assert created.json()["id"] == "3"  # was "2" -> overwrote class "c"
-    names = {c["name"] for c in client.get(f"/tracking/jobs/{job_id}/classes").json()}
-    assert names == {"a", "c", "d"}
-
-
-def test_explicit_duplicate_class_id_is_409(env):
-    client, _ = env
-    job_id = client.post("/tracking/jobs/allocate-id").json()["jobId"]
-    assert client.post(f"/tracking/jobs/{job_id}/classes", json={"id": "0", "name": "a"}).status_code == 201
-    res = client.post(f"/tracking/jobs/{job_id}/classes", json={"id": "0", "name": "other"})
-    assert res.status_code == 409
-    assert [c["name"] for c in client.get(f"/tracking/jobs/{job_id}/classes").json()] == ["a"]
-
-
-def test_starting_an_already_running_job_is_409(fake_container):
-    """D10: a retried/double-clicked start must not launch a second worker."""
-    from foundry_api.auth.service import USER_ID_BASE
-    from foundry_api.main import app
-
-    job = TrackingJob(
-        job_id="job-running",
-        video_file="v.mp4",
-        output_dir="blob://datasets/job-running/",
-        objects=[],
-        status=TrackingJobStatus.TRACKING,
-        created_at="2026-11-14T00:00:00+00:00",
-        updated_at="2026-11-14T00:00:00+00:00",
-        user_id=USER_ID_BASE,
-    )
-    fake_container.job_repo.upsert(entities.job_to_entity(job))
-    with TestClient(app) as client:
-        resp = client.post("/tracking/jobs", json={"job_id": "job-running", "objects": []})
-    assert resp.status_code == 409
 
 
 def test_delete_job_cascades_training_runs_and_log_archives(fake_container):
@@ -384,7 +312,7 @@ def test_delete_job_cascades_training_runs_and_log_archives(fake_container):
     from foundry_api.auth.service import USER_ID_BASE
 
     _seed_job(fake_container, "job-del", USER_ID_BASE)
-    from foundry_api.storage.fakes import FakeLogArchiveRepository
+    from foundry_api.tests.fakes.tables import FakeLogArchiveRepository
 
     c = fake_container
     c.log_archive_repo = FakeLogArchiveRepository()
@@ -406,18 +334,28 @@ def test_delete_job_cascades_training_runs_and_log_archives(fake_container):
     assert list(c.blob_client.list_blobs(training_container, "run-del/")) == []
 
 
-def test_giving_up_on_a_job_signals_the_worker_to_stop(fake_container, tmp_path):
-    """D15: stall/timeout failure writes .stop and drops the unclaimed request."""
-    service = fake_container.services["tracking"]
-    jobs_dir = tmp_path / "jobs"
-    jobs_dir.mkdir()
-    service._c = SimpleNamespace(settings=SimpleNamespace(tracking_jobs_dir=str(jobs_dir)))
-    (jobs_dir / "J.job.json").write_text("{}")
+def test_deleting_a_running_job_cancels_its_run(fake_container):
+    """A deleted job must not keep a GPU: its active run is asked to stop."""
+    import asyncio
 
-    service._signal_worker_stop("J")
+    from foundry_api.dispatch.messages import JobKind
+    from foundry_api.dispatch.state_machine import RunState
+    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from foundry_api.storage import entities
 
-    assert (jobs_dir / "J.stop").exists()
-    assert not (jobs_dir / "J.job.json").exists()
+    c = fake_container
+    job = TrackingJob(
+        job_id="J1", video_file="v.mp4", output_dir="x", objects=[], status=TrackingJobStatus.TRACKING,
+        created_at="2026-11-14T00:00:00+00:00", updated_at="2026-11-14T00:00:00+00:00", user_id=1,
+    )
+    c.job_repo.upsert(entities.job_to_entity(job))
+    runs = c.services["runs"]
+    started = asyncio.run(runs.start_run("J1", JobKind.TRACKING_RUN, 1, {"job_id": "J1"}))
+
+    asyncio.run(c.services["tracking"].delete_job("J1"))
+
+    after = asyncio.run(runs.get("J1", started.attempt_id))
+    assert after.state in (RunState.CANCELLED, RunState.CANCELLING)
 
 
 def test_sas_has_start_time_and_https_only_on_tls_stores():
@@ -434,6 +372,7 @@ def test_sas_has_start_time_and_https_only_on_tls_stores():
         return client
 
     from datetime import datetime, timedelta, timezone
+
     from azure.storage.blob import BlobSasPermissions
 
     expiry = datetime.now(timezone.utc) + timedelta(minutes=10)

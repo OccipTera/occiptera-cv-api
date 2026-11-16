@@ -1,23 +1,22 @@
 import asyncio
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from azure.core.exceptions import ServiceRequestError
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
 
+from foundry_api import dependencies  # noqa: F401  (re-exported for route use)
+from foundry_api.api.hardening import BodySizeLimitMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware
+from foundry_api.api.problem import install_problem_handlers, internal_error_response, problem_response
 from foundry_api.auth.pipeline import AuthPipelineMiddleware
-from foundry_api.blob.fake import FakeBlobClient
 from foundry_api.config import load_settings
 from foundry_api.config.container import build_container
-from foundry_api.api.hardening import BodySizeLimitMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware
 from foundry_api.config.tunables import get_tunables
-from foundry_api.api.problem import install_problem_handlers, internal_error_response, problem_response
-from foundry_api.errors import INTERNAL_ERROR, STORAGE_UNAVAILABLE, new_trace_id
-from foundry_api import dependencies  # noqa: F401  (re-exported for route use)
+from foundry_api.errors import STORAGE_UNAVAILABLE, new_trace_id
 
 # Settings are loaded lazily in the lifespan (not at import time) so that
 # tests can set environment variables (e.g. UPLOAD_DIR) before the app starts.
@@ -26,59 +25,7 @@ _DEFAULT_SETTINGS = load_settings()
 # source of truth); create the staging root at import time.
 os.makedirs(Path(_DEFAULT_SETTINGS.upload_dir) / "staging", exist_ok=True)
 
-# Import our routes using relative paths
-try:
-    from .routes.auth import router as auth_router
-    from .routes.datasets import router as datasets_router
-    from .routes.frames import router as frames_router
-    from .routes.logs import router as logs_router
-    from .routes.models import router as models_router
-    from .routes.quality_check import router as quality_check_router
-    from .routes.review import router as review_router
-    from .routes.tracking import router as tracking_router
-    from .routes.training import router as training_router
-    from .routes.uploads import router as uploads_router
-except ImportError as e:
-    print(f"Failed to import routes: {e}")
-    raise
-
 logger = logging.getLogger(__name__)
-
-
-async def _start_log_archiver(settings, container):
-    """Connect to NATS and build + return the Log Archiver (or ``None``).
-
-    The archiver owns its own NATS connection (separate from the publisher's)
-    because it needs a JetStream durable consumer. A connection failure
-    propagates to the caller, which degrades boot without crashing.
-    """
-    import nats  # lazy: only needed when the archiver is enabled
-
-    from foundry_api.services.log_archiver import (
-        ArchiverSettings,
-        build_log_archiver,
-    )
-
-    # nats-py's ``nats.connect(servers, **options)`` takes the connect options
-    # as keyword arguments directly (no top-level ``nats.Options``).
-    # ``connect_timeout`` is in seconds; the auth token is the ``token`` kwarg.
-    kwargs: dict = {"connect_timeout": 3}
-    if settings.nats.auth_token:
-        kwargs["token"] = settings.nats.auth_token
-    client = await nats.connect(settings.nats.url, **kwargs)
-    archiver_settings = ArchiverSettings(
-        container=settings.blob.logs_container,
-    )
-    archiver = build_log_archiver(
-        client,
-        container.blob_client,
-        container.log_archive_repo,
-        stream=settings.nats.stream_name,
-        settings=archiver_settings,
-    )
-    # Store the NATS client so shutdown can drain it.
-    archiver._nats_client = client
-    return archiver
 
 
 # Initialize the FastAPI app. The interactive docs + schema are only mounted
@@ -176,6 +123,13 @@ async def lifespan(app: FastAPI):
     if container.table_factory is not None:
         try:
             container.table_factory.ensure_tables()
+            try:
+                # Copy rows from an old table layout to the new one (idempotent; the old tables are only read).
+                from foundry_api.storage.migrations import run_migrations
+
+                await asyncio.to_thread(run_migrations, container.table_factory)
+            except Exception:  # noqa: BLE001 - a failed copy must not stop the API; reads fall back to the old table
+                logger.exception("Storage migration failed; continuing with the old tables as a fallback")
             # Mark any job that was mid-run when the API last exited as FAILED.
             interrupted = container.services["job"].mark_interrupted()
             if interrupted:
@@ -206,8 +160,8 @@ async def lifespan(app: FastAPI):
             logger.error("Could not ensure dispatch queues (%s: %s)", type(exc).__name__, exc)
 
     # Create every blob container (idempotent) and clean up expired staging.
-    # ``blob_client`` is a fake in unit tests — skip container creation there.
-    if container.blob_client is not None and not isinstance(container.blob_client, FakeBlobClient):
+    # Unit tests inject stand-ins and turn provisioning off.
+    if container.blob_client is not None and container.provision_storage:
         try:
             container.blob_client.ensure_containers(
                 (
@@ -225,7 +179,8 @@ async def lifespan(app: FastAPI):
                 settings.blob.video_container, settings.blob.cors_origins
             )
             # Best-effort staging cleanup (never blocks boot).
-            container.staging.cleanup_expired()
+            if container.staging is not None:
+                container.staging.cleanup_expired()
         except Exception as exc:  # noqa: BLE001 - degraded boot, never crash startup
             app.state.blob_store_healthy = False
             logger.error(
@@ -235,47 +190,11 @@ async def lifespan(app: FastAPI):
                 type(exc).__name__,
                 exc,
             )
-    # Centralized logging (plan CENTRALIZED-LOGGING-PLAN.md): start the
-    # process-wide log publisher (NATS) + the stdlib logging bridge, then
-    # the WS log gateway. A NATS outage must not block API boot — the
-    # publisher is lazy-connecting and the gateway degrades (WS auth still
-    # works, no live events) and reconnects on its own.
-    publisher_started = False
-    archiver = None
-    if settings.nats.enabled:
-        try:
-            from common_logging import install_stdlib_bridge, start_publisher
-
-            publisher = await start_publisher()
-            install_stdlib_bridge(publisher, "tracking-api")
-            publisher_started = True
-        except Exception as exc:  # noqa: BLE001 - degraded boot, never crash startup
-            logger.error(
-                "Central log publisher failed to start (%s: %s). API logging "
-                "is local-only until NATS is reachable.",
-                type(exc).__name__,
-                exc,
-            )
-        # Log Archiver (plan CENTRALIZED-LOGGING-PLAN.md §3.9): a durable
-        # JetStream consumer that persists log segments to blob + table.
-        # Guarded by LOG_ARCHIVER_ENABLED (default true; off in unit tests).
-        # A NATS/blob outage must not block API boot — the archiver degrades
-        # (events stay in JetStream) and the API keeps serving.
-        if settings.log_archiver_enabled and container.log_archive_repo is not None:
-            try:
-                archiver = await _start_log_archiver(settings, container)
-                if archiver is not None:
-                    await archiver.start()
-            except Exception as exc:  # noqa: BLE001 - degraded boot, never crash
-                archiver = None
-                logger.error(
-                    "Log archiver failed to start (%s: %s). Archived logs are "
-                    "degraded until NATS/blob are reachable; live streaming "
-                    "is unaffected.",
-                    type(exc).__name__,
-                    exc,
-                )
-    app.state.log_archiver = archiver
+    if container.services.get("runs") is None:
+        logger.warning(
+            "Durable job dispatch is not configured (set AZURE_QUEUE_CONNECTION_STRING or "
+            "AZURE_QUEUE_ACCOUNT_URL). Tracking, re-anchor and training runs will answer 503."
+        )
     # Dispatch reconciler (plan 03): repairs expired leases and lost messages.
     reconciler_task = None
     runs_service = container.services.get("runs")
@@ -283,15 +202,41 @@ async def lifespan(app: FastAPI):
     if runs_service is not None and interval > 0:
         from foundry_api.background import spawn
 
+        lock_container = get_tunables().job_requests_container
+        lock_key = "locks/reconciler"
+        lock_seconds = max(15, min(60, interval * 3))
+
         async def _reconcile_forever() -> None:
-            while True:
-                await asyncio.sleep(interval)
-                try:
-                    repaired = await runs_service.reconcile()
-                    if repaired:
-                        logger.info("Reconciler repaired %d run(s)", len(repaired))
-                except Exception:  # noqa: BLE001 - keep the loop alive
-                    logger.exception("Reconciler pass failed")
+            # Only the replica holding the blob lease repairs runs, so several
+            # API replicas never fight over the same transitions.
+            lease_id: str | None = None
+            last_pass = 0.0
+            blob = container.blob_client
+            try:
+                while True:
+                    await asyncio.sleep(min(interval, lock_seconds // 3))
+                    try:
+                        if blob is not None:
+                            if lease_id is not None:
+                                if not await asyncio.to_thread(blob.renew_lock, lock_container, lock_key, lease_id):
+                                    lease_id = None
+                            if lease_id is None:
+                                lease_id = await asyncio.to_thread(
+                                    blob.acquire_lock, lock_container, lock_key, lock_seconds
+                                )
+                            if lease_id is None:
+                                continue
+                        if time.monotonic() - last_pass < interval:
+                            continue
+                        last_pass = time.monotonic()
+                        repaired = await runs_service.reconcile()
+                        if repaired:
+                            logger.info("Reconciler repaired %d run(s)", len(repaired))
+                    except Exception:  # noqa: BLE001 - keep the loop alive
+                        logger.exception("Reconciler pass failed")
+            finally:
+                if lease_id is not None and blob is not None:
+                    await asyncio.to_thread(blob.release_lock, lock_container, lock_key, lease_id)
 
         reconciler_task = spawn(_reconcile_forever(), name="dispatch-reconciler")
     if settings.auth.mode == "disabled":
@@ -302,49 +247,24 @@ async def lifespan(app: FastAPI):
             "oidc (and set AUTH_REQUIRE_PRODUCTION=true)."
         )
     logger.info("CV Foundry API ready (auth mode: %s)", settings.auth.mode)
+    import asyncio as _asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    from foundry_api.background import spawn as spawn_task
+
+    # Blocking storage calls run through asyncio.to_thread; size that pool from
+    # settings instead of the CPU count.
+    _asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=get_tunables().api_io_threads, thread_name_prefix="api-io")
+    )
+    from foundry_api.loop_lag import LoopLagProbe
+
+    app.state.loop_lag = LoopLagProbe()
+    lag_task = spawn_task(app.state.loop_lag.run(), name="loop-lag-probe")
     yield
+    lag_task.cancel()
     if reconciler_task is not None:
         reconciler_task.cancel()
-    # Stop the Log Archiver (flush open segments + close the consumer) before
-    # the publisher so in-flight events are persisted. Best-effort: a failure
-    # here must not block shutdown.
-    if archiver is not None:
-        try:
-            await archiver.stop()
-        except Exception:  # noqa: BLE001 - best-effort shutdown
-            pass
-        nats_client = getattr(archiver, "_nats_client", None)
-        if nats_client is not None:
-            try:
-                # nats-py has no ``drain_timeout``; bound the drain with
-                # ``asyncio.wait_for`` so shutdown stays time-limited.
-                await asyncio.wait_for(nats_client.drain(), timeout=2.0)
-            except Exception:  # noqa: BLE001 - best-effort shutdown
-                pass
-    # Stop the process-wide log publisher (bounded flush + transport close)
-    # before the container is released. Must run even when NATS is disabled
-    # so a publisher started by an earlier app instance (tests) does not leak.
-    try:
-        from common_logging import stop_publisher
-
-        if publisher_started:
-            await stop_publisher()
-    except Exception:  # noqa: BLE001 - best-effort shutdown
-        pass
-    # Detach the stdlib bridge handler so a later app instance (e.g. another
-    # TestClient in a test suite) does not inherit a handler bound to this
-    # instance's now-stopped publisher.
-    try:
-        import logging
-
-        from common_logging.stdlib_handler import CommonLoggingHandler
-
-        _api_logger = logging.getLogger("foundry_api")
-        _api_logger.handlers = [
-            h for h in _api_logger.handlers if not isinstance(h, CommonLoggingHandler)
-        ]
-    except Exception:  # noqa: BLE001 - best-effort shutdown
-        pass
     if container.realtime_hub is not None:
         try:
             await container.realtime_hub.close()
@@ -388,16 +308,30 @@ from foundry_api.api.internal.worker import router as worker_router  # noqa: E40
 
 app.include_router(worker_router)
 app.include_router(v1_jobs_router)
-app.include_router(auth_router, tags=["Auth"])
-app.include_router(datasets_router, tags=["Datasets"])
-app.include_router(frames_router, tags=["Frames"])
-app.include_router(logs_router, tags=["Logs"])
-app.include_router(models_router, tags=["Models"])
-app.include_router(quality_check_router, tags=["Quality Check"])
-app.include_router(review_router, tags=["Review"])
-app.include_router(tracking_router, tags=["Tracking"])
-app.include_router(training_router, tags=["Training"])
-app.include_router(uploads_router, tags=["Uploads"])
+from foundry_api.api.v1.runs import router as v1_runs_router  # noqa: E402
+
+app.include_router(v1_runs_router)
+from foundry_api.api.v1.training import router as v1_training_router  # noqa: E402
+
+app.include_router(v1_training_router)
+from foundry_api.api.v1.reanchors import router as v1_reanchors_router  # noqa: E402
+
+app.include_router(v1_reanchors_router)
+from foundry_api.api.v1.quality import router as v1_quality_router  # noqa: E402
+
+app.include_router(v1_quality_router)
+from foundry_api.api.v1.review import router as v1_review_router  # noqa: E402
+
+app.include_router(v1_review_router)
+from foundry_api.api.v1.me import router as v1_me_router  # noqa: E402
+
+app.include_router(v1_me_router)
+from foundry_api.api.v1.datasets import router as v1_datasets_router  # noqa: E402
+
+app.include_router(v1_datasets_router)
+from foundry_api.api.v1.datasets import collection as v1_datasets_collection  # noqa: E402
+
+app.include_router(v1_datasets_collection)
 
 
 if __name__ == "__main__":

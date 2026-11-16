@@ -34,41 +34,6 @@ def _find_function(tree, name):
     return None
 
 
-def test_no_fixed_wall_clock_deadline_in_tracking_routes():
-    """The old ``deadline = ... + 330.0`` cap killed healthy long runs.
-
-    A progress-based watchdog may keep a stall timeout (silence) and an
-    absolute safety cap, but there must be no fixed total-run deadline.
-    """
-    source = TRACKING_ROUTES.read_text(encoding="utf-8")
-    assert "Tracking container timed out" not in source, (
-        "the fixed 'Tracking container timed out' deadline must be removed"
-    )
-    assert "+ 330.0" not in source, (
-        "the fixed 330s wall-clock deadline must be removed"
-    )
-
-
-def test_tracking_routes_have_progress_watchdog():
-    """The replacement must be a stall-based watchdog, not no guard at all.
-
-    A hung worker (crashed container, OOM-killed process that left the
-    result file unwritten) must still be detected: silence for a stall
-    timeout, or an absolute safety cap.
-    """
-    source = TRACKING_SERVICE.read_text(encoding="utf-8")
-    assert "STALL_TIMEOUT" in source, (
-        "tracking_service.py must define a STALL_TIMEOUT — fail the job only "
-        "when the worker stops producing log output"
-    )
-    assert "ABSOLUTE_TIMEOUT" in source, (
-        "tracking_service.py must define an ABSOLUTE_TIMEOUT safety cap"
-    )
-    assert "last_progress_at" in source, (
-        "the watchdog must track the last time worker log output arrived"
-    )
-
-
 def test_tracking_routes_publish_live_speed_and_eta():
     """The client's run card shows a live frames/s + ETA.
 

@@ -8,23 +8,32 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `JOBS_FIRST_ID` | int | `1001` | ≥ 1 | First numeric job id handed out by the job counter. |
 | `JOBS_PAGE_DEFAULT` | int | `20` | ≥ 1 and ≤ 1000 | Default page size of the job list. |
 | `JOBS_PAGE_MAX` | int | `100` | ≥ 1 and ≤ 1000 | Largest page size the job list accepts. |
-| `TRACKING_STALL_TIMEOUT_SECONDS` | float | `300.0` | ≥ 30 and ≤ 86400 | Fail a tracking run that logs no progress for this long. |
-| `TRACKING_MAX_RUN_SECONDS` | float | `21600.0` | ≥ 60 and ≤ 604800 | Safety cap on one tracking run. |
-| `TRAINING_DEADLINE_SECONDS` | float | `21600.0` | ≥ 60 and ≤ 604800 | Safety cap on one training run. |
-| `TRAINING_HEARTBEAT_SECONDS` | float | `30.0` | ≥ 1 and ≤ 600 | Interval of training progress heartbeats. |
+| `REANCHOR_MAX_SPAN_FRAMES` | int | `0` | ≥ 0 | Re-track at most this many frames after a re-anchor's start frame (0 = to the end of the video). |
+| `API_IO_THREADS` | int | `64` | ≥ 4 and ≤ 512 | Threads for the API's blocking storage calls. Python's default is tied to the CPU count (6 on a 2-CPU replica), which a few slow storage calls can exhaust. |
+| `QC_WAIT_TIMEOUT_SECONDS` | float | `900.0` | ≥ 10 and ≤ 7200 | How long a request that waits for a quality check (the older endpoint, the check after tracking) gives the worker. |
 | `QC_MIN_MASK_PIXELS` | int | `200` | ≥ 1 | Quality check: masks smaller than this many pixels are suspect. |
 | `QC_MAX_MASK_AREA_RATIO` | float | `0.7` | ≥ 0.01 and ≤ 1 | Quality check: a single mask covering more of the frame than this is suspect. |
 | `QC_CENTER_JUMP_RATIO` | float | `0.35` | ≥ 0.01 and ≤ 1 | Quality check: centre movement above this fraction of the frame diagonal is a jump. |
 | `QC_AREA_CHANGE_RATIO` | float | `0.6` | ≥ 0.01 and ≤ 10 | Quality check: area change above this fraction between frames is a jump. |
 | `THUMBNAIL_MAX_WIDTH` | int | `640` | ≥ 64 and ≤ 4096 | Maximum width of generated video thumbnails (pixels). |
-| `THUMBNAIL_JPEG_QUALITY` | int | `80` | ≥ 1 and ≤ 100 | JPEG quality of generated thumbnails. |
+| `SCRUB_TILE_WIDTH` | int | `160` | ≥ 32 and ≤ 640 | Width of each preview picture shown while dragging the video timeline (pixels). |
+| `SCRUB_MAX_TILES` | int | `100` | ≥ 10 and ≤ 400 | Most preview pictures cut from one video (they are spread evenly over its length). |
+| `SCRUB_MAX_SOURCE_BYTES` | int | `2147483648` | ≥ 1.04858e+06 and ≤ 1.07374e+11 | Videos larger than this get no timeline previews (cutting them reads the whole file). |
 | `AUTH_USER_CACHE_TTL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How long a resolved user is cached per API process. A suspension takes effect within this time (0 disables the cache). |
-| `MEDIA_STREAM_CHUNK_BYTES` | int | `4194304` | ≥ 65536 and ≤ 6.71089e+07 | Chunk size when the API proxies video bytes. Bounds API memory per request regardless of file size. |
+| `REDIS_POOL_SIZE` | int | `8` | ≥ 1 and ≤ 256 | Connections the API keeps to Redis for caching. Raise it for many replicas' worth of traffic per process. |
+| `REDIS_CONNECT_TIMEOUT_SECONDS` | float | `2.0` | ≥ 0.1 and ≤ 60 | How long to wait to connect to Redis before treating it as down (the API keeps working without it). |
+| `REDIS_SOCKET_TIMEOUT_SECONDS` | float | `2.0` | ≥ 0.1 and ≤ 60 | How long a cache read or write may take before it is skipped. |
+| `BLOB_COPY_TIMEOUT_SECONDS` | int | `3600` | ≥ 5 and ≤ 86400 | How long to wait for a server-side blob copy (moving a finished upload into place) before failing. |
+| `DATASET_PREVIEW_MAX_BYTES` | int | `10485760` | ≥ 1024 and ≤ 2.68435e+08 | Largest dataset file the API will send for in-page preview (bigger files get 413). |
+| `TRAINING_VAL_FRACTION` | float | `0.2` | ≥ 0.05 and ≤ 0.5 | Share of annotated frames held out to validate a training run. |
+| `TRAINING_SPLIT_SEED` | int | `42` | ≥ 0 and ≤ 2.14748e+09 | Seed for the train/validation split, so the same dataset always splits the same way. |
+| `TRAINING_MAX_DATALOADER_WORKERS` | int | `4` | ≥ 0 and ≤ 64 | Most data-loading processes the training worker starts (it uses fewer when CPUs or shared memory are scarce). |
 | `DISPATCH_LEASE_SECONDS` | int | `300` | ≥ 30 and ≤ 3600 | How long a worker owns a job (queue visibility timeout and run lease) between heartbeats. |
 | `DISPATCH_HEARTBEAT_SECONDS` | int | `60` | ≥ 5 and ≤ 600 | How often a running worker extends its lease and reports progress. Must be well below the lease. |
 | `DISPATCH_MAX_DEQUEUE` | int | `3` | ≥ 1 and ≤ 20 | Attempts before a job is failed and its message moved to the poison queue. |
 | `DISPATCH_CANCEL_TIMEOUT_SECONDS` | int | `120` | ≥ 10 and ≤ 3600 | A cancel the worker has not acknowledged after this long is forced to CANCELLED. |
 | `DISPATCH_REQUEUE_AFTER_SECONDS` | int | `900` | ≥ 60 and ≤ 86400 | A QUEUED run unclaimed for this long gets its message sent again (lost enqueue recovery). |
+| `DISPATCH_MAX_ACTIVE_RUNS_PER_USER` | int | `3` | ≥ 0 and ≤ 1000 | Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit. |
 | `DISPATCH_RECONCILE_INTERVAL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How often the reconciler repairs expired leases and lost messages. 0 disables it. |
 | `JOB_REQUESTS_CONTAINER` | str | `job-requests` | — | Blob container holding the full request document of each dispatched run. |
 | `DISPATCH_QUEUE_PREFIX` | str | `(empty)` | — | Prefix for storage queue names (separates environments sharing one account). |

@@ -12,7 +12,7 @@ import logging
 import time
 import uuid
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, Protocol
 
 from foundry_api.dispatch.messages import JobMessage, poison_queue_for
@@ -145,6 +145,7 @@ class AzureJobQueue:
             if self._connection_string:
                 client = self._QueueClient.from_connection_string(self._connection_string, name)
             else:
+                assert self._account_url is not None, "account_url required when connection_string is absent"
                 client = self._QueueClient(
                     account_url=self._account_url, queue_name=name, credential=self._credential
                 )

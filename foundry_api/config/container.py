@@ -16,7 +16,6 @@ from typing import Any
 from foundry_api.blob import BlobClient, StagingArea
 from foundry_api.cache import Cache, NullCache
 from foundry_api.config import Settings
-from foundry_api.storage.table_client import TableClientFactory
 from foundry_api.storage.repositories import (
     ClassRepository,
     CounterRepository,
@@ -25,13 +24,14 @@ from foundry_api.storage.repositories import (
     ObjectRepository,
     ReannotationRepository,
     ReviewRepository,
+    RunRepository,
     StepsRepository,
     TrainingRepository,
     UserIdentitiesRepository,
     UserRepository,
-    RunRepository,
     VideoRepository,
 )
+from foundry_api.storage.table_client import TableClientFactory
 
 
 @dataclass
@@ -40,6 +40,8 @@ class Container:
 
     settings: Settings
     table_factory: TableClientFactory | None = None
+    # False when storage is injected (tests): startup then creates no containers or CORS rules.
+    provision_storage: bool = True
     # Blob storage (None when fakes are injected in tests).
     blob_client: BlobClient | None = None
     staging: StagingArea | None = None
@@ -211,25 +213,14 @@ def build_container(
     # identity. Wired last — it depends only on the user/identity/counter
     # repositories, which are already constructed above.
     container.services["user"] = UserService(container)
-    # Centralized logging (plan CENTRALIZED-LOGGING-PLAN.md §3.10): historical
-    # log retrieval over the archive index + blob. Wired only when the archive
-    # repository is present (unit tests inject fakes / omit it).
-    if container.log_archive_repo is not None and container.blob_client is not None:
-        from foundry_api.services.log_retrieval import LogRetrievalService
-
-        container.services["log_retrieval"] = LogRetrievalService(
-            container.log_archive_repo,
-            container.blob_client,
-            container=settings.blob.logs_container,
-        )
-
     # Realtime logs/progress (plan 04): wired only when enabled (or a backend
     # is injected by tests). Redis being down degrades live updates, not jobs.
     if stream_backend is None and settings.realtime_enabled:
         from foundry_api.realtime.streams import RedisStreams
 
         stream_backend = RedisStreams.from_settings(
-            settings.cache.host, settings.cache.port, settings.cache.db
+            settings.cache.host, settings.cache.port, settings.cache.db,
+            ssl=settings.cache.ssl, password=settings.cache.password,
         )
     if stream_backend is not None:
         from foundry_api.config.tunables import get_tunables
@@ -242,6 +233,15 @@ def build_container(
             user_stream_maxlen=t.realtime_user_stream_maxlen, retention_seconds=t.realtime_retention_seconds,
         )
         container.realtime_hub = RealtimeHub(stream_backend, queue_size=t.realtime_subscriber_queue)
+        if container.log_archive_repo is not None and container.blob_client is not None:
+            from foundry_api.realtime.archive import LogArchive
+
+            archive = LogArchive(
+                stream_backend, container.log_archive_repo, container.blob_client,
+                settings.blob.logs_container, t.realtime_key_prefix,
+            )
+            container.services["log_archive"] = archive
+            container.events.on_terminal = archive.schedule
 
     # Durable dispatch (plan 03): wired only when a queue is configured, so
     # deployments that have not enabled it keep the legacy path untouched.
@@ -258,6 +258,7 @@ def build_container(
         container.services["tracking"].register_run_listener()
         container.services["training"].register_run_listener()
         container.services["video_uploads"].register_run_listener()
+        container.services["quality"].register_run_listener()
     return container
 
 
