@@ -66,7 +66,6 @@ def test_another_users_job_is_404_on_every_endpoint(env):
         client.get("/api/v1/jobs/9999/dataset"),
         client.get("/api/v1/jobs/9999/dataset/files"),
         client.get("/api/v1/jobs/9999/dataset/files/content", params={"path": "objects.json"}),
-        client.post("/api/v1/jobs/9999/dataset-links", json={"paths": ["objects.json"]}),
         client.delete("/api/v1/jobs/9999/video"),
     ):
         assert res.status_code == 404, res.request.url
@@ -125,16 +124,6 @@ def test_missing_file_is_404(env):
     )
 
 
-def test_dataset_links_with_empty_paths_is_422(env):
-    client, _ = env
-    _assert_problem(client.post(f"/api/v1/jobs/{JOB}/dataset-links", json={"paths": []}), 422)
-
-
-def test_dataset_links_with_too_many_paths_is_422(env):
-    client, _ = env
-    _assert_problem(client.post(f"/api/v1/jobs/{JOB}/dataset-links", json={"paths": ["a"] * 201}), 422)
-
-
 def test_delete_video_with_no_video_is_404(env):
     client, c = env
     seed(c, "3001", video_file="")
@@ -154,7 +143,6 @@ def test_error_bodies_leak_no_stack_trace_or_internal_path(env):
     for res in (
         client.get("/api/v1/jobs/nope/dataset"),
         client.get(f"/api/v1/jobs/{JOB}/dataset/files/content", params={"path": "labels/secret.bin"}),
-        client.post(f"/api/v1/jobs/{JOB}/dataset-links", json={"paths": []}),
     ):
         text = res.text
         assert "Traceback" not in text

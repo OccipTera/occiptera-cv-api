@@ -14,7 +14,6 @@ from typing import Annotated, Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, Field
 
 from foundry_api.api.pagination import decode_cursor, encode_cursor
 from foundry_api.api.schemas import CamelModel
@@ -127,8 +126,7 @@ async def get_file(
     user: User = Depends(get_current_user),
 ) -> Response:
     """The file's bytes with its real content type and a safe download name. Large
-    files and unsupported types are refused; use a signed link
-    (``POST .../dataset-links``) for images shown on a page."""
+    files and unsupported types are refused. Pictures shown on a page are read from here too, with the user's sign-in."""
     try:
         resolved = await asyncio.to_thread(get_dataset_service(request).read_file, job_id, path)
     except ValueError as exc:
@@ -148,32 +146,6 @@ async def get_file(
             "Cache-Control": "private, max-age=60",
         },
     )
-
-
-class DatasetLinksRequest(BaseModel):
-    paths: list[str] = Field(min_length=1, max_length=200)
-
-
-@router.post("/dataset-links", tags=["Datasets"], operation_id="datasetLinks_create",
-             summary="Signed links for dataset files")
-async def dataset_links(
-    job_id: str,
-    body: DatasetLinksRequest,
-    request: Request,
-    user: User = Depends(get_current_user),
-) -> dict[str, dict[str, str | None]]:
-    """Short-lived read links for dataset files (previews, masks, labels...), so
-    images load straight from storage without a bearer header. A path that is not
-    a previewable dataset file gets ``null``."""
-    dataset_service = get_dataset_service(request)
-
-    def sign() -> dict[str, str | None]:
-        return {path: dataset_service.link_for(job_id, path) for path in body.paths}
-
-    try:
-        return {"links": await asyncio.to_thread(sign)}
-    except BlobStorageError as exc:
-        raise HTTPException(status_code=503, detail="Dataset storage is unavailable") from exc
 
 
 @router.delete("/video", status_code=204, operation_id="video_delete", summary="Remove the job's video",

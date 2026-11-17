@@ -50,7 +50,6 @@ from foundry_api.dependencies import (
     get_training_service,
 )
 from foundry_api.errors import STORAGE_UNAVAILABLE
-from foundry_api.media_links import media_links
 from foundry_api.models import BoundingBox, ObjectTrack, Reanchor, TrackingJob, User
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.workflow import WorkflowFacts, derive_workflow
@@ -203,10 +202,10 @@ async def list_jobs(
     events = container.events
     snapshots = await events.progress_snapshots(active) if (active and events is not None) else {}
     items = []
-    links = await media_links(container, [(j.job_id, j.video_file) for j in jobs], "thumbnail")
     for job in jobs:
         card = job.to_summary_dict()
-        card["thumbnail_url"] = links.get(job.job_id)
+        # Not a storage link: the picture is fetched with the user's sign-in from the thumbnail route below.
+        card["thumbnail_url"] = f"/api/v1/jobs/{job.job_id}/thumbnail" if job.video_file else None
         if job.job_id in active:
             snap = snapshots.get(job.job_id, {})
             card["live"] = {
@@ -220,6 +219,33 @@ async def list_jobs(
     return JobList(
         items=items, total=total, stats=stats,
         next_cursor=encode_cursor(page + 1) if page * limit < total else None,
+    )
+
+
+@router.get(
+    "/{job_id}/thumbnail",
+    operation_id="jobs_getThumbnail",
+    summary="The job's first-frame picture",
+    response_class=Response,
+    responses={200: {"content": {"image/jpeg": {}}}, 404: {"description": "No picture for this job."}},
+)
+async def get_thumbnail(job_id: str, request: Request, job: TrackingJob = Depends(require_job_access)) -> Response:
+    """The picture's bytes, for the owner only. It is not a storage link: nobody without a valid sign-in can open it."""
+    container = request.app.state.container
+    if not job.video_file or container.blob_client is None:
+        raise HTTPException(status_code=404, detail="No picture for this job.")
+    bucket = container.settings.blob.video_container
+    key = blob_keys.thumbnail_key(job_id, job.video_file)
+    try:
+        if await asyncio.to_thread(container.blob_client.get_size, bucket, key) is None:
+            raise HTTPException(status_code=404, detail="No picture for this job.")
+        content = await asyncio.to_thread(container.blob_client.download_bytes, bucket, key)
+    except BlobStorageError as exc:
+        raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
+    return Response(
+        content=content,
+        media_type="image/jpeg",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300"},
     )
 
 
@@ -437,7 +463,6 @@ async def get_job(
         try:
             wanted_keys = [
                 ("videoUrl", blob_keys.video_key(job_id, job.video_file)),
-                ("thumbnailUrl", blob_keys.thumbnail_key(job_id, job.video_file)),
             ]
             if scrub_layout(await video_row()):
                 wanted_keys.append(("scrubUrl", blob_keys.scrub_key(job_id, job.video_file)))
