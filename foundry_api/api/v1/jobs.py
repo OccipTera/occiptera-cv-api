@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pydantic import Field
 from pydantic.alias_generators import to_camel
 
+from foundry_api.activity import activity_for
 from foundry_api.api.pagination import decode_cursor, encode_cursor
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.application.annotations import (
@@ -158,6 +159,8 @@ class JobCard(CamelModel):
     objects_count: int = 0
     review: dict[str, Any] | None = None
     live: dict[str, Any] | None = None
+    # What is running in the background for this job (tracking, training, ...); empty when nothing is.
+    activity: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class JobList(CamelModel):
@@ -201,6 +204,8 @@ async def list_jobs(
     container = request.app.state.container
     events = container.events
     snapshots = await events.progress_snapshots(active) if (active and events is not None) else {}
+    runs_service = container.services.get("runs")
+    running = activity_for(await runs_service.list_active_runs(user.user_id)) if runs_service is not None else []
     items = []
     for job in jobs:
         card = job.to_summary_dict()
@@ -214,6 +219,7 @@ async def list_jobs(
                 "currentFrame": job.current_frame,
                 "totalFrames": job.total_frames,
             }
+        card["activity"] = [{k: v for k, v in a.items() if k != "jobId"} for a in running if a["jobId"] == job.job_id]
         items.append(JobCard(**{to_camel(k): v for k, v in card.items()}))
     stats = await job_service.get_stats(user_id=user.user_id) if page == 1 else None
     return JobList(

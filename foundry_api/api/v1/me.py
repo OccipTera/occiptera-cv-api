@@ -7,9 +7,12 @@ a user are ever returned.
 
 from __future__ import annotations
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import Field, field_validator
 
+from foundry_api.activity import activity_for
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user, get_job_service
@@ -130,3 +133,24 @@ async def auth_config(request: Request) -> AuthConfig:
         client_id=auth.client_id,
         scopes=[f"{audience}/{scope}" if audience else scope] if scope else [],
     )
+
+
+class Activity(CamelModel):
+    job_id: str
+    kind: str
+    state: str
+    percent: float = 0.0
+    stage: str | None = None
+
+
+class ActivityList(CamelModel):
+    items: list[Activity]
+
+
+@router.get("/me/activity", response_model=ActivityList, operation_id="me_activity",
+            summary="Everything of yours that is running in the background")
+async def my_activity(request: Request, user: User = Depends(get_current_user)) -> ActivityList:
+    """One entry per waiting or running piece of work (tracking, training, quality check, re-annotate), across all your jobs."""
+    runs = request.app.state.container.services.get("runs")
+    entries: list[dict[str, Any]] = activity_for(await runs.list_active_runs(user.user_id)) if runs is not None else []
+    return ActivityList(items=[Activity(**e) for e in entries])

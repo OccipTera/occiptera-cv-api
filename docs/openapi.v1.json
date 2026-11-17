@@ -1,6 +1,61 @@
 {
   "components": {
     "schemas": {
+      "Activity": {
+        "properties": {
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "percent": {
+            "default": 0.0,
+            "title": "Percent",
+            "type": "number"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "kind",
+          "state"
+        ],
+        "title": "Activity",
+        "type": "object"
+      },
+      "ActivityList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Activity"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ActivityList",
+        "type": "object"
+      },
       "AnnotationsReplace": {
         "additionalProperties": false,
         "description": "Full desired state. ``classes`` omitted = leave the classes untouched.",
@@ -400,6 +455,14 @@
       },
       "JobCard": {
         "properties": {
+          "activity": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Activity",
+            "type": "array"
+          },
           "createdAt": {
             "anyOf": [
               {
@@ -3970,6 +4033,28 @@
           }
         },
         "summary": "Change your display name",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
+    "/api/v1/me/activity": {
+      "get": {
+        "description": "One entry per waiting or running piece of work (tracking, training, quality check, re-annotate), across all your jobs.",
+        "operationId": "me_activity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Everything of yours that is running in the background",
         "tags": [
           "Me"
         ]
