@@ -4415,7 +4415,7 @@
     },
     "/health/ready": {
       "get": {
-        "description": "Ready when the table and blob stores were reachable at startup.",
+        "description": "Ready when the table and blob stores were reachable at startup.\n\nThe answer is public (load balancers call it), so it says ready or not (plus the event-loop lag the benchmarks read); which dependency is down goes to the log.",
         "operationId": "health_ready",
         "responses": {
           "200": {
