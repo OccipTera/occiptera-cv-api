@@ -389,7 +389,7 @@ async def get_video(
 
     headers = {
         "Accept-Ranges": "bytes",
-        "Cache-Control": "private",
+        "Cache-Control": "private, max-age=1800",  # the link carries a session-long ticket: coming back to the page reuses what was fetched
         "X-Content-Type-Options": "nosniff",
     }
     if range_ is None:

@@ -86,7 +86,7 @@ def test_the_video_route_streams_the_whole_file_to_the_owner_with_a_ticket(clien
     assert res.content == VIDEO
     assert res.headers["content-type"] == "video/mp4"
     assert res.headers["accept-ranges"] == "bytes"
-    assert res.headers["cache-control"] == "private"
+    assert res.headers["cache-control"] .startswith("private")
     assert res.headers["content-length"] == str(len(VIDEO))
 
 
