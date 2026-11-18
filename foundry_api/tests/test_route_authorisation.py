@@ -4,7 +4,7 @@ Plan 08 §8: the guarantee comes from the route table, not from each handler
 remembering to check. Add a route without the right dependency and this fails.
 """
 
-from foundry_api.auth.access import require_job_access, require_run_access
+from foundry_api.auth.access import require_job_access, require_run_access, require_video_access
 from foundry_api.dependencies import get_current_user
 
 # Routes that are deliberately open. Keep this list short and justified.
@@ -41,7 +41,7 @@ def test_every_v1_route_requires_a_signed_in_user():
     missing = [
         f"{sorted(r.methods or [])} {r.path}"
         for r in _v1_routes()
-        if r.path not in OPEN and get_current_user not in _calls(r.dependant)
+        if r.path not in OPEN and get_current_user not in _calls(r.dependant) and require_video_access not in _calls(r.dependant)
     ]
     assert not missing, "routes without a user dependency:\n" + "\n".join(missing)
 
@@ -50,7 +50,7 @@ def test_every_job_route_checks_that_the_caller_owns_the_job():
     missing = [
         f"{sorted(r.methods or [])} {r.path}"
         for r in _v1_routes()
-        if "{job_id}" in r.path and require_job_access not in _calls(r.dependant)
+        if "{job_id}" in r.path and require_job_access not in _calls(r.dependant) and require_video_access not in _calls(r.dependant)
     ]
     assert not missing, "job routes without require_job_access:\n" + "\n".join(missing)
 

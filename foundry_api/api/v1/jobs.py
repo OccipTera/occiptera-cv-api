@@ -39,7 +39,7 @@ from foundry_api.application.annotations import (
 )
 from foundry_api.application.job_lock import JobBusy, job_write_lock
 from foundry_api.audit import audit
-from foundry_api.auth.access import require_job_access
+from foundry_api.auth.access import require_job_access, require_video_access
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.tunables import get_tunables
@@ -316,7 +316,7 @@ async def get_video(
     job_id: str,
     request: Request,
     ticket: Annotated[str | None, Query(description="A playback ticket from POST /video-ticket")] = None,
-    job: TrackingJob = Depends(require_job_access),
+    job: TrackingJob = Depends(require_video_access),
 ) -> Response:
     """The video's bytes, for the owner only. The ``<video>`` element cannot
     send a bearer token, so it presents the short-lived ticket instead; the

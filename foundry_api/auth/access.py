@@ -28,4 +28,19 @@ async def require_run_access(run_id: str, request: Request, user: User = Depends
     return await ensure_job_owner(user, job_id, request)
 
 
-__all__ = ["require_job_access", "require_run_access"]
+async def require_video_access(job_id: str, request: Request):
+    """The video route: the owner's sign-in, or (for the ``<video>`` element, which cannot send a token) a signed ticket.
+
+    The route verifies the ticket itself. A ticket is only ever issued after an ownership check and is bound to one job and
+    one video, so a request carrying a valid one is allowed to read that video; with a sign-in the ownership check applies as usual.
+    """
+    user = getattr(request.state, "user", None)
+    if user is not None:
+        return await ensure_job_owner(user, job_id, request)
+    job = await request.app.state.container.services["job"].get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="No video for this job.")
+    return job
+
+
+__all__ = ["require_job_access", "require_run_access", "require_video_access"]

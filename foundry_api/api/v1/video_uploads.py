@@ -136,11 +136,11 @@ async def put_block(
     buffer: BinaryIO = cast(BinaryIO, SpooledTemporaryFile(max_size=max_block, mode="w+b"))
     size = 0
     async for chunk in request.stream():
-        buffer.write(chunk)
         size += len(chunk)
-    if size > max_block:
-        buffer.close()
-        raise UploadError("upload.bad_block", 413)
+        if size > max_block:  # also when no length was declared: stop reading at the cap
+            buffer.close()
+            raise UploadError("upload.bad_block", 413)
+        buffer.write(chunk)
     buffer.seek(0)
     try:
         await service.stage_block(job_id, upload_id, index, buffer, size)
