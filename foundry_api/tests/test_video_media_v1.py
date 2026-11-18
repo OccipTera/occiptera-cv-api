@@ -65,7 +65,7 @@ def test_the_ticket_endpoint_returns_a_short_lived_ticket(client):
     response = test_client.post(f"/api/v1/jobs/{job_id}/video-ticket")
     assert response.status_code == 200
     body = response.json()
-    assert body["expiresIn"] == 30 and body["ticket"]
+    assert body["expiresIn"] == 30 * 60 and body["ticket"]
 
 
 def test_the_ticket_endpoint_is_404_for_a_job_without_a_video_and_for_someone_elses(client):
@@ -148,10 +148,10 @@ def test_an_expired_ticket_is_refused(client):
     test_client, container = client
     job_id = _allocate_job(test_client)
     _give_job_a_video(container, job_id)
-    # Issue the ticket 60 seconds in the past: its 30 s lifetime is over.
+    # Issue the ticket further back than its lifetime: it is over.
     stale = pt.issue(
         container.settings.video_ticket_secret, job_id, "abc.mp4",
-        now=datetime.now(timezone.utc) - timedelta(seconds=60),
+        now=datetime.now(timezone.utc) - timedelta(seconds=pt.TICKET_TTL_SECONDS + 60),
     )
     res = test_client.get(f"/api/v1/jobs/{job_id}/video", params={"ticket": stale})
     assert res.status_code == 404

@@ -29,7 +29,7 @@ def test_the_payload_encodes_the_job_the_video_and_the_expiry():
 def test_an_expired_ticket_is_refused():
     token = pt.issue(SECRET, "1001", "clip.mp4", now=NOW)
     assert pt.verify(SECRET, token, "1001", "clip.mp4", now=NOW + timedelta(seconds=pt.TICKET_TTL_SECONDS)) is False
-    assert pt.verify(SECRET, token, "1001", "clip.mp4", now=NOW + timedelta(minutes=5)) is False
+    assert pt.verify(SECRET, token, "1001", "clip.mp4", now=NOW + timedelta(seconds=pt.TICKET_TTL_SECONDS + 5)) is False
 
 
 def test_a_ticket_is_bound_to_its_job():

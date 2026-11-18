@@ -3,7 +3,7 @@
 The ``<video>`` element cannot send a bearer token, so the video route
 (``GET /api/v1/jobs/{job_id}/video``) authenticates with a ticket in the query
 string instead. A ticket is an HMAC-signed, base64url token bound to one job
-and one video, valid for a few seconds:
+and one video, valid for TICKET_TTL_SECONDS:
 
     base64url(payload).base64url(hmac_sha256(secret, payload))
 
@@ -27,7 +27,9 @@ import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-TICKET_TTL_SECONDS = 30
+# Long enough that a whole viewing session needs one ticket: a new ticket means a new link, and swapping the link reloads the
+# player. The ticket reads one job's video only, and only the owner is given one.
+TICKET_TTL_SECONDS = 30 * 60
 _FALLBACK_SECRET: bytes | None = None
 
 
