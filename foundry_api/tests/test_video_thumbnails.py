@@ -58,7 +58,7 @@ def test_job_lists_expose_a_signed_thumbnail_link(client):
     listed = test_client.get("/api/v1/jobs").json()["items"]
     mine = next(item for item in listed if item["jobId"] == job_id)
     assert mine["videoFile"] == "abc.mp4"
-    assert f"{job_id}/abc.mp4.jpg" in mine["thumbnailUrl"]
+    assert mine["thumbnailUrl"] == f"/api/v1/jobs/{job_id}/thumbnail"
 
     # A draft job with no video has no thumbnail.
     draft_id = _allocate_job(test_client)
@@ -66,12 +66,12 @@ def test_job_lists_expose_a_signed_thumbnail_link(client):
     assert not draft.get("videoFile") and not draft.get("thumbnailUrl")
 
 
-def test_the_workspace_carries_signed_links_to_the_video_and_its_thumbnail(client):
+def test_the_workspace_carries_a_signed_link_to_the_video_only(client):
     test_client, container = client
     job_id = _allocate_job(test_client)
     _give_job_a_video(container, job_id, "abc.mp4")
     media = test_client.get(f"/api/v1/jobs/{job_id}", params={"include": "media"}).json()["media"]
-    assert f"{job_id}/abc.mp4.jpg" in media["thumbnailUrl"]
+    assert "thumbnailUrl" not in media  # the picture is served by the thumbnail route, which needs sign-in
     assert f"{job_id}/abc.mp4" in media["videoUrl"]
 
 
@@ -89,3 +89,15 @@ def test_media_links_are_missing_for_a_job_without_a_video_and_refused_for_someo
     )
     container.job_repo.upsert(entities.job_to_entity(other))
     assert test_client.get("/api/v1/jobs/9999", params={"include": "media"}).status_code == 404
+
+
+def test_the_thumbnail_route_serves_the_picture_to_its_owner_only(client):
+    test_client, container = client
+    job_id = _allocate_job(test_client)
+    assert test_client.get(f"/api/v1/jobs/{job_id}/thumbnail").status_code == 404  # no video yet
+    _give_job_a_video(container, job_id, "abc.mp4")
+    res = test_client.get(f"/api/v1/jobs/{job_id}/thumbnail")
+    assert res.status_code == 200 and res.headers["content-type"] == "image/jpeg"
+    assert res.content == bytes([0xFF, 0xD8]) + b"jpeg" + bytes([0xFF, 0xD9])
+    assert "private" in res.headers["cache-control"]
+    assert test_client.get("/api/v1/jobs/9999/thumbnail").status_code == 404  # someone else's or missing: never revealed

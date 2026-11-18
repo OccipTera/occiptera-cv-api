@@ -7,6 +7,7 @@ to the run service. No HTTP here; the router maps :class:`StartRefused` to a res
 from __future__ import annotations
 
 from pathlib import Path
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from foundry_api.dispatch.messages import JobKind
@@ -42,6 +43,7 @@ async def start_tracking_run(
     tracking_service,
     dataset_container: str,
     upload_dir: str,
+    reset: Callable[[str], Awaitable[None]] | None = None,
 ) -> RunRecord:
     job = await job_service.get_job(job_id)
     if job is None:
@@ -70,4 +72,8 @@ async def start_tracking_run(
     started = [r for r in await runs.list_for_job(job_id) if r.kind is JobKind.TRACKING_RUN]
     if not started:
         raise StartRefused(StartRefused.NOT_QUEUED, "The run could not be queued.")
+    # Tracking again replaces the dataset, so the quality check and the review that were built on the old one no longer
+    # describe it: clear them (the steps after Track lock again until they are redone).
+    if reset is not None:
+        await reset(job_id)
     return started[-1]

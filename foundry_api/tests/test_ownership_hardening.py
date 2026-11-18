@@ -134,7 +134,8 @@ def test_media_routes_for_foreign_or_missing_job_are_404(env):
     for job_id in (FOREIGN_JOB, GHOST_JOB):
         assert client.get(f"/tracking/jobs/{job_id}/media-url", params={"kind": "video"}).status_code == 404
         assert client.get(f"/frames/metadata/{job_id}/victim.mp4").status_code == 404
-        assert client.post(f"/api/v1/jobs/{job_id}/dataset-links", json={"paths": ["previews/000001.jpg"]}).status_code == 404
+        assert client.get(f"/api/v1/jobs/{job_id}/dataset/files/content", params={"path": "previews/000001.jpg"}).status_code == 404
+        assert client.get(f"/api/v1/jobs/{job_id}/thumbnail").status_code == 404
         assert (
             client.post(
                 f"/tracking/jobs/{job_id}/reanchor",

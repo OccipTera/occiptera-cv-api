@@ -163,9 +163,14 @@ class EventPublisher:
         if terminal:
             self._last_card_percent.pop(job_id, None)
             self._last_card_stage.pop(job_id, None)
+        name = str(event.get("event") or "")
+        ended = terminal or archive_now or name.rsplit(".", 1)[-1] in ("completed", "failed", "cancelled")
         card = {k: v for k, v in {
             "jobId": job_id, "status": status, "stage": stage, "percent": pct,
             "etaSeconds": data.get("etaSeconds"), "attemptId": event["attemptId"] or None,
+            # Which kind of work this is (tracking, training, ...), and whether it just ended: the web app shows
+            # background work per kind and drops it from the card when it ends.
+            "scope": event.get("scope"), "ended": True if ended else None,
         }.items() if v is not None}
         await self._backend.add(
             user_updates_key(self._prefix, user_id), {"d": json.dumps(card)}, self._user_maxlen

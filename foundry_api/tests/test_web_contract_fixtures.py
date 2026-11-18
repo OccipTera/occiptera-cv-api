@@ -182,12 +182,6 @@ def test_quality_issues_and_actions(api, fake_container):
     _check("quality-issues-changed.json", changed.json())
 
 
-def test_dataset_links(api, fake_container):
-    res = api.post("/api/v1/jobs/1001/dataset-links", json={"paths": ["previews/000000.jpg", "../x"]})
-    assert res.status_code == 200, res.text
-    _check("dataset-links.json", res.json())
-
-
 def test_review_frame_and_reanchor(api, fake_container):
     from foundry_api.tests.test_training_routes import _make_dataset
 

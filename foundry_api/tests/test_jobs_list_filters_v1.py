@@ -42,7 +42,7 @@ def test_a_card_has_the_summary_fields_and_a_signed_thumbnail(env):
     entry = client.get("/api/v1/jobs").json()["items"][0]
     assert entry["jobId"] == "job-s1" and entry["draft"] is True and entry["objectsCount"] == 0
     assert entry.get("review") is None
-    assert entry["thumbnailUrl"].endswith("source-videos/job-s1/clip.mp4.jpg")
+    assert entry["thumbnailUrl"] == "/api/v1/jobs/job-s1/thumbnail"  # a path that needs sign-in, not a storage link
     for key in ("objects", "classes", "boxes", "steps", "outputDir"):
         assert key not in entry
 

@@ -24,7 +24,6 @@
 |---|---|---|---|
 | GET | `/api/v1/datasets` | Your datasets (jobs that have tracking output) | `datasets_list` |
 | GET | `/api/v1/jobs/{job_id}/dataset` | What the job's dataset contains | `dataset_get` |
-| POST | `/api/v1/jobs/{job_id}/dataset-links` | Signed links for dataset files | `datasetLinks_create` |
 | GET | `/api/v1/jobs/{job_id}/dataset/files` | List one folder of the dataset | `dataset_listFiles` |
 | GET | `/api/v1/jobs/{job_id}/dataset/files/content` | Read one small dataset file (image, text, JSON or XML) | `dataset_getFile` |
 | DELETE | `/api/v1/jobs/{job_id}/video` | Remove the job's video | `video_delete` |
@@ -47,6 +46,7 @@
 | DELETE | `/api/v1/jobs/{job_id}` | Delete a job and all of its data | `jobs_delete` |
 | GET | `/api/v1/jobs/{job_id}/annotations` | Get a job's classes and objects | `annotations_get` |
 | PUT | `/api/v1/jobs/{job_id}/annotations` | Replace a job's classes and objects | `annotations_replace` |
+| GET | `/api/v1/jobs/{job_id}/thumbnail` | The job's first-frame picture | `jobs_getThumbnail` |
 
 ## Me
 
@@ -55,6 +55,7 @@
 | GET | `/api/v1/auth/config` | How to sign in (public) | `auth_config` |
 | GET | `/api/v1/me` | The signed-in user | `me_get` |
 | PATCH | `/api/v1/me` | Change your display name | `me_update` |
+| GET | `/api/v1/me/activity` | Everything of yours that is running in the background | `me_activity` |
 | GET | `/api/v1/me/preferences` | Your saved interface preferences | `me_preferencesGet` |
 | PATCH | `/api/v1/me/preferences` | Change some of your interface preferences | `me_preferencesUpdate` |
 | PUT | `/api/v1/me/recent-jobs/{job_id}` | Record that you opened a job | `me_openJob` |

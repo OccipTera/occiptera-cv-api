@@ -61,12 +61,12 @@ async def get_frame(
     user: User = Depends(get_current_user),
 ) -> ReviewFrame:
     """The boxes found for the frame, the reviewer's overrides for it, and a short-lived
-    link to the preview image (load it directly, no bearer token needed)."""
+    path to the preview image (read it with the same sign-in as any other request)."""
     review = get_review_service(request)
     datasets = get_dataset_service(request)
     try:
         data = await asyncio.to_thread(review.get_frame, job_id, frame_index)
-        image = await asyncio.to_thread(datasets.link_for, job_id, f"previews/{frame_index:06d}.jpg")
+        image = await asyncio.to_thread(datasets.image_path_for, job_id, f"previews/{frame_index:06d}.jpg")
     except KeyError:
         raise _dataset_missing() from None
     except ValueError as exc:

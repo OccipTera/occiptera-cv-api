@@ -9,6 +9,8 @@ place in line while it waits. Needs durable dispatch (the queue settings).
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
@@ -86,6 +88,16 @@ async def _get_run(runs: RunService, job_id: str, run_id: str) -> RunRecord:
     return run
 
 
+def _reset_results(container):
+    """Forget the quality check and the review of the previous tracking (the new run replaces the dataset they describe)."""
+
+    async def reset(job_id: str) -> None:
+        await asyncio.to_thread(container.review_repo.delete, job_id)
+        await asyncio.to_thread(container.reannotation_repo.delete, job_id)
+
+    return reset
+
+
 @router.post("", status_code=202, response_model=TrackingRun, operation_id="trackingRuns_start",
              summary="Start tracking")
 async def start_run(
@@ -117,6 +129,7 @@ async def start_run(
                 tracking_service=get_tracking_service(request),
                 dataset_container=container.settings.blob.dataset_container,
                 upload_dir=container.settings.upload_dir,
+                reset=_reset_results(container),
             )
         except StartRefused as exc:
             status = {

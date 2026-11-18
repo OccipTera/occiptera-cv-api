@@ -1,6 +1,61 @@
 {
   "components": {
     "schemas": {
+      "Activity": {
+        "properties": {
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "percent": {
+            "default": 0.0,
+            "title": "Percent",
+            "type": "number"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "kind",
+          "state"
+        ],
+        "title": "Activity",
+        "type": "object"
+      },
+      "ActivityList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Activity"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ActivityList",
+        "type": "object"
+      },
       "AnnotationsReplace": {
         "additionalProperties": false,
         "description": "Full desired state. ``classes`` omitted = leave the classes untouched.",
@@ -341,24 +396,6 @@
         "title": "DatasetFilePage",
         "type": "object"
       },
-      "DatasetLinksRequest": {
-        "properties": {
-          "paths": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 200,
-            "minItems": 1,
-            "title": "Paths",
-            "type": "array"
-          }
-        },
-        "required": [
-          "paths"
-        ],
-        "title": "DatasetLinksRequest",
-        "type": "object"
-      },
       "DatasetSummary": {
         "properties": {
           "entries": {
@@ -418,6 +455,14 @@
       },
       "JobCard": {
         "properties": {
+          "activity": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Activity",
+            "type": "array"
+          },
           "createdAt": {
             "anyOf": [
               {
@@ -2457,74 +2502,6 @@
         ]
       }
     },
-    "/api/v1/jobs/{job_id}/dataset-links": {
-      "post": {
-        "description": "Short-lived read links for dataset files (previews, masks, labels...), so\nimages load straight from storage without a bearer header. A path that is not\na previewable dataset file gets ``null``.",
-        "operationId": "datasetLinks_create",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DatasetLinksRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "additionalProperties": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "type": "object"
-                  },
-                  "title": "Response Datasetlinks Create",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Signed links for dataset files",
-        "tags": [
-          "Dataset",
-          "Datasets"
-        ]
-      }
-    },
     "/api/v1/jobs/{job_id}/dataset/files": {
       "get": {
         "operationId": "dataset_listFiles",
@@ -2610,7 +2587,7 @@
     },
     "/api/v1/jobs/{job_id}/dataset/files/content": {
       "get": {
-        "description": "The file's bytes with its real content type and a safe download name. Large\nfiles and unsupported types are refused; use a signed link\n(``POST .../dataset-links``) for images shown on a page.",
+        "description": "The file's bytes with its real content type and a safe download name. Large\nfiles and unsupported types are refused. Pictures shown on a page are read from here too, with the user's sign-in.",
         "operationId": "dataset_getFile",
         "parameters": [
           {
@@ -3238,7 +3215,7 @@
     },
     "/api/v1/jobs/{job_id}/review/frames/{frame_index}": {
       "get": {
-        "description": "The boxes found for the frame, the reviewer's overrides for it, and a short-lived\nlink to the preview image (load it directly, no bearer token needed).",
+        "description": "The boxes found for the frame, the reviewer's overrides for it, and a short-lived\npath to the preview image (read it with the same sign-in as any other request).",
         "operationId": "review_getFrame",
         "parameters": [
           {
@@ -3383,6 +3360,48 @@
         "summary": "Save the reviewer's box edits",
         "tags": [
           "Review"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/thumbnail": {
+      "get": {
+        "description": "The picture's bytes, for the owner only. It is not a storage link: nobody without a valid sign-in can open it.",
+        "operationId": "jobs_getThumbnail",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No picture for this job."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The job's first-frame picture",
+        "tags": [
+          "Jobs"
         ]
       }
     },
@@ -4019,6 +4038,28 @@
         ]
       }
     },
+    "/api/v1/me/activity": {
+      "get": {
+        "description": "One entry per waiting or running piece of work (tracking, training, quality check, re-annotate), across all your jobs.",
+        "operationId": "me_activity",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Everything of yours that is running in the background",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
     "/api/v1/me/job-updates": {
       "get": {
         "operationId": "jobUpdates_stream",
@@ -4415,7 +4456,7 @@
     },
     "/health/ready": {
       "get": {
-        "description": "Ready when the table and blob stores were reachable at startup.",
+        "description": "Ready when the table and blob stores were reachable at startup.\n\nThe answer is public (load balancers call it), so it says ready or not (plus the event-loop lag the benchmarks read); which dependency is down goes to the log.",
         "operationId": "health_ready",
         "responses": {
           "200": {

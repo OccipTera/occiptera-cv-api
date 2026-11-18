@@ -109,6 +109,17 @@ class RunService:
         rows = await asyncio.to_thread(self._repo.list_for_job, job_id)
         return sorted((RunRecord.from_entity(r) for r in rows), key=lambda r: r.attempt_id)
 
+    async def list_active_runs(self, user_id: int | None = None) -> list[RunRecord]:
+        """Runs that are waiting or working right now (every job; the active set is small), newest last.
+
+        With ``user_id`` only that user's runs. This is what "what is running in the background" shows.
+        """
+        rows = await asyncio.to_thread(self._repo.list_active)
+        runs = [RunRecord.from_entity(r) for r in rows]
+        if user_id is not None:
+            runs = [r for r in runs if r.user_id == user_id]
+        return sorted(runs, key=lambda r: r.attempt_id)
+
     async def read_request(self, run: RunRecord) -> dict[str, Any]:
         data = await asyncio.to_thread(self._blob.download_bytes, self._container, run.request_ref)
         return json.loads(data)
