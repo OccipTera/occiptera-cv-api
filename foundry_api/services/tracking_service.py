@@ -156,6 +156,18 @@ def _worker_objects_payload(objects: list[ObjectTrack]) -> list[dict[str, Any]]:
 _QUEUE_OPERATION = re.compile(r"reanchor-([0-9A-HJKMNP-TV-Z]{26})-(.+)")
 
 
+class ReanchorRefused(Exception):
+    """Re-anchoring cannot start. ``reason`` is one of the constants below; ``str()`` is for the user."""
+
+    JOB_NOT_FOUND = "job-not-found"
+    NO_DATASET = "no-dataset"
+    OBJECT_NOT_FOUND = "object-not-found"
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
 class _TrackingRunListener:
     """Adapts RunService lifecycle hooks to TrackingService (queue dispatch)."""
 
@@ -470,7 +482,10 @@ class TrackingService:
             raise ValueError("duplicate-object")
         job = await self._jobs.get_job(job_id)
         if job is None:
-            raise KeyError("job")
+            raise ReanchorRefused(
+                ReanchorRefused.JOB_NOT_FOUND,
+                "Job not found. Re-open the job and try again.",
+            )
         runs = self._c.services.get("runs")
         if runs is None:
             raise RuntimeError("Work dispatch is not configured")
@@ -483,14 +498,23 @@ class TrackingService:
         )
         dataset_dir = True if has_dataset else None
         if not job.video_file or not dataset_dir:
-            raise KeyError("dataset")
+            raise ReanchorRefused(
+                ReanchorRefused.NO_DATASET,
+                "This job has no tracked dataset to re-anchor from. Run tracking first.",
+            )
         objects = await self._objects.list(job_id)
         by_id = {obj.object_id: obj for obj in objects}
         prepared: list[dict[str, Any]] = []
         for item in items:
             target = by_id.get(int(item["object_id"]))
             if target is None:
-                raise KeyError("object")
+                # The id came from the dataset's boxes, so it can be stale when the
+                # annotations changed after tracking (an object was deleted or
+                # renumbered): name it so the client can say which box is stale.
+                raise ReanchorRefused(
+                    ReanchorRefused.OBJECT_NOT_FOUND,
+                    f"Object {int(item['object_id'])} is not part of this job.",
+                )
             if int(item["start_frame"]) < 0:
                 raise ValueError("frame")
             try:

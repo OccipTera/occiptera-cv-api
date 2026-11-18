@@ -113,7 +113,7 @@ def test_reanchoring_an_unknown_object_is_404(env):
     c.blob_client.upload_bytes(b"[]", c.settings.blob.dataset_container, keys.dataset_key("1001", "objects.json"))
     _assert_problem(
         client.post("/api/v1/jobs/1001/reanchors", json={"items": [_item(objectId=99)]}),
-        404, code="object.not_found",
+        404, code="reanchor.object_not_found",
     )
 
 
@@ -123,7 +123,7 @@ def test_reanchoring_without_a_finished_dataset_is_404(env):
     seed(c, "2001", video_file="")  # no video -> no dataset
     _assert_problem(
         client.post("/api/v1/jobs/2001/reanchors", json={"items": [_item()]}),
-        404, code="dataset.not_found",
+        404, code="reanchor.no_dataset",
     )
 
 

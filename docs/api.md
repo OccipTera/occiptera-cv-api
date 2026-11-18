@@ -149,7 +149,9 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `precondition.failed` | 412 | The resource changed since you read it; reload and retry. |
 | `precondition.required` | 428 | Send If-Match with the ETag you last read. |
 | `quality.issue_not_found` | 404 | A flagged frame in the request does not exist. |
+| `reanchor.no_dataset` | 404 | The job has no tracked dataset to re-anchor from. |
 | `reanchor.not_found` | 404 | The re-anchor operation is unknown for this job. |
+| `reanchor.object_not_found` | 404 | An object in the request is not part of the job. |
 | `request.invalid_cursor` | 400 | The page cursor is not valid. |
 | `request.invalid_include` | 400 | An include value is not recognised. |
 | `run.already_running` | 409 | A run of this kind is already in progress. |
