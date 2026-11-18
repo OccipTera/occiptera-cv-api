@@ -336,6 +336,27 @@ def blob_client():
 class TestBlobUploads:
     """Upload -> list -> range-serve -> metadata -> delete, end to end."""
 
+    def test_blocks_are_staged_listed_committed_and_read_back(self, blob_client):
+        """The upload path the browser uses: stage blocks, list the uncommitted ones (resume), commit the list."""
+        import base64
+        import io
+
+        container = "videos"
+        key = f"it-blocks/{uuid.uuid4().hex[:8]}.bin"
+        parts = [b"a" * 1024, b"b" * 1024, b"c" * 300]
+        ids = [base64.b64encode(f"{i:06d}".encode("ascii")).decode("ascii") for i in range(len(parts))]
+        try:
+            assert blob_client.get_stored_blocks(container, key) == []  # a fresh upload has nothing stored
+            for block_id, data in zip(ids, parts):
+                blob_client.stage_block(container, key, block_id, io.BytesIO(data), len(data))
+            stored = blob_client.get_stored_blocks(container, key)
+            assert [name for name, _ in stored] == ids  # resume sees every staged block
+            blob_client.commit_block_list(container, key, ids, "video/mp4")
+            assert blob_client.get_size(container, key) == sum(len(p) for p in parts)
+            assert blob_client.download_bytes(container, key) == b"".join(parts)
+        finally:
+            blob_client.delete(container, key)
+
     def test_upload_list_range_delete_roundtrip(self, blob_client, tmp_path):
         from foundry_api.blob import keys
 

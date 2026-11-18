@@ -26,7 +26,7 @@ from azure.core.exceptions import (
     ResourceExistsError,
     ServiceRequestError,
 )
-from azure.storage.blob import BlobServiceClient, ContentSettings
+from azure.storage.blob import BlobBlock, BlobServiceClient, ContentSettings
 
 from foundry_api.config import BlobSettings
 from foundry_api.config.tunables import get_tunables
@@ -366,9 +366,9 @@ class BlobClient:
 
         def _op() -> list[tuple[str, int | None]]:
             blob = self._container(container).get_blob_client(key)
-            props = blob.get_blob_properties()
-            uncommitted = getattr(props, "uncommitted_block_list", None)
-            return [(block.name, getattr(block, "size", None)) for block in (uncommitted or [])]
+            # (committed, uncommitted): blob properties cannot see uncommitted blocks, the block list can.
+            _committed, uncommitted = blob.get_block_list("uncommitted")
+            return [(block.id, getattr(block, "size", None)) for block in (uncommitted or [])]
 
         try:
             return self._execute(_op, f"get_stored_blocks {container}/{key}")
@@ -388,7 +388,7 @@ class BlobClient:
         def _op() -> None:
             blob = self._container(container).get_blob_client(key)
             settings = ContentSettings(content_type=content_type) if content_type else None
-            blob.commit_block_list([{"id": block_id} for block_id in block_ids], content_settings=settings)
+            blob.commit_block_list([BlobBlock(block_id=block_id) for block_id in block_ids], content_settings=settings)
 
         self._execute(_op, f"commit_block_list {container}/{key}")
 

@@ -270,6 +270,7 @@ class VideoUploadService:
         except (FileNotFoundError, BlobStorageError) as exc:
             # A block the browser never sent (or a store failure): the upload
             # is incomplete, the staged blocks are cleaned up by the caller.
+            logger.warning("Committing the blocks of %s/%s failed", job_id, video_id, exc_info=True)
             raise UploadError("upload.size_mismatch", 409) from exc
 
     async def status(self, job_id: str, video_id: str) -> dict[str, Any]:
