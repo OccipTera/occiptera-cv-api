@@ -11,6 +11,7 @@ from typing import Any
 
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord
+from foundry_api.progress import overall_percent
 
 KIND_NAMES: dict[JobKind, str] = {
     JobKind.TRACKING_RUN: "tracking",
@@ -28,7 +29,9 @@ def activity_entry(run: RunRecord) -> dict[str, Any] | None:
         "jobId": run.job_id,
         "kind": kind,
         "state": run.state.value,
-        "percent": round(float(run.progress or 0.0), 1),
+        # The one overall percent for the run (Q27), so the top bar and the
+        # cards agree with the Track page.
+        "percent": overall_percent(run.state, run.stage, run.progress),
         "stage": run.stage or None,
     }
 

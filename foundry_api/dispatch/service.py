@@ -188,8 +188,23 @@ class RunService:
         await self._send(run, trace_id)
         return await self.get(job_id, attempt_id)
 
-    async def request_cancel(self, job_id: str, attempt_id: str) -> RunRecord:
+    async def request_cancel(self, job_id: str, attempt_id: str, *, force: bool = False) -> RunRecord:
+        """Ask a run to stop.
+
+        By default the stop is cooperative: a queued run never starts, a
+        running one becomes CANCELLING and the worker confirms it at its next
+        checkpoint. With ``force=True`` (the user stopped the job, which is
+        already marked CANCELLED) a running run is made terminal CANCELLED
+        immediately, so the run table agrees with the job within seconds even
+        when the worker is gone and will never ack.
+        """
         def change(run: RunRecord) -> RunRecord:
+            if force and run.state in (RunState.STARTING, RunState.RUNNING, RunState.FINALIZING, RunState.CANCELLING):
+                run.state = RunState.CANCELLED
+                run.finished_at = utcnow()
+                run.lease_owner = None
+                run.lease_expires_at = None
+                return run
             target = apply(run.state, Event.CANCEL)
             run.state = target
             if target is RunState.CANCELLING:
@@ -198,7 +213,10 @@ class RunService:
                 run.finished_at = utcnow()
             return run
 
-        return await self._mutate(job_id, attempt_id, change)
+        updated = await self._mutate(job_id, attempt_id, change)
+        if updated.state is RunState.CANCELLED:
+            await self._notify_terminal(updated)
+        return updated
 
     # -- commands: worker side --------------------------------------------------
 

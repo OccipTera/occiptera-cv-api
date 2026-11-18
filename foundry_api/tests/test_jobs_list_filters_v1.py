@@ -146,3 +146,24 @@ def test_the_list_sorts_by_last_access_then_creation(env):
     seed(container, "job-new", created_at="2026-02-01T00:00:00+00:00")
     seed(container, "job-mid", created_at="2026-01-15T00:00:00+00:00", last_accessed_at="2026-01-20T00:00:00+00:00")
     assert ids(client.get("/api/v1/jobs")) == ["job-old", "job-new", "job-mid"]
+
+
+def test_the_card_live_percent_comes_from_the_run_record(env):
+    """Q27: the card's live bar is the run's overall weighted percent, not the
+    worker's stage-local number. A tracking run at stage-local 50% (band 5-90)
+    is 47.5% overall, whatever the job row's own progress says."""
+    from foundry_api.auth.service import USER_ID_BASE
+    from foundry_api.dispatch.messages import JobKind
+    from foundry_api.dispatch.runs import RunRecord
+    from foundry_api.dispatch.state_machine import RunState
+
+    client, container = env
+    seed(container, "job-live", status=TrackingJobStatus.TRACKING, progress=50.0)
+    run = RunRecord(
+        job_id="job-live", attempt_id="01HZZZZZZZZZZZZZZZZZZZZZZZ", kind=JobKind.TRACKING_RUN,
+        user_id=USER_ID_BASE, state=RunState.RUNNING, stage="tracking", progress=50.0,
+    )
+    assert container.run_repo.create(run.to_entity())
+    entry = next(i for i in client.get("/api/v1/jobs").json()["items"] if i["jobId"] == "job-live")
+    assert entry["live"]["percent"] == 47.5  # 5 + 85 * 0.5, not the raw 50.0
+    assert entry["live"]["stage"] == "tracking"

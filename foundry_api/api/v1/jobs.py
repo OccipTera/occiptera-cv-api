@@ -52,8 +52,11 @@ from foundry_api.dependencies import (
     get_tracking_service,
     get_training_service,
 )
+from foundry_api.dispatch.messages import JobKind
+from foundry_api.dispatch.runs import RunRecord, utcnow
 from foundry_api.errors import STORAGE_UNAVAILABLE
 from foundry_api.models import BoundingBox, ObjectTrack, Reanchor, TrackingJob, User
+from foundry_api.progress import eta_seconds, overall_percent
 from foundry_api.services import playback_ticket
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.workflow import WorkflowFacts, derive_workflow
@@ -208,7 +211,15 @@ async def list_jobs(
     events = container.events
     snapshots = await events.progress_snapshots(active) if (active and events is not None) else {}
     runs_service = container.services.get("runs")
-    running = activity_for(await runs_service.list_active_runs(user.user_id)) if runs_service is not None else []
+    active_runs = await runs_service.list_active_runs(user.user_id) if runs_service is not None else []
+    running = activity_for(active_runs)
+    # The card's live bar is the tracking bar: derive it from the job's active
+    # tracking run record (the single source of truth, Q27), not a stage-local
+    # number. A job with no tracking run falls back to the snapshot/job value.
+    tracking_runs: dict[str, RunRecord] = {}
+    for run in active_runs:
+        if run.kind is JobKind.TRACKING_RUN and run.job_id not in tracking_runs:
+            tracking_runs[run.job_id] = run
     items = []
     for job in jobs:
         card = job.to_summary_dict()
@@ -216,11 +227,30 @@ async def list_jobs(
         card["thumbnail_url"] = f"/api/v1/jobs/{job.job_id}/thumbnail" if job.video_file else None
         if job.job_id in active:
             snap = snapshots.get(job.job_id, {})
+            run = tracking_runs.get(job.job_id)
+            if run is not None:
+                percent = overall_percent(run.state, run.stage, run.progress)
+                stage = run.stage or "tracking"
+            else:
+                percent = float(snap.get("percent", job.progress))
+                stage = snap.get("stage") or ("queued" if job.status.value == "QUEUED" else "tracking")
+            # The worker's own recent-rate ETA, gated so it is hidden until the
+            # run is RUNNING, past its first seconds, and far enough along for
+            # the rate to be trustworthy (Q27).
+            eta = None
+            if run is not None and snap.get("etaSeconds") is not None:
+                try:
+                    worker_eta = float(snap["etaSeconds"])
+                except (TypeError, ValueError):
+                    worker_eta = None
+                elapsed = (utcnow() - run.started_at).total_seconds() if run.started_at else 0.0
+                eta = eta_seconds(run.state, percent, worker_eta, elapsed)
             card["live"] = {
-                "percent": float(snap.get("percent", job.progress)),
-                "stage": snap.get("stage") or ("queued" if job.status.value == "QUEUED" else "tracking"),
+                "percent": percent,
+                "stage": stage,
                 "currentFrame": job.current_frame,
                 "totalFrames": job.total_frames,
+                **({"etaSeconds": eta} if eta is not None else {}),
             }
         card["activity"] = [{k: v for k, v in a.items() if k != "jobId"} for a in running if a["jobId"] == job.job_id]
         items.append(JobCard(**{to_camel(k): v for k, v in card.items()}))

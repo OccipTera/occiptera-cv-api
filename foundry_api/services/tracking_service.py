@@ -29,6 +29,7 @@ from foundry_api.config.container import Container
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.errors import QUALITY_CHECK_FAILED, REANCHOR_FAILED, TRACKING_FAILED
 from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
+from foundry_api.progress import overall_percent
 
 logger = logging.getLogger(__name__)
 
@@ -359,14 +360,17 @@ class TrackingService:
         job = self._jobs.get_live(run.job_id)
         if job is None or job.status == TrackingJobStatus.CANCELLED:
             return
-        job.progress = run.progress
+        # The one overall percent for the run (Q27): weighted by stage, so the
+        # job row, the live event and every bar agree.
+        percent = overall_percent(run.state, run.stage, run.progress)
+        job.progress = percent
         job.current_frame = run.current_frame
         job.total_frames = run.total_frames
         if self._c.events is not None:
             await self._c.events.publish(job.user_id or None, {
                 "jobId": run.job_id, "attemptId": run.attempt_id, "scope": "tracking", "type": "progress",
                 "event": "tracking.progress",
-                "data": {"percent": run.progress, "stage": run.stage or "tracking",
+                "data": {"percent": percent, "stage": run.stage or "tracking",
                          "currentFrame": run.current_frame, "totalFrames": run.total_frames,
                          "status": "TRACKING"},
             })
@@ -392,9 +396,12 @@ class TrackingService:
         from foundry_api.dispatch.service import RunConflict
 
         for run in await runs.list_for_job(job_id):
-            if run.kind is JobKind.TRACKING_RUN and run.state.value in ("QUEUED", "RETRYING", "STARTING", "RUNNING", "FINALIZING"):
+            if run.kind is JobKind.TRACKING_RUN and run.state.value in ("QUEUED", "RETRYING", "STARTING", "RUNNING", "FINALIZING", "CANCELLING"):
                 try:
-                    await runs.request_cancel(job_id, run.attempt_id)
+                    # force=True: the job is being stopped (or deleted) and is
+                    # already CANCELLED, so the run must end up terminal CANCELLED
+                    # now — not wait for a worker that may be gone to ack (Q27).
+                    await runs.request_cancel(job_id, run.attempt_id, force=True)
                 except RunConflict:
                     pass
 

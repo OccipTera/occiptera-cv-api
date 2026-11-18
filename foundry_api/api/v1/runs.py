@@ -33,6 +33,7 @@ from foundry_api.dispatch.service import RunNotFound, RunService
 from foundry_api.dispatch.state_machine import TERMINAL
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from foundry_api.models import User
+from foundry_api.progress import overall_percent
 
 router = APIRouter(prefix="/api/v1/jobs/{job_id}/tracking-runs", tags=["Tracking runs"], dependencies=[Depends(require_job_access)])
 
@@ -70,7 +71,9 @@ def _iso(value: Any) -> str | None:
 async def _view(runs: RunService, run: RunRecord) -> TrackingRun:
     return TrackingRun(
         run_id=run.attempt_id, job_id=run.job_id, state=run.state.value,
-        progress=run.progress, stage=run.stage or None,
+        # The one overall percent for the run (Q27): weighted by stage, so the
+        # Track page and the cards never mix stage-local numbers.
+        progress=overall_percent(run.state, run.stage, run.progress), stage=run.stage or None,
         current_frame=run.current_frame, total_frames=run.total_frames,
         queue_position=await runs.queue_position(run),
         queued_at=_iso(run.queued_at), started_at=_iso(run.started_at),

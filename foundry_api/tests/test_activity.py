@@ -27,7 +27,9 @@ def test_each_kind_of_work_is_named_and_internal_kinds_are_left_out():
     runs = [_run(JobKind.TRACKING_RUN), _run(JobKind.TRAINING_RUN), _run(JobKind.QUALITY_RUN), _run(JobKind.REANCHOR_RUN), _run(JobKind.MEDIA_PROBE), _run(JobKind.DATASET_PREPARE)]
     assert [a["kind"] for a in activity_for(runs)] == ["tracking", "training", "quality", "reanchor"]
     first = activity_for(runs)[0]
-    assert first["percent"] == 42.0 and first["state"] == "RUNNING" and first["jobId"] == "1001"
+    # The percent is the run's overall weighted percent (Q27): stage "training"
+    # is the tracking band (5-90), so a stage-local 42% is 5 + 85*0.42 overall.
+    assert first["percent"] == 40.7 and first["state"] == "RUNNING" and first["jobId"] == "1001"
 
 
 def test_my_activity_lists_only_my_active_runs_and_is_empty_when_idle(client):
