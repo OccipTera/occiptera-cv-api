@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict, deque
+from typing import Callable
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -57,12 +58,18 @@ class SecurityHeadersMiddleware:
 
 
 class BodySizeLimitMiddleware:
-    def __init__(self, app: ASGIApp, max_bytes: int) -> None:
+    def __init__(self, app: ASGIApp, max_bytes: int, exempt: Callable[[str], bool] | None = None) -> None:
         self.app = app
         self.max_bytes = max_bytes
+        self.exempt = exempt
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or self.max_bytes <= 0:
+            await self.app(scope, receive, send)
+            return
+        # Block uploads carry one video block (up to the ticket's block size,
+        # which may exceed the JSON body limit); the route caps the size itself.
+        if self.exempt is not None and self.exempt(scope["path"]):
             await self.app(scope, receive, send)
             return
 

@@ -271,6 +271,25 @@
         "title": "ClassIn",
         "type": "object"
       },
+      "CompleteUpload": {
+        "additionalProperties": false,
+        "properties": {
+          "contentType": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contenttype"
+          }
+        },
+        "title": "CompleteUpload",
+        "type": "object"
+      },
       "CreateJob": {
         "additionalProperties": false,
         "properties": {
@@ -1815,6 +1834,20 @@
             ],
             "title": "Status"
           },
+          "storedBlocks": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storedblocks"
+          },
           "uploadId": {
             "title": "Uploadid",
             "type": "string"
@@ -1828,10 +1861,6 @@
       },
       "UploadTicket": {
         "properties": {
-          "blobUrl": {
-            "title": "Bloburl",
-            "type": "string"
-          },
           "blockSizeBytes": {
             "title": "Blocksizebytes",
             "type": "integer"
@@ -1859,7 +1888,6 @@
         },
         "required": [
           "uploadId",
-          "blobUrl",
           "expiresAt",
           "blockSizeBytes",
           "maxConcurrency",
@@ -1907,6 +1935,24 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VideoTicket": {
+        "properties": {
+          "expiresIn": {
+            "title": "Expiresin",
+            "type": "integer"
+          },
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "expiresIn"
+        ],
+        "title": "VideoTicket",
         "type": "object"
       }
     }
@@ -3363,6 +3409,48 @@
         ]
       }
     },
+    "/api/v1/jobs/{job_id}/scrub": {
+      "get": {
+        "description": "The sprite's bytes, for the owner only (fetched with the sign-in, like\nthe thumbnail). It is not a storage link.",
+        "operationId": "jobs_getScrub",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {}
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No sprite for this job."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The job's timeline preview sprite",
+        "tags": [
+          "Jobs"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}/thumbnail": {
       "get": {
         "description": "The picture's bytes, for the owner only. It is not a storage link: nobody without a valid sign-in can open it.",
@@ -3727,11 +3815,118 @@
         "tags": [
           "Dataset"
         ]
+      },
+      "get": {
+        "description": "The video's bytes, for the owner only. The ``<video>`` element cannot\nsend a bearer token, so it presents the short-lived ticket instead; the\nownership check runs either way, so a ticket for a foreign job is a 404.\n\nStreams in chunks (200 for the whole file, 206 for a range) \u2014 the file is\nnever read into memory at once.",
+        "operationId": "jobs_getVideo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A playback ticket from POST /video-ticket",
+            "in": "query",
+            "name": "ticket",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A playback ticket from POST /video-ticket",
+              "title": "Ticket"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "video/mp4": {}
+            },
+            "description": "Successful Response"
+          },
+          "206": {
+            "description": "A byte range of the video."
+          },
+          "404": {
+            "description": "No video for this job, or the ticket is invalid."
+          },
+          "416": {
+            "description": "The requested range is unsatisfiable."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The job's video (HTTP Range supported)",
+        "tags": [
+          "Jobs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/video-ticket": {
+      "post": {
+        "description": "A ticket that lets the ``<video>`` element (which cannot send a bearer\ntoken) read this job's video for a few seconds.",
+        "operationId": "jobs_createVideoTicket",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VideoTicket"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A short-lived ticket for the video route",
+        "tags": [
+          "Jobs"
+        ]
       }
     },
     "/api/v1/jobs/{job_id}/video-uploads": {
       "post": {
-        "description": "Returns a short-lived link that can create and write one staging blob, the\nblock size and the parallelism to use. Asking again for the same file while\nan upload is in progress returns the existing upload, so a reload or another\ntab can resume it.",
+        "description": "Returns the block size, the parallelism to use and how long the upload\ncan be resumed. Asking again for the same file while an upload is in\nprogress returns the existing upload, so a reload or another tab can\nresume it.",
         "operationId": "videoUploads_create",
         "parameters": [
           {
@@ -3875,9 +4070,66 @@
         ]
       }
     },
+    "/api/v1/jobs/{job_id}/video-uploads/{upload_id}/blocks/{index}": {
+      "put": {
+        "description": "The body is the block's bytes (at most the ticket's block size). The\nsame block may be sent again; staging a block is idempotent.\n\nThe body is read in chunks into a spooled buffer (memory up to the block\nsize, then disk) so a 16 MiB block never sits fully in RAM; the blob SDK\nthen reads it back in its own chunks.",
+        "operationId": "videoUploads_putBlock",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "title": "Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "413": {
+            "description": "The block is larger than the ticket's block size."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Store one block of the upload",
+        "tags": [
+          "Video uploads"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}/video-uploads/{upload_id}/complete": {
       "post": {
-        "description": "Verifies the committed size, copies the file out of the upload container\nand queues the media check. Poll the status or watch the job stream for\n`upload.ready` / `upload.rejected`.",
+        "description": "Commits the staged blocks, verifies the committed size, copies the file\nout of the upload container and queues the media check. Poll the status or\nwatch the job stream for `upload.ready` / `upload.rejected`.",
         "operationId": "videoUploads_complete",
         "parameters": [
           {
@@ -3899,6 +4151,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CompleteUpload"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "content": {
@@ -3972,7 +4241,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Renew the upload link",
+        "summary": "Renew the upload (its expiry and limits)",
         "tags": [
           "Video uploads"
         ]

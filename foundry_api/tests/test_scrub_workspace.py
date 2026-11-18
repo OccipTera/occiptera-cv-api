@@ -38,13 +38,14 @@ def _job_with_video(test_client, container, scrub: dict | None) -> str:
     return job_id
 
 
-def test_a_video_with_previews_exposes_the_layout_and_a_signed_sprite_link(client):
+def test_a_video_with_previews_exposes_the_layout_and_an_api_path_to_the_sprite(client):
     test_client, container = client
     job_id = _job_with_video(test_client, container, LAYOUT)
     body = test_client.get(f"/api/v1/jobs/{job_id}", params={"include": "video,media"}).json()
     assert body["video"]["scrub"] == LAYOUT
-    assert f"{job_id}/abc.mp4.sprite.jpg" in body["media"]["scrubUrl"]
-    assert "sig=" in body["media"]["scrubUrl"] or "fake" in body["media"]["scrubUrl"]
+    # An API path, not a storage link: the sprite is read through the scrub route with sign-in.
+    assert body["media"]["scrubUrl"] == f"/api/v1/jobs/{job_id}/scrub"
+    assert "sig=" not in body["media"]["scrubUrl"] and "devstoreaccount" not in body["media"]["scrubUrl"]
 
 
 def test_a_video_without_previews_has_neither_the_layout_nor_the_link(client):

@@ -16,9 +16,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import Field
 from pydantic.alias_generators import to_camel
 
@@ -52,6 +54,7 @@ from foundry_api.dependencies import (
 )
 from foundry_api.errors import STORAGE_UNAVAILABLE
 from foundry_api.models import BoundingBox, ObjectTrack, Reanchor, TrackingJob, User
+from foundry_api.services import playback_ticket
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.workflow import WorkflowFacts, derive_workflow
 
@@ -245,6 +248,172 @@ async def get_thumbnail(job_id: str, request: Request, job: TrackingJob = Depend
     try:
         if await asyncio.to_thread(container.blob_client.get_size, bucket, key) is None:
             raise HTTPException(status_code=404, detail="No picture for this job.")
+        content = await asyncio.to_thread(container.blob_client.download_bytes, bucket, key)
+    except BlobStorageError as exc:
+        raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
+    return Response(
+        content=content,
+        media_type="image/jpeg",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300"},
+    )
+
+
+# --------------------------------------------------------------------------
+# Media: the video and its timeline sprite, streamed through the API (Q26)
+# --------------------------------------------------------------------------
+
+_MEDIA_CHUNK = 1024 * 1024
+
+
+def _parse_range(range_header: str | None, total: int) -> tuple[int, int] | None:
+    """``(start, end)`` half-open for a satisfiable ``bytes=a-b`` range.
+
+    ``None`` means the whole file. Raises 416 for an unsatisfiable range.
+    """
+    if not range_header or not range_header.startswith("bytes="):
+        return None
+    spec = range_header[6:].split(",")[0].strip()
+    if "-" not in spec:
+        raise HTTPException(status_code=416, headers={"Content-Range": f"bytes */{total}"})
+    start_raw, _, end_raw = spec.partition("-")
+    if start_raw == "":  # suffix range: the last N bytes
+        if not end_raw.isdigit() or int(end_raw) == 0:
+            raise HTTPException(status_code=416, headers={"Content-Range": f"bytes */{total}"})
+        start, end = max(0, total - int(end_raw)), total
+    else:
+        if not start_raw.isdigit():
+            raise HTTPException(status_code=416, headers={"Content-Range": f"bytes */{total}"})
+        start = int(start_raw)
+        # HTTP ranges are inclusive: bytes=100-199 is 100 bytes.
+        end = int(end_raw) + 1 if end_raw.isdigit() and end_raw != "" else total
+        end = min(end, total)
+    if start >= total or start >= end:
+        raise HTTPException(status_code=416, headers={"Content-Range": f"bytes */{total}"})
+    return start, end
+
+
+def _media_type_for(video_file: str) -> str:
+    extension = os.path.splitext(video_file)[1].lower()
+    return {
+        ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
+        ".m4v": "video/mp4", ".avi": "video/x-msvideo", ".mkv": "video/x-matroska",
+    }.get(extension, "application/octet-stream")
+
+
+@router.get(
+    "/{job_id}/video",
+    operation_id="jobs_getVideo",
+    summary="The job's video (HTTP Range supported)",
+    response_class=Response,
+    responses={
+        200: {"content": {"video/mp4": {}}},
+        206: {"description": "A byte range of the video."},
+        404: {"description": "No video for this job, or the ticket is invalid."},
+        416: {"description": "The requested range is unsatisfiable."},
+    },
+)
+async def get_video(
+    job_id: str,
+    request: Request,
+    ticket: Annotated[str | None, Query(description="A playback ticket from POST /video-ticket")] = None,
+    job: TrackingJob = Depends(require_job_access),
+) -> Response:
+    """The video's bytes, for the owner only. The ``<video>`` element cannot
+    send a bearer token, so it presents the short-lived ticket instead; the
+    ownership check runs either way, so a ticket for a foreign job is a 404.
+
+    Streams in chunks (200 for the whole file, 206 for a range) — the file is
+    never read into memory at once.
+    """
+    container = request.app.state.container
+    if not job.video_file or container.blob_client is None:
+        raise HTTPException(status_code=404, detail="No video for this job.")
+    if not playback_ticket.verify(
+        container.settings.video_ticket_secret, ticket or "", job_id, job.video_file
+    ):
+        raise HTTPException(status_code=404, detail="No video for this job.")
+    bucket = container.settings.blob.video_container
+    key = blob_keys.video_key(job_id, job.video_file)
+    try:
+        size = await asyncio.to_thread(container.blob_client.get_size, bucket, key)
+        if size is None:
+            raise HTTPException(status_code=404, detail="No video for this job.")
+        range_ = _parse_range(request.headers.get("range"), size)
+    except BlobStorageError as exc:
+        raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
+
+    media_type = _media_type_for(job.video_file)
+
+    async def stream() -> Any:
+        start, end = range_ or (0, size)
+        offset = start
+        remaining = end - offset
+        while remaining > 0:
+            length = min(_MEDIA_CHUNK, remaining)
+            chunk = await asyncio.to_thread(container.blob_client.download_range, bucket, key, offset, length)
+            remaining -= len(chunk)
+            offset += len(chunk)
+            if not chunk:
+                break
+            yield chunk
+
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if range_ is None:
+        headers["Content-Length"] = str(size)
+        return StreamingResponse(stream(), media_type=media_type, status_code=200, headers=headers)
+    start, end = range_
+    headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
+    headers["Content-Length"] = str(end - start)
+    return StreamingResponse(stream(), media_type=media_type, status_code=206, headers=headers)
+
+
+class VideoTicket(CamelModel):
+    ticket: str
+    expires_in: int
+
+
+@router.post(
+    "/{job_id}/video-ticket",
+    response_model=VideoTicket,
+    operation_id="jobs_createVideoTicket",
+    summary="A short-lived ticket for the video route",
+)
+async def create_video_ticket(
+    job_id: str,
+    request: Request,
+    job: TrackingJob = Depends(require_job_access),
+) -> VideoTicket:
+    """A ticket that lets the ``<video>`` element (which cannot send a bearer
+    token) read this job's video for a few seconds."""
+    if not job.video_file:
+        raise HTTPException(status_code=404, detail="No video for this job.")
+    container = request.app.state.container
+    token = playback_ticket.issue(container.settings.video_ticket_secret, job_id, job.video_file)
+    return VideoTicket(ticket=token, expires_in=playback_ticket.TICKET_TTL_SECONDS)
+
+
+@router.get(
+    "/{job_id}/scrub",
+    operation_id="jobs_getScrub",
+    summary="The job's timeline preview sprite",
+    response_class=Response,
+    responses={200: {"content": {"image/jpeg": {}}}, 404: {"description": "No sprite for this job."}},
+)
+async def get_scrub(job_id: str, request: Request, job: TrackingJob = Depends(require_job_access)) -> Response:
+    """The sprite's bytes, for the owner only (fetched with the sign-in, like
+    the thumbnail). It is not a storage link."""
+    container = request.app.state.container
+    if not job.video_file or container.blob_client is None:
+        raise HTTPException(status_code=404, detail="No sprite for this job.")
+    bucket = container.settings.blob.video_container
+    key = blob_keys.scrub_key(job_id, job.video_file)
+    try:
+        if await asyncio.to_thread(container.blob_client.get_size, bucket, key) is None:
+            raise HTTPException(status_code=404, detail="No sprite for this job.")
         content = await asyncio.to_thread(container.blob_client.download_bytes, bucket, key)
     except BlobStorageError as exc:
         raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
@@ -464,24 +633,15 @@ async def get_job(
         return result
 
     async def media() -> dict[str, str] | None:
-        if not job.video_file or container.blob_client is None:
+        # API paths, not storage links: the bytes are read through the media
+        # routes below with the owner's sign-in (or a short-lived ticket for
+        # the video), so no storage address or signature reaches the browser.
+        if not job.video_file:
             return None
-        try:
-            wanted_keys = [
-                ("videoUrl", blob_keys.video_key(job_id, job.video_file)),
-            ]
-            if scrub_layout(await video_row()):
-                wanted_keys.append(("scrubUrl", blob_keys.scrub_key(job_id, job.video_file)))
-            urls: dict[str, str] = {}
-            for kind, key in wanted_keys:
-                urls[kind] = await asyncio.to_thread(
-                    container.blob_client.generate_download_sas,
-                    container.settings.blob.video_container,
-                    key,
-                )
-            return urls
-        except BlobStorageError as exc:
-            raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
+        urls: dict[str, str] = {"videoUrl": f"/api/v1/jobs/{job_id}/video"}
+        if scrub_layout(await video_row()):
+            urls["scrubUrl"] = f"/api/v1/jobs/{job_id}/scrub"
+        return urls
 
     async def quality() -> dict[str, Any]:
         entry = await get_quality_service(request).get_reannotation(job_id)

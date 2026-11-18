@@ -1,11 +1,11 @@
 """Block-upload lifecycle (plan 07).
 
-Browsers upload blocks straight into a *staging* container with a single-blob
-link that can create and write but not read, list or delete. On ``complete`` the
-API checks the committed size, copies the blob server-side into the canonical
-video container (a place no upload link can write, so the bytes cannot change
-afterwards) and queues a ``media.probe`` run. The media worker validates the
-file with ffprobe and writes the thumbnail; its result flips the video to
+Browsers upload blocks through the API (``PUT .../blocks/{index}``), which
+stages them into a *staging* container. On ``complete`` the API commits the
+block list, checks the committed size, copies the blob server-side into the
+canonical video container (a place no upload can write, so the bytes cannot
+change afterwards) and queues a ``media.probe`` run. The media worker validates
+the file with ffprobe and writes the thumbnail; its result flips the video to
 ``ready`` and swaps it into the job. The API never parses the media itself.
 
 The Videos row is the one the legacy flow uses (RowKey = ``<guid><ext>``), so
@@ -15,16 +15,18 @@ everything downstream keeps working unchanged.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, BinaryIO
 
 from foundry_api.audit import audit
 from foundry_api.blob import keys
+from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.storage import entities
@@ -54,6 +56,7 @@ REASONS = {
     "upload.not_found": "Upload not found.",
     "upload.expired": "This upload has expired. Please start it again.",
     "upload.already_complete": "This upload is already complete.",
+    "upload.bad_block": "A block of the upload was invalid. Please try again.",
 }
 
 
@@ -104,15 +107,9 @@ class VideoUploadService:
             raise UploadError("upload.not_found", 404)
         return row
 
-    def _link(self, job_id: str, video_id: str) -> tuple[str, datetime]:
+    def _expiry(self) -> datetime:
         ttl = timedelta(minutes=get_tunables().upload_sas_ttl_minutes)
-        # Read is needed to list the blocks already stored, which is how an
-        # interrupted upload resumes. The link covers this one staging blob only.
-        url = self._blob.generate_upload_sas(
-            self._staging_container, self.staging_key(job_id, video_id), int(ttl.total_seconds()),
-            allow_read=True,
-        )
-        return url, _now() + ttl
+        return _now() + ttl
 
     def _view(self, row: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -197,12 +194,10 @@ class VideoUploadService:
 
     async def _started(self, row: dict[str, Any], *, resumed: bool) -> dict[str, Any]:
         t = get_tunables()
-        job_id, video_id = str(row["jobId"]), str(row["RowKey"])
-        url, expires = await asyncio.to_thread(self._link, job_id, video_id)
+        video_id = str(row["RowKey"])
         return {
             "uploadId": video_id,
-            "blobUrl": url,
-            "expiresAt": _iso(expires),
+            "expiresAt": _iso(self._expiry()),
             "blockSizeBytes": t.upload_block_size_bytes,
             "maxConcurrency": t.upload_max_concurrency,
             "sizeBytes": int(row.get("sizeBytes") or 0),
@@ -214,6 +209,68 @@ class VideoUploadService:
         if row.get("status") != STATUS_UPLOADING or self._expired(row):
             raise UploadError("upload.expired", 409)
         return await self._started(row, resumed=True)
+
+    async def stored_blocks(self, job_id: str, video_id: str) -> list[int]:
+        """Indexes of the blocks already staged (uncommitted), for resume."""
+        row = await self._owned_row(job_id, video_id)
+        if row.get("status") != STATUS_UPLOADING:
+            return []
+        blocks = await asyncio.to_thread(
+            self._blob.get_stored_blocks, self._staging_container, self.staging_key(job_id, video_id)
+        )
+        indexes = []
+        for name, _size in blocks:
+            try:
+                value = int(base64.b64decode(name).decode("ascii"))
+            except (ValueError, UnicodeDecodeError):
+                continue
+            if value >= 0:
+                indexes.append(value)
+        return sorted(indexes)
+
+    async def stage_block(self, job_id: str, video_id: str, index: int, data: BinaryIO, size: int) -> None:
+        """Store one block of the upload (the browser's bytes, streamed)."""
+        row = await self._owned_row(job_id, video_id)
+        if row.get("status") != STATUS_UPLOADING or self._expired(row):
+            raise UploadError("upload.expired", 409)
+        t = get_tunables()
+        if index < 0 or index >= -(-int(row.get("sizeBytes") or 0) // t.upload_block_size_bytes):
+            raise UploadError("upload.bad_block", 400)
+        if size > t.upload_block_size_bytes:
+            raise UploadError("upload.bad_block", 413)
+        await asyncio.to_thread(
+            self._blob.stage_block,
+            self._staging_container,
+            self.staging_key(job_id, video_id),
+            base64.b64encode(f"{index:06d}".encode("ascii")).decode("ascii"),
+            data,
+            size,
+        )
+
+    async def commit_blocks(self, job_id: str, video_id: str, content_type: str | None) -> None:
+        """Commit the staged blocks so the staging blob exists (the complete step verifies it).
+
+        A block the browser never sent makes the commit fail; the caller maps
+        that onto ``upload.size_mismatch`` (the upload is incomplete).
+        """
+        row = await self._owned_row(job_id, video_id)
+        if row.get("status") != STATUS_UPLOADING:
+            return
+        t = get_tunables()
+        declared = int(row.get("sizeBytes") or 0)
+        block_ids = [
+            base64.b64encode(f"{i:06d}".encode("ascii")).decode("ascii")
+            for i in range(-(-declared // t.upload_block_size_bytes))
+        ]
+        try:
+            await asyncio.to_thread(
+                self._blob.commit_block_list, self._staging_container, self.staging_key(job_id, video_id),
+                block_ids, content_type,
+            )
+        except (FileNotFoundError, BlobStorageError) as exc:
+            # A block the browser never sent (or a store failure): the upload
+            # is incomplete, the staged blocks are cleaned up by the caller.
+            raise UploadError("upload.size_mismatch", 409) from exc
 
     async def status(self, job_id: str, video_id: str) -> dict[str, Any]:
         return self._view(await self._owned_row(job_id, video_id))
@@ -237,7 +294,7 @@ class VideoUploadService:
             await asyncio.to_thread(self._c.video_repo.delete, video_id)
         await self._c.cache.delete("video:list")
 
-    async def complete(self, job_id: str, video_id: str) -> dict[str, Any]:
+    async def complete(self, job_id: str, video_id: str, content_type: str | None = None) -> dict[str, Any]:
         runs = self._c.services.get("runs")
         if runs is None:
             raise UploadError("upload.processing_unavailable", 503)
@@ -246,6 +303,14 @@ class VideoUploadService:
             return self._view(row)  # idempotent: already probing / ready
         declared = int(row.get("sizeBytes") or 0)
         staging_key = self.staging_key(job_id, video_id)
+
+        # The block list is committed server-side: the browser staged the
+        # blocks, the API makes the blob exist, then verifies the size.
+        try:
+            await self.commit_blocks(job_id, video_id, content_type)
+        except UploadError as exc:
+            await self._reject(row, exc.code)
+            raise
 
         props = await asyncio.to_thread(self._blob.get_properties, self._staging_container, staging_key)
         if props is None or props["size"] != declared:

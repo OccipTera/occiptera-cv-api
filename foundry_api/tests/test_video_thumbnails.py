@@ -66,13 +66,15 @@ def test_job_lists_expose_a_signed_thumbnail_link(client):
     assert not draft.get("videoFile") and not draft.get("thumbnailUrl")
 
 
-def test_the_workspace_carries_a_signed_link_to_the_video_only(client):
+def test_the_workspace_carries_an_api_path_to_the_video_only(client):
     test_client, container = client
     job_id = _allocate_job(test_client)
     _give_job_a_video(container, job_id, "abc.mp4")
     media = test_client.get(f"/api/v1/jobs/{job_id}", params={"include": "media"}).json()["media"]
     assert "thumbnailUrl" not in media  # the picture is served by the thumbnail route, which needs sign-in
-    assert f"{job_id}/abc.mp4" in media["videoUrl"]
+    # An API path, not a storage link: the bytes are read through the video route with sign-in.
+    assert media["videoUrl"] == f"/api/v1/jobs/{job_id}/video"
+    assert "sig=" not in media["videoUrl"] and "devstoreaccount" not in media["videoUrl"]
 
 
 def test_media_links_are_missing_for_a_job_without_a_video_and_refused_for_someone_elses(client):

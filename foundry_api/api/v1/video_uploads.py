@@ -1,11 +1,15 @@
 """``/api/v1/jobs/{jobId}/video-uploads`` - resumable block uploads (plan 07).
 
-The browser PUTs blocks straight to Blob Storage with the returned link and
-commits the block list itself; the API only issues links, checks the result and
-hands the file to the media worker. No video bytes pass through the API.
+The browser PUTs each block to the API (``PUT .../blocks/{index}``), which
+stages it in a staging container; no storage address or signature ever reaches
+the browser. On ``complete`` the API commits the block list, checks the result
+and hands the file to the media worker.
 """
 
 from __future__ import annotations
+
+from tempfile import SpooledTemporaryFile
+from typing import BinaryIO, cast
 
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse
@@ -14,9 +18,10 @@ from pydantic import Field
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.auth.ownership import job_ids_for_user
+from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import get_current_user
 from foundry_api.models import User
-from foundry_api.services.video_upload_service import VideoUploadService
+from foundry_api.services.video_upload_service import UploadError, VideoUploadService
 
 router = APIRouter(prefix="/api/v1/jobs/{job_id}/video-uploads", tags=["Video uploads"], dependencies=[Depends(require_job_access)])
 
@@ -33,7 +38,6 @@ class CreateUpload(StrictRequest):
 
 class UploadTicket(CamelModel):
     upload_id: str
-    blob_url: str
     expires_at: str
     block_size_bytes: int
     max_concurrency: int
@@ -49,6 +53,9 @@ class UploadStatus(CamelModel):
     reason: str | None = None
     file_name: str | None = None
     size_bytes: int | None = None
+    # Indexes of the blocks already stored (uncommitted), so a resumed upload
+    # sends only what is missing.
+    stored_blocks: list[int] | None = None
 
 
 @router.post("", response_model=UploadTicket, status_code=201, operation_id="videoUploads_create",
@@ -60,10 +67,10 @@ async def create_upload(
     user: User = Depends(get_current_user),
     service: VideoUploadService = Depends(get_upload_service),
 ):
-    """Returns a short-lived link that can create and write one staging blob, the
-    block size and the parallelism to use. Asking again for the same file while
-    an upload is in progress returns the existing upload, so a reload or another
-    tab can resume it."""
+    """Returns the block size, the parallelism to use and how long the upload
+    can be resumed. Asking again for the same file while an upload is in
+    progress returns the existing upload, so a reload or another tab can
+    resume it."""
     ticket = await service.create(
         job_id, body.file_name, body.size_bytes, await job_ids_for_user(user, request),
     )
@@ -74,7 +81,7 @@ async def create_upload(
 
 
 @router.post("/{upload_id}/sas", response_model=UploadTicket, operation_id="videoUploads_renew",
-             summary="Renew the upload link")
+             summary="Renew the upload (its expiry and limits)")
 async def renew_upload(
     job_id: str, upload_id: str, request: Request, user: User = Depends(get_current_user),
     service: VideoUploadService = Depends(get_upload_service),
@@ -88,19 +95,78 @@ async def get_upload(
     job_id: str, upload_id: str, request: Request, user: User = Depends(get_current_user),
     service: VideoUploadService = Depends(get_upload_service),
 ):
-    return await service.status(job_id, upload_id)
+    status = await service.status(job_id, upload_id)
+    if status.get("status") == "uploading":
+        status["storedBlocks"] = await service.stored_blocks(job_id, upload_id)
+    return status
+
+
+@router.put(
+    "/{upload_id}/blocks/{index}",
+    status_code=204,
+    operation_id="videoUploads_putBlock",
+    summary="Store one block of the upload",
+    responses={413: {"description": "The block is larger than the ticket's block size."}},
+)
+async def put_block(
+    job_id: str,
+    upload_id: str,
+    index: int,
+    request: Request,
+    user: User = Depends(get_current_user),
+    service: VideoUploadService = Depends(get_upload_service),
+):
+    """The body is the block's bytes (at most the ticket's block size). The
+    same block may be sent again; staging a block is idempotent.
+
+    The body is read in chunks into a spooled buffer (memory up to the block
+    size, then disk) so a 16 MiB block never sits fully in RAM; the blob SDK
+    then reads it back in its own chunks.
+    """
+    max_block = get_tunables().upload_block_size_bytes
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            if int(declared) > max_block:
+                async for _ in request.stream():  # drain so the connection can be reused
+                    pass
+                raise UploadError("upload.bad_block", 413)
+        except ValueError:
+            pass
+    buffer: BinaryIO = cast(BinaryIO, SpooledTemporaryFile(max_size=max_block, mode="w+b"))
+    size = 0
+    async for chunk in request.stream():
+        buffer.write(chunk)
+        size += len(chunk)
+    if size > max_block:
+        buffer.close()
+        raise UploadError("upload.bad_block", 413)
+    buffer.seek(0)
+    try:
+        await service.stage_block(job_id, upload_id, index, buffer, size)
+    finally:
+        buffer.close()
+    return Response(status_code=204)
+
+
+class CompleteUpload(StrictRequest):
+    content_type: str | None = Field(default=None, max_length=100)
 
 
 @router.post("/{upload_id}/complete", response_model=UploadStatus, status_code=202,
              operation_id="videoUploads_complete", summary="Finish an upload and queue its check")
 async def complete_upload(
-    job_id: str, upload_id: str, request: Request, user: User = Depends(get_current_user),
+    job_id: str,
+    upload_id: str,
+    request: Request,
+    body: CompleteUpload | None = None,
+    user: User = Depends(get_current_user),
     service: VideoUploadService = Depends(get_upload_service),
 ):
-    """Verifies the committed size, copies the file out of the upload container
-    and queues the media check. Poll the status or watch the job stream for
-    `upload.ready` / `upload.rejected`."""
-    return await service.complete(job_id, upload_id)
+    """Commits the staged blocks, verifies the committed size, copies the file
+    out of the upload container and queues the media check. Poll the status or
+    watch the job stream for `upload.ready` / `upload.rejected`."""
+    return await service.complete(job_id, upload_id, body.content_type if body else None)
 
 
 @router.delete("/{upload_id}", status_code=204, operation_id="videoUploads_cancel",

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -52,7 +53,15 @@ app.add_middleware(
     write_per_minute=_TUNABLES.rate_limit_write_per_minute,
 )
 app.add_middleware(AuthPipelineMiddleware)
-app.add_middleware(BodySizeLimitMiddleware, max_bytes=_TUNABLES.max_request_body_bytes)
+# Video block uploads (``.../video-uploads/{id}/blocks/{n}``) carry one block,
+# up to the ticket's block size, which may exceed the JSON body limit; the
+# route caps the size itself.
+_BLOCK_UPLOAD_PATH = re.compile(r"^/api/v1/jobs/[^/]+/video-uploads/[^/]+/blocks/\d+$")
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    max_bytes=_TUNABLES.max_request_body_bytes,
+    exempt=lambda path: bool(_BLOCK_UPLOAD_PATH.match(path)),
+)
 app.add_middleware(SecurityHeadersMiddleware)
 
 # CORS is outermost so 401/403/413/429 responses still carry the CORS headers

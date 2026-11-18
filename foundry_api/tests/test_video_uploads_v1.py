@@ -43,8 +43,15 @@ def create(client, name="clip.mp4", size=SIZE, job=JOB):
     return client.post(f"/api/v1/jobs/{job}/video-uploads", json={"fileName": name, "sizeBytes": size})
 
 
-def put_staging(c, upload_id, data=b"x" * SIZE):
-    c.blob_client.upload_bytes(data, "uploads-staging", f"{JOB}/{upload_id}")
+def put_blocks(client, upload_id, data=b"x" * SIZE, job=JOB):
+    """Send the file's blocks through the API the way the browser does (one PUT per block)."""
+    from foundry_api.config.tunables import get_tunables
+
+    block_size = get_tunables().upload_block_size_bytes
+    for index in range(-(-len(data) // block_size)):
+        chunk = data[index * block_size:(index + 1) * block_size]
+        res = client.put(f"/api/v1/jobs/{job}/video-uploads/{upload_id}/blocks/{index}", content=chunk)
+        assert res.status_code == 204, res.text
 
 
 def finish_probe(c, upload_id, **result):
@@ -59,17 +66,17 @@ def finish_probe(c, upload_id, **result):
     asyncio.run(runs.complete(JOB, attempt, "w", payload))
 
 
-def test_create_returns_a_single_blob_link_and_the_limits(env):
+def test_create_returns_the_limits_and_no_storage_link(env):
     client, c = env
     res = create(client)
     assert res.status_code == 201
     body = res.json()
     assert body["blockSizeBytes"] == 16 * 1024 * 1024 and body["maxConcurrency"] == 6
-    assert body["uploadId"].endswith(".mp4") and "/uploads-staging/" in body["blobUrl"]
+    assert body["uploadId"].endswith(".mp4")
+    # No storage address or signature reaches the browser: blocks go through the API.
+    assert "blobUrl" not in body
     row = c.video_repo.get(body["uploadId"])
     assert row["status"] == "uploading" and row["stagingBlob"] == f"{JOB}/{body['uploadId']}"
-    # The user's file name is display metadata only, never part of a blob name.
-    assert "clip" not in body["blobUrl"]
 
 
 def test_asking_again_for_the_same_file_resumes_the_same_upload(env):
@@ -111,7 +118,7 @@ def test_complete_copies_out_of_staging_then_the_probe_result_makes_it_ready(env
     seed(c, video_file="")
     upload = create(client).json()
     uid = upload["uploadId"]
-    put_staging(c, uid)
+    put_blocks(client, uid)
 
     done = client.post(f"/api/v1/jobs/{JOB}/video-uploads/{uid}/complete")
     assert done.status_code == 202 and done.json()["status"] == "probing"
@@ -136,7 +143,7 @@ def test_a_new_video_retires_the_previous_one(env):
     seed(c, video_file=old)
     c.blob_client.upload_bytes(b"old", c.settings.blob.video_container, keys.video_key(JOB, old))
     uid = create(client).json()["uploadId"]
-    put_staging(c, uid)
+    put_blocks(client, uid)
     client.post(f"/api/v1/jobs/{JOB}/video-uploads/{uid}/complete")
     finish_probe(c, uid)
     assert not c.blob_client.exists(c.settings.blob.video_container, keys.video_key(JOB, old))
@@ -146,7 +153,7 @@ def test_a_new_video_retires_the_previous_one(env):
 def test_incomplete_upload_is_rejected_and_cleaned_up(env):
     client, c = env
     uid = create(client).json()["uploadId"]
-    put_staging(c, uid, b"short")  # fewer bytes than declared
+    # The block was never sent: the commit fails, the upload is incomplete.
     res = client.post(f"/api/v1/jobs/{JOB}/video-uploads/{uid}/complete")
     assert res.status_code == 409 and res.json()["code"] == "upload.size_mismatch"
     assert not c.blob_client.exists("uploads-staging", f"{JOB}/{uid}")
@@ -157,7 +164,7 @@ def test_probe_rejection_marks_the_upload_rejected_with_a_reason_and_keeps_the_j
     client, c = env
     seed(c, video_file="keep.mp4")
     uid = create(client).json()["uploadId"]
-    put_staging(c, uid)
+    put_blocks(client, uid)
     client.post(f"/api/v1/jobs/{JOB}/video-uploads/{uid}/complete")
     runs = c.services["runs"]
     attempt = f"probe-{uid.split('.')[0]}"
@@ -174,7 +181,7 @@ def test_probe_rejection_marks_the_upload_rejected_with_a_reason_and_keeps_the_j
 def test_cancel_removes_the_upload(env):
     client, c = env
     uid = create(client).json()["uploadId"]
-    put_staging(c, uid)
+    put_blocks(client, uid)
     assert client.delete(f"/api/v1/jobs/{JOB}/video-uploads/{uid}").status_code == 204
     assert c.video_repo.get(uid) is None
     assert not c.blob_client.exists("uploads-staging", f"{JOB}/{uid}")

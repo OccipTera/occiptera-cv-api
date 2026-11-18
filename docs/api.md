@@ -46,7 +46,10 @@
 | DELETE | `/api/v1/jobs/{job_id}` | Delete a job and all of its data | `jobs_delete` |
 | GET | `/api/v1/jobs/{job_id}/annotations` | Get a job's classes and objects | `annotations_get` |
 | PUT | `/api/v1/jobs/{job_id}/annotations` | Replace a job's classes and objects | `annotations_replace` |
+| GET | `/api/v1/jobs/{job_id}/scrub` | The job's timeline preview sprite | `jobs_getScrub` |
 | GET | `/api/v1/jobs/{job_id}/thumbnail` | The job's first-frame picture | `jobs_getThumbnail` |
+| GET | `/api/v1/jobs/{job_id}/video` | The job's video (HTTP Range supported) | `jobs_getVideo` |
+| POST | `/api/v1/jobs/{job_id}/video-ticket` | A short-lived ticket for the video route | `jobs_createVideoTicket` |
 
 ## Me
 
@@ -121,8 +124,9 @@
 | POST | `/api/v1/jobs/{job_id}/video-uploads` | Start (or resume) a video upload | `videoUploads_create` |
 | GET | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}` | Status of an upload | `videoUploads_get` |
 | DELETE | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}` | Cancel an upload | `videoUploads_cancel` |
+| PUT | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/blocks/{index}` | Store one block of the upload | `videoUploads_putBlock` |
 | POST | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/complete` | Finish an upload and queue its check | `videoUploads_complete` |
-| POST | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/sas` | Renew the upload link | `videoUploads_renew` |
+| POST | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/sas` | Renew the upload (its expiry and limits) | `videoUploads_renew` |
 
 ## Error codes
 

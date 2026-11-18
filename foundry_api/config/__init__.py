@@ -194,6 +194,9 @@ class Settings:
     # Live logs/progress over Redis Streams + SSE (plan 04). Uses the same
     # Redis as the cache (REDIS_HOST/PORT/DB). Off by default.
     realtime_enabled: bool = False
+    # HMAC secret for short-lived video playback tickets (Q26). Empty means a
+    # per-process random secret (local dev; tickets do not survive a restart).
+    video_ticket_secret: str = ""
 
 
 def _check_production(storage, blob, cors_origins, worker_secret: str) -> None:
@@ -469,6 +472,7 @@ def load_settings(path: Path | None = None) -> Settings:
         queue_account_url=os.environ.get("AZURE_QUEUE_ACCOUNT_URL", ""),
         worker_shared_secret=os.environ.get("WORKER_SHARED_SECRET", ""),
         realtime_enabled=_env_bool("REALTIME_ENABLED", False),
+        video_ticket_secret=os.environ.get("VIDEO_TICKET_SECRET", ""),
     )
 
 

@@ -196,6 +196,7 @@ def test_media_links_only_for_the_owner(fake_container):
 
     with TestClient(_full_app(fake_container)) as client:
         media = client.get("/api/v1/jobs/job-media", params={"include": "media"}).json()["media"]
-        assert media["videoUrl"].startswith("fake://blob/")
+        # An API path, not a storage link.
+        assert media["videoUrl"] == "/api/v1/jobs/job-media/video"
         assert client.get("/api/v1/jobs/job-novideo", params={"include": "media"}).json().get("media") is None
         assert client.get("/api/v1/jobs/job-other", params={"include": "media"}).status_code == 404
