@@ -19,8 +19,30 @@ from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.dispatch.service import LeaseLost, RunConflict, RunNotFound, RunService
+from foundry_api.dispatch.state_machine import RunState
+from foundry_api.progress import overall_percent
 
 logger = logging.getLogger(__name__)
+
+# The stage a worker's progress event belongs to, by its scope: the same stage names the heartbeat reports, so the live
+# percent and the run record's percent are the same number on the same scale.
+_STAGE_OF_SCOPE = {"tracking": "tracking", "quality": "checking", "training": "training", "reanchor": "reanchoring"}
+
+
+def _with_overall_percent(run: RunRecord, event: dict[str, Any]) -> dict[str, Any]:
+    """A progress event carries the worker's stage-local percent; every bar shows the run's one overall percent instead.
+
+    Without this a bar fed by live events ran to the end of the tracking stage and then fell back to the overall
+    figure, because the two were on different scales.
+    """
+    data = event.get("data")
+    if event.get("type") != "progress" or not isinstance(data, dict):
+        return event
+    local = data.get("percent")
+    if not isinstance(local, (int, float)) or isinstance(local, bool):
+        return event
+    stage = str(data.get("stage") or _STAGE_OF_SCOPE.get(str(event.get("scope")), run.stage or ""))
+    return {**event, "data": {**data, "percent": overall_percent(RunState.RUNNING, stage, float(local))}}
 
 INTERNAL_PREFIX = "/internal/v1/worker/"
 
@@ -180,7 +202,7 @@ async def events_batch(job_id: str, attempt_id: str, body: EventsBatchRequest, r
     accepted = 0
     if events is not None:
         for raw in body.events:
-            event = dict(raw)
+            event = _with_overall_percent(run, dict(raw))
             event["jobId"] = job_id            # never trust the worker's job id
             event["attemptId"] = attempt_id
             if await events.publish(run.user_id, event) is not None:

@@ -29,7 +29,7 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `TRAINING_SPLIT_SEED` | int | `42` | ≥ 0 and ≤ 2.14748e+09 | Seed for the train/validation split, so the same dataset always splits the same way. |
 | `TRAINING_MAX_DATALOADER_WORKERS` | int | `4` | ≥ 0 and ≤ 64 | Most data-loading processes the training worker starts (it uses fewer when CPUs or shared memory are scarce). |
 | `DISPATCH_LEASE_SECONDS` | int | `300` | ≥ 30 and ≤ 3600 | How long a worker owns a job (queue visibility timeout and run lease) between heartbeats. |
-| `DISPATCH_HEARTBEAT_SECONDS` | int | `60` | ≥ 5 and ≤ 600 | How often a running worker extends its lease and reports progress. Must be well below the lease. |
+| `DISPATCH_HEARTBEAT_SECONDS` | int | `10` | ≥ 5 and ≤ 600 | How often a running worker extends its lease and reports progress (the run's percent moves at this pace). Must be well below the lease. |
 | `DISPATCH_MAX_DEQUEUE` | int | `3` | ≥ 1 and ≤ 20 | Attempts before a job is failed and its message moved to the poison queue. |
 | `DISPATCH_CANCEL_TIMEOUT_SECONDS` | int | `120` | ≥ 10 and ≤ 3600 | A cancel the worker has not acknowledged after this long is forced to CANCELLED. |
 | `DISPATCH_REQUEUE_AFTER_SECONDS` | int | `900` | ≥ 60 and ≤ 86400 | A QUEUED run unclaimed for this long gets its message sent again (lost enqueue recovery). |
