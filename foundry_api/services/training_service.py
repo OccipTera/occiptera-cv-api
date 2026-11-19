@@ -18,10 +18,13 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from foundry_api.activity import publish_run_end
 from foundry_api.blob import keys
 from foundry_api.catalog import load_catalog
 from foundry_api.config.container import Container
 from foundry_api.dispatch.messages import JobKind
+from foundry_api.dispatch.runs import RunRecord
+from foundry_api.dispatch.state_machine import RunState
 from foundry_api.errors import TRAINING_FAILED
 from foundry_api.storage import entities
 
@@ -389,6 +392,21 @@ class TrainingService:
 
     # -- paths / helpers ----------------------------------------------------
 
+    async def _publish_end(self, run_id: str, status: str) -> None:
+        """The ONE ended event for a training run (Q30): scope "training",
+        event ``training.<status>`` of type status, so open pages update."""
+        run = self._runs.get(run_id)
+        job_id = str(run.get("annotationJobId")) if isinstance(run, dict) and run.get("annotationJobId") else None
+        if job_id is None:
+            return
+        await publish_run_end(
+            self._c.events,
+            await self._resolve_run_tenant(run_id),
+            job_id,
+            RunRecord(job_id=job_id, attempt_id=run_id, kind=JobKind.TRAINING_RUN,
+                      user_id=0, state=RunState(status)),
+        )
+
     async def _finalize_completed(
         self, run_id: str, job_id: str, model_path: str | None, metrics: Any
     ) -> None:
@@ -410,12 +428,14 @@ class TrainingService:
             modelPath=model_path,
             error=None,
         )
+        await self._publish_end(run_id, "COMPLETED")
 
     async def _finalize_failed(self, run_id: str, safe_error: str) -> None:
         await self._update_run(run_id, status="FAILED", percent=0.0, error=safe_error)
         await self.publish_log(
             run_id, safe_error, "error", done=True, status="failed", modelPath=None, error=safe_error,
         )
+        await self._publish_end(run_id, "FAILED")
 
     # -- durable dispatch (plan 03) -------------------------------------------------
 
@@ -453,6 +473,7 @@ class TrainingService:
     async def _finish_cancelled_run(self, run_id: str, message: str = "Training stopped by user.") -> None:
         await self._update_run(run_id, status="CANCELLED", error=message)
         await self.publish_log(run_id, message, "warning", done=True, status="cancelled", modelPath=None, error=message)
+        await self._publish_end(run_id, "CANCELLED")
 
     async def has_active_run(self, job_id: str) -> bool:
         """True when any non-terminal training run belongs to ``job_id``."""

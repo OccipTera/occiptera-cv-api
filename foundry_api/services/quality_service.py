@@ -43,6 +43,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from foundry_api.activity import publish_run_end
 from foundry_api.blob import keys
 from foundry_api.config.container import Container
 from foundry_api.config.tunables import get_tunables
@@ -327,6 +328,7 @@ class QualityService:
         except Exception:  # noqa: BLE001 - tell the waiting caller, never crash the worker API
             logger.exception("Could not store the quality-check result of %s/%s", run.job_id, run.attempt_id)
             self._outcomes[run.attempt_id] = RuntimeError("failed")
+            await self._publish_end(run)
             return
         finally:
             if key:
@@ -335,13 +337,23 @@ class QualityService:
                 except Exception:  # noqa: BLE001 - a stale scratch blob is harmless
                     logger.debug("Could not remove %s", key, exc_info=True)
         self._outcomes[run.attempt_id] = {"summary": summary, "issues": issues}
+        await self._publish_end(run)
 
     async def _on_run_failed(self, run) -> None:
         logger.error("Quality check %s/%s failed: %s", run.job_id, run.attempt_id, run.error)
         self._outcomes[run.attempt_id] = RuntimeError("failed")
+        await self._publish_end(run)
 
     async def _on_run_cancelled(self, run) -> None:
         self._outcomes[run.attempt_id] = RuntimeError("failed")
+        await self._publish_end(run)
+
+    async def _publish_end(self, run) -> None:
+        """The ONE ended event for a quality-check run (Q30): scope "quality",
+        event ``quality.<status>`` of type status, so open pages update."""
+        job = await self._jobs.get_job(run.job_id)
+        user_id = job.user_id if job is not None and job.user_id else None
+        await publish_run_end(self._c.events, user_id, run.job_id, run)
 
     # -- issue actions (flag-only exclusions) -------------------------------
 

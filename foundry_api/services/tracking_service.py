@@ -18,7 +18,7 @@ import re
 import shutil
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -26,10 +26,14 @@ from foundry_api.background import spawn
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.container import Container
+from foundry_api.activity import publish_run_end
 from foundry_api.dispatch.messages import JobKind
+from foundry_api.dispatch.runs import RunRecord
+from foundry_api.dispatch.state_machine import TERMINAL, RunState
 from foundry_api.errors import QUALITY_CHECK_FAILED, REANCHOR_FAILED, TRACKING_FAILED
 from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.progress import overall_percent
+from foundry_api.services.training_service import TRAINING_TERMINAL_STATUSES
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +51,16 @@ ACTIVE_JOB_STATUSES = _ACTIVE_STATUSES = frozenset(
     }
 )
 _API_SOURCES = frozenset({"tracking-api", "tracking-api-quality-check"})
+
+
+def _parse_iso(value: str | None) -> datetime | None:
+    """The job row's ISO-8601 stamps as datetimes (``None`` when absent/invalid)."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def _event_name(level: str, message: str, extra: dict[str, Any]) -> str:
@@ -326,8 +340,14 @@ class TrackingService:
             return None
         return (row or {}).get("blobEtag") or None
 
-    async def _finish_success(self, job_id: str) -> None:
-        """Mark the job COMPLETED and run the automated quality check."""
+    async def _finish_success(self, job_id: str, start_quality_check: bool = True) -> None:
+        """Mark the job COMPLETED and run the automated quality check.
+
+        The repair pass (``repair_jobs``) completes a job whose run already
+        finished with ``start_quality_check=False``: the dataset is what it is,
+        a fresh check would race a worker that is long gone, and the user can
+        always start a check from the UI.
+        """
         job = self._jobs.get_live(job_id)
         if job is None or job.status == TrackingJobStatus.CANCELLED:
             return
@@ -342,7 +362,9 @@ class TrackingService:
         await self._c.cache.delete("dataset:list")
         await self.publish_log(job_id, "Tracking completed successfully.", "success")
         await self._jobs.persist(job)
-        await self._publish_end(job_id, "tracking.completed", "COMPLETED")
+        await self._publish_end(job_id, "COMPLETED")
+        if not start_quality_check:
+            return
         # The check runs on the media worker and can take minutes: follow it in the
         # background so the worker's "complete" request returns at once.
         spawn(self._finish_with_quality_check(job_id, job), name=f"auto-qc-{job_id}")
@@ -365,7 +387,7 @@ class TrackingService:
             await self._jobs.persist(live)
             await self.publish_log(job_id, TRACKING_FAILED, "error", done=True)
             await self.reset_results(job_id)
-            await self._publish_end(job_id, "tracking.failed", "FAILED")
+            await self._publish_end(job_id, "FAILED")
 
     # -- durable dispatch (plan 03) -----------------------------------------------
 
@@ -428,15 +450,162 @@ class TrackingService:
         await asyncio.to_thread(self._c.review_repo.delete, job_id)
         await self._c.cache.delete("dataset:list")
 
-    async def _publish_end(self, job_id: str, event: str, status: str) -> None:
-        """Tell every open page that the run ended (cards drop their badge, the tray drops the entry)."""
+    async def _publish_end(self, job_id: str, status: str) -> None:
+        """Tell every open page that the run ended (cards drop their badge, the tray drops the entry).
+
+        The event shape is the shared one (``activity.publish_run_end``): scope
+        "tracking", event ``tracking.<status>`` of type status. The run record
+        is only needed for its attempt id, taken from the job's latest
+        tracking run when it can be read.
+        """
         job = self._jobs.get_live(job_id)
         if job is None or self._c.events is None:
             return
-        await self._c.events.publish(job.user_id or None, {
-            "jobId": job_id, "scope": "tracking", "type": "status", "event": event,
-            "data": {"status": status, "percent": 100.0 if status == "COMPLETED" else 0.0},
-        })
+        attempt_id = ""
+        runs = self._c.services.get("runs")
+        if runs is not None:
+            try:
+                tracking = [r for r in await runs.list_for_job(job_id) if r.kind is JobKind.TRACKING_RUN]
+                if tracking:
+                    attempt_id = max(tracking, key=lambda r: r.attempt_id).attempt_id
+            except Exception:  # noqa: BLE001 - the ended event must not die with a store hiccup
+                logger.warning("Could not find the tracking run of job %s for its ended event", job_id, exc_info=True)
+        await publish_run_end(
+            self._c.events, job.user_id or None, job_id,
+            RunRecord(job_id=job_id, attempt_id=attempt_id, kind=JobKind.TRACKING_RUN,
+                      user_id=job.user_id or 0, state=RunState(status)),
+        )
+
+    # -- repair of jobs left behind (Q30) ------------------------------------
+
+    # A job whose own stamp is younger than this and whose run row is not
+    # (yet) terminal is left alone: the run was just started and the row is
+    # about to catch up. Older than this with no terminal row, the job is
+    # abandoned and is failed.
+    _REPAIR_STALE_MARGIN = timedelta(minutes=5)
+
+    async def repair_jobs(self, now: datetime | None = None) -> int:
+        """Repair jobs whose run ended but whose job row was never updated (Q30).
+
+        Called once at API start-up (after the working set is loaded, BEFORE
+        ``mark_interrupted``) and on every reconciler pass. A run that finished
+        while the API was down — or whose in-process listener never ran — must
+        not keep its job in an in-flight status forever. For every job still in
+        an in-flight status the latest tracking run decides:
+
+        - COMPLETED -> the normal completion path (idempotent; the automatic
+          quality check is NOT started by the repair);
+        - FAILED    -> ``_finish_failure``;
+        - CANCELLED -> CANCELLED + ``reset_results`` + the terminal event;
+        - no tracking run row at all -> FAILED, unless the job's own stamp is
+          still within the five-minute margin (the run was just started and
+          the row is about to appear);
+        - a run that is still active -> left alone (the normal listeners and
+          the reconciler own it).
+
+        The same pass repairs a training run whose RunRecord is terminal but
+        whose training row is not (mirroring ``_TrainingRunListener``). Every
+        repair logs one line and publishes the terminal event so open pages
+        update. Returns the number of jobs changed.
+        """
+        now = now or datetime.now(timezone.utc)
+        runs = self._c.services.get("runs")
+        if runs is None:
+            return 0
+        # Load the working set when cold (start-up: the table is authoritative).
+        jobs = await self._jobs.list_jobs()
+        repaired = 0
+        for job in jobs:
+            if job.status not in ACTIVE_JOB_STATUSES or job.draft:
+                continue
+            try:
+                job_runs = await runs.list_for_job(job.job_id)
+            except Exception:  # noqa: BLE001 - a store hiccup must not break the pass
+                logger.warning("Repair: could not list runs of job %s", job.job_id, exc_info=True)
+                continue
+            tracking = [r for r in job_runs if r.kind is JobKind.TRACKING_RUN]
+            latest = max(tracking, key=lambda r: r.attempt_id) if tracking else None
+            if latest is not None and latest.state not in TERMINAL:
+                continue  # a run is still active: the listeners and reconciler own it
+            if latest is not None and latest.state is RunState.COMPLETED:
+                if job.status is TrackingJobStatus.COMPLETED:
+                    continue  # already done: a second pass changes nothing
+                logger.warning("Repair: job %s is %s but its tracking run is COMPLETED; completing it",
+                               job.job_id, job.status.value)
+                await self._finish_success(job.job_id, start_quality_check=False)
+                repaired += 1
+            elif latest is not None and latest.state is RunState.FAILED:
+                if job.status is TrackingJobStatus.FAILED:
+                    continue
+                logger.warning("Repair: job %s is %s but its tracking run is FAILED; failing it",
+                               job.job_id, job.status.value)
+                await self._finish_failure(job.job_id)
+                repaired += 1
+            elif latest is not None and latest.state is RunState.CANCELLED:
+                if job.status is TrackingJobStatus.CANCELLED:
+                    continue
+                logger.warning("Repair: job %s is %s but its tracking run is CANCELLED; cancelling it",
+                               job.job_id, job.status.value)
+                job.status = TrackingJobStatus.CANCELLED
+                job.progress = 0.0
+                job.updated_at = now.isoformat()
+                await self._jobs.persist(job)
+                await self.reset_results(job.job_id)
+                await self._publish_end(job.job_id, "CANCELLED")
+                repaired += 1
+            else:
+                # No tracking run row at all (the row was lost, or the run was
+                # just started and the row is about to appear). A job whose own
+                # stamp is still young is left alone for the margin; an older
+                # job has nothing running and nothing finished, so it fails.
+                stamp = _parse_iso(job.updated_at)
+                if stamp is not None and (now - stamp) <= self._REPAIR_STALE_MARGIN:
+                    continue  # just started: the run row is about to catch up
+                logger.warning("Repair: job %s is %s with no live tracking run; failing it",
+                               job.job_id, job.status.value)
+                await self._finish_failure(job.job_id)
+                repaired += 1
+        repaired += await self._repair_training_runs(runs)
+        return repaired
+
+    async def _repair_training_runs(self, runs) -> int:
+        """The training half of the repair pass (Q30).
+
+        A training run whose RunRecord is terminal but whose training row is
+        not: the worker reported the outcome, the API was down (or the
+        listener never ran), and the row would show "training" forever. Mirror
+        the ``_TrainingRunListener`` completion/failure/cancel paths. Returns
+        the number of rows changed.
+        """
+        training = self._c.services.get("training")
+        if training is None:
+            return 0
+        try:
+            await training._ensure_loaded()
+        except Exception:  # noqa: BLE001 - a store hiccup must not break the pass
+            logger.warning("Repair: could not load the training runs", exc_info=True)
+            return 0
+        repaired = 0
+        for run_id, row in list(training._runs.items()):
+            status = str(row.get("status", "")).upper()
+            if status in TRAINING_TERMINAL_STATUSES:
+                continue
+            try:
+                record = await runs.get(str(row.get("annotationJobId") or ""), run_id)
+            except Exception:  # noqa: BLE001 - no RunRecord: the row was never dispatched
+                continue
+            if record.kind is not JobKind.TRAINING_RUN or record.state not in TERMINAL:
+                continue
+            logger.warning("Repair: training run %s is %s but its record is %s; finalising the row",
+                           run_id, status, record.state.value)
+            if record.state is RunState.COMPLETED:
+                await training._on_run_completed(record)
+            elif record.state is RunState.FAILED:
+                await training._on_run_failed(record)
+            else:
+                await training._on_run_cancelled(record)
+            repaired += 1
+        return repaired
 
     async def _cancel_active_run(self, job_id: str) -> None:
         runs = self._c.services.get("runs")
@@ -644,7 +813,7 @@ class TrackingService:
         job.updated_at = datetime.now(timezone.utc).isoformat()
         await self._jobs.persist(job)
         await self.reset_results(job_id)
-        await self._publish_end(job_id, "tracking.cancelled", "CANCELLED")
+        await self._publish_end(job_id, "CANCELLED")
 
     async def _delete_log_archives(self, job) -> list[str]:
         """Remove the job's archived log blobs and index rows."""

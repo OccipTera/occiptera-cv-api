@@ -35,6 +35,12 @@
 | GET | `/health/live` | Liveness probe | `health_live` |
 | GET | `/health/ready` | Readiness probe | `health_ready` |
 
+## Job runs
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/jobs/{job_id}/runs` | List every background run of the job, newest first | `jobRuns_list` |
+
 ## Jobs
 
 | Method | Path | What it does | Operation id |

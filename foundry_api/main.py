@@ -139,6 +139,14 @@ async def lifespan(app: FastAPI):
                 await asyncio.to_thread(run_migrations, container.table_factory)
             except Exception:  # noqa: BLE001 - a failed copy must not stop the API; reads fall back to the old table
                 logger.exception("Storage migration failed; continuing with the old tables as a fallback")
+            # Repair the jobs the previous process left behind (Q30) BEFORE the
+            # interrupt sweep: a run that finished while the API was down (or
+            # whose listener never ran) must end in the status its run ended
+            # in, not a blanket FAILED. Runs that are still active are left
+            # alone — the listeners and the reconciler own them.
+            repaired_jobs = await container.services["tracking"].repair_jobs()
+            if repaired_jobs:
+                logger.warning("Repaired %d job(s) left behind by the previous process", repaired_jobs)
             # Mark any job that was mid-run when the API last exited as FAILED.
             interrupted = container.services["job"].mark_interrupted()
             if interrupted:
@@ -241,6 +249,13 @@ async def lifespan(app: FastAPI):
                         repaired = await runs_service.reconcile()
                         if repaired:
                             logger.info("Reconciler repaired %d run(s)", len(repaired))
+                        # The same replica that repairs runs also repairs the
+                        # jobs those runs left behind (Q30): a run that ended
+                        # without its listener running (an API restart in
+                        # between) must not keep its job in-flight forever.
+                        repaired_jobs = await container.services["tracking"].repair_jobs()
+                        if repaired_jobs:
+                            logger.warning("Reconciler repaired %d abandoned job(s)", repaired_jobs)
                     except Exception:  # noqa: BLE001 - keep the loop alive
                         logger.exception("Reconciler pass failed")
             finally:
@@ -320,6 +335,9 @@ app.include_router(v1_jobs_router)
 from foundry_api.api.v1.runs import router as v1_runs_router  # noqa: E402
 
 app.include_router(v1_runs_router)
+from foundry_api.api.v1.job_runs import router as v1_job_runs_router  # noqa: E402
+
+app.include_router(v1_job_runs_router)
 from foundry_api.api.v1.training import router as v1_training_router  # noqa: E402
 
 app.include_router(v1_training_router)

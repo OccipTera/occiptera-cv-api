@@ -136,11 +136,23 @@ async def auth_config(request: Request) -> AuthConfig:
 
 
 class Activity(CamelModel):
+    """One background run, in the same shape ``GET /jobs/{id}/runs`` sends
+    (``activity.run_view`` is the single definition of a run on the wire)."""
+
     job_id: str
     kind: str
     state: str
     percent: float = 0.0
     stage: str | None = None
+    current_frame: int | None = None
+    total_frames: int | None = None
+    queue_position: int | None = None
+    queued_at: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    error: str | None = None
+    ended: bool = False
+    cancellable: bool = False
 
 
 class ActivityList(CamelModel):
