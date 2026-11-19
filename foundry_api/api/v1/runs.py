@@ -9,7 +9,6 @@ place in line while it waits. Needs durable dispatch (the queue settings).
 
 from __future__ import annotations
 
-import asyncio
 
 from typing import Any
 

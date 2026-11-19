@@ -147,15 +147,9 @@ async def lifespan(app: FastAPI):
             repaired_jobs = await container.services["tracking"].repair_jobs()
             if repaired_jobs:
                 logger.warning("Repaired %d job(s) left behind by the previous process", repaired_jobs)
-            # Mark any job that was mid-run when the API last exited as FAILED.
-            interrupted = container.services["job"].mark_interrupted()
-            if interrupted:
-                logger.warning("Marked %d interrupted job(s) as FAILED after restore", interrupted)
-            training = container.services.get("training")
-            if training is not None:
-                stale_runs = training.mark_interrupted()
-                if stale_runs:
-                    logger.warning("Marked %d interrupted training run(s) after restore", stale_runs)
+            # No blanket "interrupted -> FAILED" sweep any more: a run is a queue message that a worker owns, so it keeps going
+            # while the API restarts. The repair above ends what finished or was lost, the reconciler repairs the rest, and a job
+            # whose run is still active stays in its running state with its progress.
         except Exception as exc:  # noqa: BLE001 - degraded boot, never crash startup
             app.state.table_store_healthy = False
             logger.error(

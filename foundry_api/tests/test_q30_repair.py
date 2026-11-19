@@ -16,8 +16,6 @@ from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord, utcnow
 from foundry_api.dispatch.state_machine import RunState
 from foundry_api.models import TrackingJob, TrackingJobStatus
-from foundry_api.realtime.publisher import EventPublisher
-from foundry_api.realtime.streams import InMemoryStreams
 from foundry_api.storage import entities
 from foundry_api.blob import keys as blob_keys
 
@@ -307,3 +305,11 @@ def test_one_ended_event_per_run_across_the_whole_pass(env):
     bus.events.clear()
     assert asyncio.run(container.services["tracking"].repair_jobs()) == 0
     assert bus.events == []
+
+
+def test_a_restart_does_not_fail_a_job_whose_run_is_still_active():
+    """The API restarting must not touch a run a worker still owns: no blanket "interrupted" sweep at start-up (main.py)."""
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "main.py").read_text(encoding="utf-8")
+    assert "mark_interrupted(" not in source
