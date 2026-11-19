@@ -47,6 +47,7 @@ from foundry_api.blob import keys
 from foundry_api.config.container import Container
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.messages import JobKind
+from foundry_api.models import TrackingJobStatus
 from foundry_api.quality_check import (  # noqa: F401 - re-exported for callers and tests
     _build_objects_meta,
     _check_frame,
@@ -263,6 +264,10 @@ class QualityService:
         for run in await runs.list_for_job(job_id):
             if run.kind is JobKind.QUALITY_RUN and run.state.value in active:
                 raise RuntimeError("running")
+        # Only a dataset from a tracking run that finished is checked: a stopped or failed run leaves nothing worth checking.
+        tracked = await self._jobs.get_job(job_id)
+        if tracked is not None and (tracked.draft or tracked.status != TrackingJobStatus.COMPLETED):
+            raise RuntimeError("incomplete")
         container = self._c.settings.blob.dataset_container
         has_dataset = await asyncio.to_thread(
             self._blob.list_blobs, container, keys.dataset_prefix(job_id)
@@ -596,8 +601,13 @@ class QualityService:
         await self.persist_reannotation(job_id, summary, issues)
         return {"status": "pending", "restored": restored_ids, "skipped": skipped}
 
+    async def clear_quality(self, job_id: str) -> None:
+        """Forget the quality check of a job: it is back to "not checked yet" (the state right after tracking, before a check)."""
+        await asyncio.to_thread(self._reannotation_repo.delete, job_id)
+        await self._c.cache.delete(self.reannotation_cache_key(job_id))
+
     async def reset_quality_check(self, job_id: str) -> dict[str, Any]:
-        """Clear the reviewer's exclusions and return every issue to pending."""
+        """Clear the reviewer's exclusions and the check itself: the job is back to "quality check required"."""
         dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
 
         # Delete the exclusions file.
@@ -607,16 +617,7 @@ class QualityService:
         self._dataset.publish_dataset(
             job_id, dataset_dir, delete_paths=("review/exclusions.json",)
         )
-
-        # Reset every issue's status to pending.
-        entry = await self.get_reannotation(job_id)
-        if entry is not None:
-            issues = [dict(item) for item in (entry.get("issues") or [])]
-            for item in issues:
-                item["status"] = "pending"
-            summary = entry.get("summary")
-            await self.persist_reannotation(job_id, summary, issues)
-
+        await self.clear_quality(job_id)
         return {"jobId": job_id, "reset": True}
 
 

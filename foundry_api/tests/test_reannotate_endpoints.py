@@ -671,7 +671,36 @@ def test_v1_resetting_clears_every_exclusion_and_returns_issues_to_pending(env):
     assert res.status_code == 200
     exclusions = _exclusions(dataset_dir)
     assert exclusions["ignoredFrames"] == [] and exclusions["notVisible"] == {}
-    assert _status_of(client, "job-reset", frame_id) == "pending"
+    # The check itself is gone: the job is back to "quality check required", not "all frames pending".
+    page = client.get("/api/v1/jobs/job-reset/quality-issues").json()
+    assert page["summary"] is None and page["items"] == []
+
+
+def test_the_quality_check_is_refused_until_tracking_has_finished(env):
+    from foundry_api.models import TrackingJobStatus
+
+    client, container, upload_root, _ = env
+    _seed_completed_job(container, "job-half", upload_root, OBJECTS)
+    import asyncio
+
+    service = container.services["job"]
+    job = asyncio.run(service.get_job("job-half"))
+    job.status = TrackingJobStatus.CANCELLED  # a run stopped halfway leaves a partial dataset behind
+    asyncio.run(service.persist(job))
+    res = client.post("/api/v1/jobs/job-half/quality-checks")
+    assert res.status_code == 409 and res.json()["code"] == "quality.tracking_incomplete"
+
+
+def test_stopping_or_failing_a_run_removes_its_partial_results(env):
+    import asyncio
+
+    client, container, upload_root, _ = env
+    dataset_dir = _seed_completed_job(container, "job-stop", upload_root, OBJECTS)
+    _flag_frame(client, "job-stop", dataset_dir, frame=1)
+    assert client.get("/api/v1/jobs/job-stop/quality-issues").json()["summary"] is not None
+    asyncio.run(container.services["tracking"].reset_results("job-stop"))
+    assert client.get("/api/v1/jobs/job-stop/quality-issues").json()["summary"] is None
+    assert container.blob_client.list_blobs(container.settings.blob.dataset_container, "job-stop/") == []
 
 
 def test_v1_a_later_check_never_deletes_files_and_keeps_the_exclusions(env):

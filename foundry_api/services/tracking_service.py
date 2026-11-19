@@ -183,6 +183,9 @@ class _TrackingRunListener:
     async def on_failed(self, run) -> None:
         await self._service._on_run_failed(run)
 
+    async def on_cancelled(self, run) -> None:
+        await self._service._on_run_cancelled(run)
+
 
 class TrackingService:
     def __init__(self, container: Container) -> None:
@@ -339,6 +342,7 @@ class TrackingService:
         await self._c.cache.delete("dataset:list")
         await self.publish_log(job_id, "Tracking completed successfully.", "success")
         await self._jobs.persist(job)
+        await self._publish_end(job_id, "tracking.completed", "COMPLETED")
         # The check runs on the media worker and can take minutes: follow it in the
         # background so the worker's "complete" request returns at once.
         spawn(self._finish_with_quality_check(job_id, job), name=f"auto-qc-{job_id}")
@@ -360,6 +364,8 @@ class TrackingService:
             live.updated_at = datetime.now(timezone.utc).isoformat()
             await self._jobs.persist(live)
             await self.publish_log(job_id, TRACKING_FAILED, "error", done=True)
+            await self.reset_results(job_id)
+            await self._publish_end(job_id, "tracking.failed", "FAILED")
 
     # -- durable dispatch (plan 03) -----------------------------------------------
 
@@ -370,8 +376,8 @@ class TrackingService:
 
     async def _on_run_progress(self, run) -> None:
         job = self._jobs.get_live(run.job_id)
-        if job is None or job.status == TrackingJobStatus.CANCELLED:
-            return
+        if job is None or job.status == TrackingJobStatus.CANCELLED or run.state.value in ("COMPLETED", "FAILED", "CANCELLED"):
+            return  # a progress tick that arrives after the end must not bring a finished job back to "tracking"
         # The one overall percent for the run (Q27): weighted by stage, so the
         # job row, the live event and every bar agree.
         percent = overall_percent(run.state, run.stage, run.progress)
@@ -400,6 +406,37 @@ class TrackingService:
     async def _on_run_failed(self, run) -> None:
         self._last_progress_persist.pop(run.job_id, None)
         await self._finish_failure(run.job_id)
+
+    async def _on_run_cancelled(self, run) -> None:
+        """A stopped run leaves nothing behind: the job is back to its state before tracking."""
+        self._last_progress_persist.pop(run.job_id, None)
+        await self.reset_results(run.job_id)
+
+    async def reset_results(self, job_id: str) -> None:
+        """Remove everything tracking produced (the dataset, its quality check, the review): back to the state before tracking.
+
+        Used when a run is stopped or fails halfway (a half-built dataset must never be checked or used) and when a finished job is
+        tracked again.
+        """
+        client = self._c.blob_client
+        if client is not None:
+            try:
+                await asyncio.to_thread(client.delete_prefix, self._c.settings.blob.dataset_container, blob_keys.dataset_prefix(job_id))
+            except Exception:  # noqa: BLE001 - a store hiccup must not leave the job half reset: carry on, the next reset retries
+                logger.warning("Could not remove the dataset of job %s", job_id, exc_info=True)
+        await self._quality.clear_quality(job_id)
+        await asyncio.to_thread(self._c.review_repo.delete, job_id)
+        await self._c.cache.delete("dataset:list")
+
+    async def _publish_end(self, job_id: str, event: str, status: str) -> None:
+        """Tell every open page that the run ended (cards drop their badge, the tray drops the entry)."""
+        job = self._jobs.get_live(job_id)
+        if job is None or self._c.events is None:
+            return
+        await self._c.events.publish(job.user_id or None, {
+            "jobId": job_id, "scope": "tracking", "type": "status", "event": event,
+            "data": {"status": status, "percent": 100.0 if status == "COMPLETED" else 0.0},
+        })
 
     async def _cancel_active_run(self, job_id: str) -> None:
         runs = self._c.services.get("runs")
@@ -603,8 +640,11 @@ class TrackingService:
         await self.publish_log(job_id, "Tracking job was manually stopped.", "warning", done=True)
 
         job.status = TrackingJobStatus.CANCELLED
+        job.progress = 0.0
         job.updated_at = datetime.now(timezone.utc).isoformat()
         await self._jobs.persist(job)
+        await self.reset_results(job_id)
+        await self._publish_end(job_id, "tracking.cancelled", "CANCELLED")
 
     async def _delete_log_archives(self, job) -> list[str]:
         """Remove the job's archived log blobs and index rows."""

@@ -29,6 +29,7 @@ PROBLEM_MEDIA_TYPE = "application/problem+json"
 # a phrase in the message (lower case). First match wins, so specific phrases come first.
 # Anything not listed gets ``http.<status>``. docs/api.md lists these.
 CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
+    (409, "tracking has not finished", "quality.tracking_incomplete", "The quality check needs a tracking run that finished."),
     (404, "job not found", "job.not_found", "The job does not exist or is not yours."),
     (404, "run not found", "run.not_found", "The run does not exist or is not yours."),
     (404, "training run", "run.not_found", "The run does not exist or is not yours."),
