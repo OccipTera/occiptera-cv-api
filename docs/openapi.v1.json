@@ -3626,7 +3626,7 @@
     },
     "/api/v1/jobs/{job_id}/exports/{export_id}/download": {
       "get": {
-        "description": "Redirects to a short-lived read-only link for the export's zip.",
+        "description": "Redirects to a short-lived read-only link for the export's zip. A browser link cannot send the bearer token, so a page asks\nwith ``redirect=false`` and opens the returned link itself.",
         "operationId": "exports_download",
         "parameters": [
           {
@@ -3645,6 +3645,18 @@
             "schema": {
               "title": "Export Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "false: answer with the link as JSON instead of redirecting",
+            "in": "query",
+            "name": "redirect",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "false: answer with the link as JSON instead of redirecting",
+              "title": "Redirect",
+              "type": "boolean"
             }
           }
         ],

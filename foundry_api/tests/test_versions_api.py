@@ -305,3 +305,25 @@ def test_output_routes_are_a_404_for_another_users_job(env):
     assert client.post("/api/v1/jobs/job-else/versions/dsv_x/exports", json={"format": "yolo"}).status_code == 404
     assert client.get("/api/v1/jobs/job-else/exports/exp_x/download").status_code == 404
     assert client.get("/api/v1/versions").json() == []
+
+
+def test_a_finished_export_answers_with_a_short_link_as_json_when_asked(env):
+    client, container = env
+    import asyncio
+
+    from foundry_api.dispatch.state_machine import RunState
+    from foundry_api import exports
+
+    version = _ready_version(client)
+    body = client.post(f"/api/v1/jobs/{JOB}/versions/{version['versionId']}/exports", json={"format": "yolo"}).json()
+    export_id = body["outputId"]
+    runs = container.services["runs"]
+    run = asyncio.run(runs.get(JOB, export_id))
+    run.state = RunState.COMPLETED
+    container.run_repo.update_if_match(run.to_entity(), run.etag)
+    container.blob_client.upload_bytes(b"zip", container.settings.blob.training_container, exports.export_zip_key(JOB, export_id))
+
+    link = client.get(f"/api/v1/jobs/{JOB}/exports/{export_id}/download", params={"redirect": "false"})
+    assert link.status_code == 200 and link.json()["url"].endswith(f"{export_id}.zip") and link.headers["cache-control"] == "no-store"
+    listed = client.get(f"/api/v1/jobs/{JOB}/versions/{version['versionId']}/outputs").json()["items"][0]
+    assert listed["state"] == "COMPLETED" and listed["result"]["downloadPath"].endswith(f"/exports/{export_id}/download")

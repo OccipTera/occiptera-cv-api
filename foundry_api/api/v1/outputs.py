@@ -10,8 +10,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import Field
 
 from foundry_api import exports
@@ -210,8 +210,13 @@ async def start_export(
 
 @jobs.get("/exports/{export_id}/download", status_code=302, operation_id="exports_download",
           summary="Download a finished export")
-async def download_export(job_id: str, export_id: str, request: Request, user: User = Depends(get_current_user)):
-    """Redirects to a short-lived read-only link for the export's zip."""
+async def download_export(
+    job_id: str, export_id: str, request: Request,
+    redirect: bool = Query(default=True, description="false: answer with the link as JSON instead of redirecting"),
+    user: User = Depends(get_current_user),
+):
+    """Redirects to a short-lived read-only link for the export's zip. A browser link cannot send the bearer token, so a page asks
+    with ``redirect=false`` and opens the returned link itself."""
     container = request.app.state.container
     try:
         run = await _runs(request).get(job_id, export_id)
@@ -227,6 +232,8 @@ async def download_export(job_id: str, export_id: str, request: Request, user: U
         link = await asyncio.to_thread(container.blob_client.generate_download_sas, bucket, key)
     except BlobStorageError as exc:
         raise HTTPException(status_code=503, detail="Blob storage is unavailable") from exc
+    if not redirect:
+        return JSONResponse({"url": link}, headers={"Cache-Control": "no-store"})
     return RedirectResponse(link, status_code=302)
 
 
