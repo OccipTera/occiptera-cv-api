@@ -80,6 +80,8 @@ TABLE_JOB_OBJECTS = "JobObjects"
 TABLE_JOB_CLASSES = "JobClasses"
 TABLE_JOB_STEPS = "JobSteps"
 TABLE_DATASET_VERSIONS = "DatasetVersions"
+# Named, published datasets (design: docs/design/published-datasets): versions belong to one of these.
+TABLE_DATASETS = "Datasets"
 # Authentication (plan AUTH-USER-MANAGEMENT-PLAN.md §2.5): internal users and
 # the external-identity -> user mapping.
 TABLE_USERS = "Users"
@@ -102,6 +104,7 @@ ALL_TABLES = (
     TABLE_JOB_CLASSES,
     TABLE_JOB_STEPS,
     TABLE_DATASET_VERSIONS,
+    TABLE_DATASETS,
     TABLE_USERS,
     TABLE_USER_IDENTITIES,
     TABLE_LOG_ARCHIVES,
@@ -233,6 +236,7 @@ __all__ = [
     "TABLE_TRAINING_RUNS",
     "TABLE_JOB_TRAINING",
     "TABLE_VIDEOS",
+    "TABLE_DATASETS",
     "TABLE_APP_COUNTERS",
     "TABLE_JOB_OBJECTS",
     "TABLE_JOB_CLASSES",

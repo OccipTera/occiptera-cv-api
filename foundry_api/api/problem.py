@@ -36,6 +36,7 @@ CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
     (404, "re-anchor operation", "reanchor.not_found", "The re-anchor operation is unknown for this job."),
     (404, "folder not found", "dataset.folder_not_found", "That dataset folder does not exist."),
     (404, "file not found", "dataset.file_not_found", "That dataset file does not exist."),
+    (404, "dataset not found", "dataset.not_found", "The dataset does not exist or is not yours."),
     # Re-anchor causes (POST /jobs/{id}/reanchors): each has its own code.
     # Specific phrases first — they also contain "dataset" / "object".
     (404, "tracked dataset", "reanchor.no_dataset", "The job has no tracked dataset to re-anchor from."),
@@ -44,6 +45,7 @@ CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
     (404, "no video", "video.not_found", "The job has no video."),
     (404, "object", "object.not_found", "An object in the request is not part of the job."),
     (404, "issue", "quality.issue_not_found", "A flagged frame in the request does not exist."),
+    (400, "publish to", "version.bad_target", "That dataset cannot be published to."),
     (409, "publishing is blocked", "version.blocked", "Something has to be fixed before this job can be published."),
     (409, "this version is used by", "version.in_use", "A model or another output uses this version."),
     (404, "version not found", "version.not_found", "The version does not exist for this job."),

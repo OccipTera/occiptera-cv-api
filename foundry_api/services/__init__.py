@@ -5,6 +5,7 @@ aggregate) but are distinct methods. Routes never touch repositories or table
 entities directly — only services do.
 """
 
+from foundry_api.services.dataset_record_service import DatasetRecordService
 from foundry_api.services.dataset_service import DatasetService
 from foundry_api.services.job_classes_service import JobClassesService
 from foundry_api.services.job_objects_service import JobObjectsService
@@ -18,6 +19,7 @@ from foundry_api.services.video_service import VideoService
 
 __all__ = [
     "VersionService",
+    "DatasetRecordService",
     "JobService",
     "JobObjectsService",
     "JobClassesService",

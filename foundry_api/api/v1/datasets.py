@@ -173,19 +173,3 @@ async def delete_video(
         raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
     await request.app.state.container.services["job"].upsert_job(job_id, video_file="")
     return Response(status_code=204)
-
-
-# -- all of your datasets ---------------------------------------------------------------
-
-collection = APIRouter(prefix="/api/v1/datasets", tags=["Dataset"])
-
-
-@collection.get("", operation_id="datasets_list", summary="Your datasets (jobs that have tracking output)")
-async def list_datasets(request: Request, user: User = Depends(get_current_user)) -> list[dict[str, Any]]:
-    """One entry per dataset you own, newest first, for choosing a dataset to train on."""
-    try:
-        datasets = await get_dataset_service(request).list_datasets(None)
-    except BlobStorageError as exc:
-        raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
-    owned = await job_ids_for_user(user, request)
-    return [d for d in datasets if d.get("id") in owned]

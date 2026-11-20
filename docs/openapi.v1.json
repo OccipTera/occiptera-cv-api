@@ -549,6 +549,22 @@
         "title": "DatasetFilePage",
         "type": "object"
       },
+      "DatasetList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetView"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DatasetList",
+        "type": "object"
+      },
       "DatasetOutput": {
         "properties": {
           "createdAt": {
@@ -677,6 +693,22 @@
             "title": "Createdat",
             "type": "string"
           },
+          "datasetId": {
+            "default": "",
+            "title": "Datasetid",
+            "type": "string"
+          },
+          "datasetName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasetname"
+          },
           "error": {
             "anyOf": [
               {
@@ -738,6 +770,106 @@
           "state"
         ],
         "title": "DatasetVersion",
+        "type": "object"
+      },
+      "DatasetVersionList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetVersion"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DatasetVersionList",
+        "type": "object"
+      },
+      "DatasetView": {
+        "properties": {
+          "classCounts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Classcounts",
+            "type": "object"
+          },
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "datasetId": {
+            "title": "Datasetid",
+            "type": "string"
+          },
+          "frameCount": {
+            "default": 0,
+            "title": "Framecount",
+            "type": "integer"
+          },
+          "jobDeleted": {
+            "default": false,
+            "title": "Jobdeleted",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "newestVersion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outputsCount": {
+            "default": 0,
+            "title": "Outputscount",
+            "type": "integer"
+          },
+          "sourceJobIds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Sourcejobids",
+            "type": "array"
+          },
+          "sourceVideo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcevideo"
+          },
+          "updatedAt": {
+            "title": "Updatedat",
+            "type": "string"
+          },
+          "versionCount": {
+            "default": 0,
+            "title": "Versioncount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "datasetId",
+          "name",
+          "createdAt",
+          "updatedAt",
+          "sourceJobIds"
+        ],
+        "title": "DatasetView",
         "type": "object"
       },
       "DeleteResult": {
@@ -1183,6 +1315,14 @@
       },
       "LibraryModel": {
         "properties": {
+          "datasetId": {
+            "title": "Datasetid",
+            "type": "string"
+          },
+          "datasetName": {
+            "title": "Datasetname",
+            "type": "string"
+          },
           "finalMetrics": {
             "anyOf": [
               {
@@ -1237,110 +1377,28 @@
             "title": "Startedat"
           },
           "versionId": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Versionid"
+            "title": "Versionid",
+            "type": "string"
           },
           "versionName": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Versionname"
+            "title": "Versionname",
+            "type": "string"
           },
-          "videoFile": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Videofile"
+          "versionNumber": {
+            "title": "Versionnumber",
+            "type": "integer"
           }
         },
         "required": [
           "runId",
-          "jobId"
+          "jobId",
+          "datasetId",
+          "datasetName",
+          "versionId",
+          "versionName",
+          "versionNumber"
         ],
         "title": "LibraryModel",
-        "type": "object"
-      },
-      "LibraryVersion": {
-        "properties": {
-          "classCounts": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Classcounts",
-            "type": "object"
-          },
-          "createdAt": {
-            "title": "Createdat",
-            "type": "string"
-          },
-          "frameCount": {
-            "default": 0,
-            "title": "Framecount",
-            "type": "integer"
-          },
-          "jobId": {
-            "title": "Jobid",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "number": {
-            "title": "Number",
-            "type": "integer"
-          },
-          "outputsCount": {
-            "default": 0,
-            "title": "Outputscount",
-            "type": "integer"
-          },
-          "state": {
-            "title": "State",
-            "type": "string"
-          },
-          "versionId": {
-            "title": "Versionid",
-            "type": "string"
-          },
-          "videoFile": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Videofile"
-          }
-        },
-        "required": [
-          "versionId",
-          "jobId",
-          "number",
-          "name",
-          "createdAt",
-          "state"
-        ],
-        "title": "LibraryVersion",
         "type": "object"
       },
       "LogPage": {
@@ -1435,6 +1493,109 @@
           "status"
         ],
         "title": "Me",
+        "type": "object"
+      },
+      "Model": {
+        "properties": {
+          "datasetId": {
+            "title": "Datasetid",
+            "type": "string"
+          },
+          "datasetName": {
+            "title": "Datasetname",
+            "type": "string"
+          },
+          "finalMetrics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finalmetrics"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "hasWeights": {
+            "default": false,
+            "title": "Hasweights",
+            "type": "boolean"
+          },
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "modelId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelid"
+          },
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "title": "Settings",
+            "type": "object"
+          },
+          "startedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startedat"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "versionId": {
+            "title": "Versionid",
+            "type": "string"
+          },
+          "versionName": {
+            "title": "Versionname",
+            "type": "string"
+          },
+          "versionNumber": {
+            "title": "Versionnumber",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "runId",
+          "jobId",
+          "datasetId",
+          "datasetName",
+          "versionId",
+          "versionName",
+          "versionNumber",
+          "status"
+        ],
+        "title": "Model",
         "type": "object"
       },
       "ObjectIn": {
@@ -1643,6 +1804,39 @@
         "title": "PublishCheck",
         "type": "object"
       },
+      "PublishTarget": {
+        "additionalProperties": false,
+        "description": "Where to publish: the job's own dataset (``dataset``) or a new one (``newDataset``, the name). Neither: the job's dataset,\nor a new one named after the video on the first publish.",
+        "properties": {
+          "dataset": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset"
+          },
+          "newDataset": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newdataset"
+          }
+        },
+        "title": "PublishTarget",
+        "type": "object"
+      },
       "PublishVersion": {
         "additionalProperties": false,
         "properties": {
@@ -1666,6 +1860,9 @@
           },
           "split": {
             "$ref": "#/components/schemas/SplitIn"
+          },
+          "target": {
+            "$ref": "#/components/schemas/PublishTarget"
           }
         },
         "title": "PublishVersion",
@@ -1924,6 +2121,22 @@
           "status"
         ],
         "title": "ReanchorOperation",
+        "type": "object"
+      },
+      "RenameDataset": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "RenameDataset",
         "type": "object"
       },
       "ReviewFrame": {
@@ -2893,28 +3106,519 @@
     },
     "/api/v1/datasets": {
       "get": {
-        "description": "One entry per dataset you own, newest first, for choosing a dataset to train on.",
         "operationId": "datasets_list",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "additionalProperties": true,
-                    "type": "object"
-                  },
-                  "title": "Response Datasets List",
-                  "type": "array"
+                  "$ref": "#/components/schemas/DatasetList"
                 }
               }
             },
             "description": "Successful Response"
           }
         },
-        "summary": "Your datasets (jobs that have tracking output)",
+        "summary": "Your datasets, newest first",
         "tags": [
-          "Dataset"
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}": {
+      "get": {
+        "operationId": "datasets_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get a dataset",
+        "tags": [
+          "Datasets"
+        ]
+      },
+      "patch": {
+        "operationId": "datasets_rename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameDataset"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename a dataset",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/exports/{export_id}/download": {
+      "get": {
+        "description": "The export must belong to one of the dataset's versions; a browser link cannot send the token, so pages use ``redirect=false``.",
+        "operationId": "datasets_downloadExport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "false: answer with the link as JSON instead of redirecting",
+            "in": "query",
+            "name": "redirect",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "false: answer with the link as JSON instead of redirecting",
+              "title": "Redirect",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download a finished export",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions": {
+      "get": {
+        "operationId": "datasets_versions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetVersionList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A dataset's versions, newest first",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}": {
+      "delete": {
+        "operationId": "datasets_deleteVersion",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "A model or export uses this version."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete a version",
+        "tags": [
+          "Datasets"
+        ]
+      },
+      "get": {
+        "operationId": "datasets_version",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetVersion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get one version of a dataset",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/exports": {
+      "post": {
+        "operationId": "datasets_startExport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartExport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export a version as a zip",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/outputs": {
+      "get": {
+        "operationId": "datasets_outputs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OutputList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Everything made from a version, newest first",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/training-runs": {
+      "post": {
+        "operationId": "datasets_startTraining",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartTrainingRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainingRunSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Train a model on a version",
+        "tags": [
+          "Datasets"
         ]
       }
     },
@@ -3053,7 +3757,7 @@
     },
     "/api/v1/jobs/{job_id}": {
       "delete": {
-        "description": "Removes the job, its runs, logs and stored files. ``If-Match`` is\noptional here; when sent it must match.",
+        "description": "Removes the job, its logs and stored files. Its published datasets, models and exports stay (with a copy of the\nsource video) unless ``keepPublished=false``. ``If-Match`` is optional here; when sent it must match.",
         "operationId": "jobs_delete",
         "parameters": [
           {
@@ -3063,6 +3767,18 @@
             "schema": {
               "title": "Job Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Keep the datasets and models published from this job",
+            "in": "query",
+            "name": "keepPublished",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Keep the datasets and models published from this job",
+              "title": "Keeppublished",
+              "type": "boolean"
             }
           },
           {
@@ -5897,7 +6613,7 @@
     },
     "/api/v1/models": {
       "get": {
-        "description": "The Models library: finished training runs across your jobs, each with the version it was trained on.",
+        "description": "The Models library: finished training runs on your datasets' versions, newest first.",
         "operationId": "models_library",
         "responses": {
           "200": {
@@ -5915,9 +6631,51 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Every trained model of your jobs",
+        "summary": "Every trained model of your datasets",
         "tags": [
           "Dataset outputs"
+        ]
+      }
+    },
+    "/api/v1/models/{run_id}": {
+      "get": {
+        "operationId": "models_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Model"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One trained model: what it was trained on and how it scored",
+        "tags": [
+          "Datasets"
         ]
       }
     },
@@ -6143,32 +6901,6 @@
         "summary": "Cancel a training run",
         "tags": [
           "Training runs"
-        ]
-      }
-    },
-    "/api/v1/versions": {
-      "get": {
-        "description": "The Datasets library: the published versions across all your jobs, newest first.",
-        "operationId": "versions_library",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/LibraryVersion"
-                  },
-                  "title": "Response Versions Library",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Every version of your jobs",
-        "tags": [
-          "Dataset outputs"
         ]
       }
     },

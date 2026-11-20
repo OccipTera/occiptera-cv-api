@@ -66,4 +66,35 @@ async def job_ids_for_user(user: User, request: Request) -> set[str]:
     }
 
 
-__all__ = ["ensure_job_owner", "ensure_legacy_access", "job_ids_for_user", "user_owns_job"]
+async def published_job_ids_for_user(user: User, request: Request) -> set[str]:
+    """Job ids that the user's datasets name as sources, including jobs that were deleted with their data kept.
+
+    A training run or export of a kept version still carries its old job id, and nothing else says who owns it.
+    """
+    datasets = request.app.state.container.services.get("datasets")
+    if datasets is None:
+        return set()
+    return {job_id for d in await datasets.list_for_user(user) for job_id in d["sourceJobIds"]}
+
+
+async def ensure_run_owner(user: User, run_id: str, request: Request) -> str:
+    """The training run's job id when the caller owns it (as the job's owner, or as the owner of a dataset that names the job).
+
+    404 otherwise, with the same message for a missing and a foreign run.
+    """
+    job_id = await request.app.state.container.services["training"].get_run_job_id(run_id)
+    if not job_id:
+        raise HTTPException(status_code=404, detail="Training run not found.")
+    if await request.app.state.container.services["job"].get_job(job_id) is not None:
+        await ensure_job_owner(user, job_id, request)
+        return job_id
+    if job_id in await published_job_ids_for_user(user, request):
+        return job_id
+    audit("access.denied", user=user.user_id, job=job_id, found=False)
+    raise HTTPException(status_code=404, detail="Training run not found.")
+
+
+__all__ = [
+    "ensure_job_owner", "ensure_legacy_access", "ensure_run_owner", "job_ids_for_user", "published_job_ids_for_user",
+    "user_owns_job",
+]

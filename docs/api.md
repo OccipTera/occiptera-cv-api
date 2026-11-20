@@ -22,7 +22,6 @@
 
 | Method | Path | What it does | Operation id |
 |---|---|---|---|
-| GET | `/api/v1/datasets` | Your datasets (jobs that have tracking output) | `datasets_list` |
 | GET | `/api/v1/jobs/{job_id}/dataset` | What the job's dataset contains | `dataset_get` |
 | GET | `/api/v1/jobs/{job_id}/dataset/files` | List one folder of the dataset | `dataset_listFiles` |
 | GET | `/api/v1/jobs/{job_id}/dataset/files/content` | Read one small dataset file (image, text, JSON or XML) | `dataset_getFile` |
@@ -35,8 +34,7 @@
 | GET | `/api/v1/jobs/{job_id}/exports/{export_id}/download` | Download a finished export | `exports_download` |
 | POST | `/api/v1/jobs/{job_id}/versions/{version_id}/exports` | Export a version as a zip | `exports_start` |
 | GET | `/api/v1/jobs/{job_id}/versions/{version_id}/outputs` | Everything made from a version, newest first | `outputs_list` |
-| GET | `/api/v1/models` | Every trained model of your jobs | `models_library` |
-| GET | `/api/v1/versions` | Every version of your jobs | `versions_library` |
+| GET | `/api/v1/models` | Every trained model of your datasets | `models_library` |
 
 ## Dataset versions
 
@@ -47,6 +45,22 @@
 | POST | `/api/v1/jobs/{job_id}/versions` | Publish the draft as a new version | `versions_publish` |
 | GET | `/api/v1/jobs/{job_id}/versions/{version_id}` | Get a version | `versions_get` |
 | DELETE | `/api/v1/jobs/{job_id}/versions/{version_id}` | Delete a version | `versions_delete` |
+
+## Datasets
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/datasets` | Your datasets, newest first | `datasets_list` |
+| GET | `/api/v1/datasets/{dataset_id}` | Get a dataset | `datasets_get` |
+| PATCH | `/api/v1/datasets/{dataset_id}` | Rename a dataset | `datasets_rename` |
+| GET | `/api/v1/datasets/{dataset_id}/exports/{export_id}/download` | Download a finished export | `datasets_downloadExport` |
+| GET | `/api/v1/datasets/{dataset_id}/versions` | A dataset's versions, newest first | `datasets_versions` |
+| GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}` | Get one version of a dataset | `datasets_version` |
+| DELETE | `/api/v1/datasets/{dataset_id}/versions/{version_id}` | Delete a version | `datasets_deleteVersion` |
+| POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/exports` | Export a version as a zip | `datasets_startExport` |
+| GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/outputs` | Everything made from a version, newest first | `datasets_outputs` |
+| POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/training-runs` | Train a model on a version | `datasets_startTraining` |
+| GET | `/api/v1/models/{run_id}` | One trained model: what it was trained on and how it scored | `models_get` |
 
 ## Health
 
@@ -164,7 +178,7 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 |---|---|---|
 | `dataset.file_not_found` | 404 | That dataset file does not exist. |
 | `dataset.folder_not_found` | 404 | That dataset folder does not exist. |
-| `dataset.not_found` | 404 | The job has no dataset (yet). |
+| `dataset.not_found` | 404 | The dataset does not exist or is not yours. |
 | `dispatch.unavailable` | 503 | Work queues are not configured. |
 | `file.too_large` | 413 | The file is too large to preview. |
 | `file.unsupported_type` | 415 | That kind of file cannot be previewed. |
@@ -188,6 +202,7 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `run.not_found` | 404 | The run does not exist or is not yours. |
 | `run.queue_failed` | 502 | The run could not be queued. |
 | `storage.unavailable` | 503 | Storage is temporarily unavailable. |
+| `version.bad_target` | 400 | That dataset cannot be published to. |
 | `version.blocked` | 409 | Something has to be fixed before this job can be published. |
 | `version.in_use` | 409 | A model or another output uses this version. |
 | `version.not_found` | 404 | The version does not exist for this job. |

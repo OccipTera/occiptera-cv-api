@@ -274,7 +274,7 @@ def test_the_outputs_of_another_version_are_not_mixed_in(env):
     assert len(client.get(f"/api/v1/jobs/{JOB}/versions/{first['versionId']}/outputs").json()["items"]) == 1
 
 
-def test_the_libraries_list_every_version_and_every_finished_model_of_the_callers_jobs(env):
+def test_the_libraries_list_your_datasets_and_every_finished_model_on_them(env):
     client, container = env
     import asyncio
 
@@ -286,10 +286,10 @@ def test_the_libraries_list_every_version_and_every_finished_model_of_the_caller
     asyncio.run(container.services["training"]._update_run(
         "train-4", status="FAILED", annotationJobId=JOB, versionId=version["versionId"], modelId="yolov8n", startedAt="2026-11-19T11:00:00+00:00",
     ))
-    versions = client.get("/api/v1/versions").json()
-    assert [(v["jobId"], v["name"], v["videoFile"], v["outputsCount"]) for v in versions] == [(JOB, "v1", "clip.mp4", 2)]
+    datasets = client.get("/api/v1/datasets").json()["items"]
+    assert [(d["sourceJobIds"], d["versionCount"], d["outputsCount"], d["sourceVideo"]) for d in datasets] == [([JOB], 1, 2, "clip.mp4")]
     models = client.get("/api/v1/models").json()
-    assert [(m["runId"], m["versionName"], m["videoFile"]) for m in models] == [("train-3", "v1", "clip.mp4")]
+    assert [(m["runId"], m["versionName"], m["datasetName"]) for m in models] == [("train-3", "v1", datasets[0]["name"])]
 
 
 def test_output_routes_are_a_404_for_another_users_job(env):
@@ -304,7 +304,7 @@ def test_output_routes_are_a_404_for_another_users_job(env):
     assert client.get("/api/v1/jobs/job-else/versions/dsv_x/outputs").status_code == 404
     assert client.post("/api/v1/jobs/job-else/versions/dsv_x/exports", json={"format": "yolo"}).status_code == 404
     assert client.get("/api/v1/jobs/job-else/exports/exp_x/download").status_code == 404
-    assert client.get("/api/v1/versions").json() == []
+    assert client.get("/api/v1/datasets").json() == {"items": []}
 
 
 def test_a_finished_export_answers_with_a_short_link_as_json_when_asked(env):
@@ -329,12 +329,12 @@ def test_a_finished_export_answers_with_a_short_link_as_json_when_asked(env):
     assert listed["state"] == "COMPLETED" and listed["result"]["downloadPath"].endswith(f"/exports/{export_id}/download")
 
 
-def test_the_dataset_step_opens_once_a_version_is_published_and_the_workflow_counts_versions(env):
+def test_publishing_ends_the_job_and_the_workflow_counts_versions(env):
     client, _ = env
     url = f"/api/v1/jobs/{JOB}"
     before = client.get(url, params={"include": "workflow"}).json()["workflow"]
-    assert before["steps"]["dataset"] == "locked" and before["versions"] == 0
+    assert "dataset" not in before["steps"] and before["versions"] == 0
     _ready_version(client)
     after = client.get(url, params={"include": "workflow"}).json()["workflow"]
-    assert after["steps"]["dataset"] == "available" and after["versions"] == 1
+    assert after["versions"] == 1 and after["steps"]["publish"] == "done"
     assert after["draftChangedSinceVersion"] is False and after["steps"]["publish"] == "done"

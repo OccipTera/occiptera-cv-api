@@ -923,8 +923,11 @@ class TrackingService:
         await asyncio.to_thread(repo.delete_job, job.job_id)
         return orphaned
 
-    async def delete_job(self, job_id: str) -> list[str]:
-        """Permanently delete a tracking job and all of its data.
+    async def delete_job(self, job_id: str, keep_published: bool = True) -> list[str]:
+        """Permanently delete a tracking job and its data, keeping what was published from it unless told not to.
+
+        With ``keep_published`` (the default) the datasets and versions made from the job stay, with their models and exports and
+        a copy of the source video; without it they go too.
 
         Stops the worker, deletes the job's video
         and dataset blob prefixes, unstages local copies, and drops the job
@@ -943,6 +946,11 @@ class TrackingService:
         if job.status in _ACTIVE_STATUSES and not job.draft:
             # Ask a running worker to stop; it must not keep a GPU for a deleted job.
             await self._cancel_active_run(job_id)
+
+        versions = self._c.services.get("versions")
+        kept: set[str] = set()
+        if keep_published and versions is not None:
+            kept = await versions.keep_published(job_id, job.video_file)
 
         # Delete the job's video and dataset prefixes. Blob delete failures
         # are reported so operators can reconcile orphaned artifacts.
@@ -966,11 +974,15 @@ class TrackingService:
                     exc,
                 )
         # Cascade: the published versions, training runs + model artifacts, and archived log segments.
-        versions = self._c.services.get("versions")
         if versions is not None:
-            await versions.delete_by_job(job_id)
+            if kept:
+                await versions.delete_unkept(job_id, kept)
+            else:
+                await versions.delete_by_job(job_id)
+        if not kept and self._c.services.get("datasets") is not None:
+            await self._c.services["datasets"].forget_job(job_id)
         if training is not None:
-            orphaned.extend(await training.delete_runs_for_job(job_id))
+            orphaned.extend(await training.delete_runs_for_job(job_id, keep_versions=kept))
         orphaned.extend(await self._delete_log_archives(job))
         if self._c.staging is not None:
             self._c.staging.unstage_dataset(job_id)

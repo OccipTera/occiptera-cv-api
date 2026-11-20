@@ -38,6 +38,10 @@ class PublishBlocked(Exception):
         self.blockers = blockers
 
 
+class BadPublishTarget(ValueError):
+    """The dataset a publish names is not one this job can publish to."""
+
+
 class VersionInUse(Exception):
     """A version cannot be deleted while something uses it; ``users`` names what."""
 
@@ -87,6 +91,14 @@ class VersionService:
         versions = [self._view(entities.version_from_entity(row)) for row in rows]
         versions.sort(key=lambda v: v["number"], reverse=True)
         return versions
+
+    async def list_for_dataset(self, dataset: dict[str, Any]) -> list[dict[str, Any]]:
+        """Every version of a dataset (across its source jobs), newest first."""
+        found: list[dict[str, Any]] = []
+        for job_id in dataset["sourceJobIds"]:
+            found += [v for v in await self.list(job_id) if v.get("datasetId") == dataset["datasetId"]]
+        found.sort(key=lambda v: v["number"], reverse=True)
+        return found
 
     async def get(self, job_id: str, version_id: str) -> dict[str, Any] | None:
         row = await asyncio.to_thread(self._repo.get, job_id, version_id)
@@ -140,9 +152,36 @@ class VersionService:
 
     # -- publish ------------------------------------------------------------
 
+    @property
+    def _datasets(self):
+        return self._c.services["datasets"]
+
+    async def resolve_dataset(self, job: Any, target: dict[str, str] | None) -> dict[str, Any]:
+        """The dataset a publish goes to: the job's own (default), a named existing one, or a new one.
+
+        ``target`` is ``None``, ``{"dataset": id}`` or ``{"newDataset": name}``. Only the job's own dataset can be named for now;
+        publishing into another dataset (several videos in one) comes later.
+        """
+        owner = int(job.user_id or 0)
+        own = await self._datasets.for_job(job.job_id, owner)
+        target = target or {}
+        if target.get("newDataset") is not None:
+            name = self._datasets.clean_name(target["newDataset"])
+            if not name:
+                raise BadPublishTarget("Give the dataset a name.")
+            return await self._datasets.create(owner, name, [job.job_id])
+        if target.get("dataset"):
+            if own is None or own["datasetId"] != target["dataset"]:
+                raise BadPublishTarget("That dataset is not available to publish to.")
+            return own
+        if own is not None:
+            return own
+        name = await self._datasets.suggest_name(job.video_file, owner)
+        return await self._datasets.create(owner, name, [job.job_id])
+
     async def publish(
         self, job_id: str, user_id: int, *, name: str | None = None, notes: str = "",
-        val_share: float = 0.2, seed: int | None = None,
+        val_share: float = 0.2, seed: int | None = None, target: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Check the publish rules, record the version as ``publishing`` and build it in the background."""
         job = await self._jobs.get_job(job_id)
@@ -156,7 +195,8 @@ class VersionService:
                 existing = await self.list(job_id)
                 if any(v["state"] == "publishing" for v in existing):
                     raise PublishBlocked([Blocker("publish_running", "A version is still being published.", "publish")])
-                number = max((v["number"] for v in existing), default=0) + 1
+                dataset = await self.resolve_dataset(job, target)
+                number = max((v["number"] for v in await self.list_for_dataset(dataset)), default=0) + 1
                 version_id = f"dsv_{uuid.uuid4().hex[:12]}"
                 used_seed = seed if seed is not None else get_tunables().training_split_seed
                 version = {
@@ -166,6 +206,7 @@ class VersionService:
                     "state": "publishing", "split": {"seed": used_seed, "valShare": val_share},
                     "videoEtag": await self._video_etag(job.video_file),
                     "draftFingerprint": await self.fingerprint(job_id),
+                    "datasetId": dataset["datasetId"],
                 }
                 await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
         except JobBusy as exc:
@@ -182,14 +223,15 @@ class VersionService:
         job = await self._jobs.get_job(job_id)
         if job is None:
             raise KeyError(job_id)
-        existing = await self.list(job_id)
-        number = max((v["number"] for v in existing), default=0) + 1
+        dataset = await self.resolve_dataset(job, None)
+        number = max((v["number"] for v in await self.list_for_dataset(dataset)), default=0) + 1
         seed = get_tunables().training_split_seed
         version = {
             "versionId": f"dsv_{uuid.uuid4().hex[:12]}", "jobId": job_id, "number": number, "name": f"v{number}",
             "notes": "Imported from the dataset this job had before versions existed.", "createdAt": _now().isoformat(),
             "createdBy": job.user_id or 0, "source": source, "state": "publishing", "split": {"seed": seed, "valShare": val_share},
             "videoEtag": await self._video_etag(job.video_file), "draftFingerprint": await self.fingerprint(job_id),
+            "datasetId": dataset["datasetId"],
         }
         await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
         await self._build(job_id, version, job.video_file, val_share, seed)
@@ -259,7 +301,49 @@ class VersionService:
             raise VersionInUse(users)
         await self._discard_files(job_id, version_id)
         await asyncio.to_thread(self._repo.delete, job_id, version_id)
+        if not await self.list(job_id) and await self._jobs.get_job(job_id) is None:
+            # The job is gone and this was its last version: the kept copy of the video is no longer needed.
+            try:
+                await asyncio.to_thread(self._blob.delete_prefix, self._version_container, f"{job_id}/source/")
+            except Exception:  # noqa: BLE001
+                logger.warning("Could not remove the kept video of job %s", job_id, exc_info=True)
         return True
+
+    @staticmethod
+    def source_key(job_id: str, video_file: str) -> str:
+        return f"{job_id}/source/{video_file}"
+
+    async def keep_published(self, job_id: str, video_file: str) -> set[str]:
+        """Prepare a job's deletion so its published data survives. Returns the version ids that are kept.
+
+        Ready versions that belong to a dataset are kept. The source video is copied next to them (training and export read it),
+        and each kept version records the copy and its new ETag.
+        """
+        kept = [v for v in await self.list(job_id) if v.get("datasetId") and v["state"] == "ready"]
+        if not kept:
+            return set()
+        if video_file:
+            video_container = self._c.settings.blob.video_container
+            source = keys.video_key(job_id, video_file)
+            target = self.source_key(job_id, video_file)
+            try:
+                await asyncio.to_thread(self._blob.copy, video_container, source, self._version_container, target)
+                props = await asyncio.to_thread(self._blob.get_properties, self._version_container, target)
+            except Exception:  # noqa: BLE001 - the data is still kept; training will say the video is gone
+                logger.warning("Could not keep the source video of job %s", job_id, exc_info=True)
+                props = None
+            if props is not None:
+                for version in kept:
+                    version = {**version, "videoKey": target, "videoEtag": str(props.get("etag") or "")}
+                    await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
+        return {v["versionId"] for v in kept}
+
+    async def delete_unkept(self, job_id: str, kept: set[str]) -> None:
+        """Remove the job's versions that are not kept (failed, still publishing, or made before datasets), with their files."""
+        for version in await self.list(job_id):
+            if version["versionId"] not in kept:
+                await self._discard_files(job_id, version["versionId"])
+                await asyncio.to_thread(self._repo.delete, job_id, version["versionId"])
 
     async def delete_by_job(self, job_id: str) -> None:
         """Remove every version of a job with its files (job deletion)."""
@@ -270,4 +354,4 @@ class VersionService:
         await asyncio.to_thread(self._repo.delete_by_job, job_id)
 
 
-__all__ = ["VersionService", "PublishBlocked", "VersionInUse", "PublishFacts"]
+__all__ = ["VersionService", "PublishBlocked", "BadPublishTarget", "VersionInUse", "PublishFacts"]

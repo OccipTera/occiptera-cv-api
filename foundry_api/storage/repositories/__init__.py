@@ -6,6 +6,7 @@ All methods are synchronous; services call them via ``asyncio.to_thread``.
 
 from foundry_api.storage.repositories.class_repository import ClassRepository
 from foundry_api.storage.repositories.counter_repository import CounterRepository
+from foundry_api.storage.repositories.dataset_repository import DatasetRepository
 from foundry_api.storage.repositories.job_repository import JobRepository
 from foundry_api.storage.repositories.log_archive_repository import (
     LogArchiveRepository,
@@ -35,6 +36,7 @@ __all__ = [
     "ClassRepository",
     "StepsRepository",
     "DatasetVersionRepository",
+    "DatasetRepository",
     "UserRepository",
     "UserIdentitiesRepository",
     "LogArchiveRepository",

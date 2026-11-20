@@ -1,8 +1,8 @@
-"""Exports, the outputs made from a version, and the app-wide Datasets and Models libraries.
+"""Exports, the outputs made from a version, and the Models library.
 
 An *output* is what a tool leaves behind when it runs on a version: a trained model, an export file, and later reports and
 new versions (design contract section 6). ``GET .../outputs`` lists them under their version; ``POST .../exports`` is the
-first tool that is not training. The libraries list every version and every model across the caller's jobs.
+first tool that is not training. The library lists the models trained on the caller's datasets.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from pydantic import Field
 from foundry_api import exports
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
-from foundry_api.auth.ownership import job_ids_for_user
 from foundry_api.blob import keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.tunables import get_tunables
@@ -62,25 +61,14 @@ class OutputList(CamelModel):
     items: list[DatasetOutput]
 
 
-class LibraryVersion(CamelModel):
-    version_id: str
-    job_id: str
-    video_file: str | None = None
-    number: int
-    name: str
-    created_at: str
-    state: str
-    frame_count: int = 0
-    class_counts: dict[str, int] = Field(default_factory=dict)
-    outputs_count: int = 0
-
-
 class LibraryModel(CamelModel):
     run_id: str
     job_id: str
-    video_file: str | None = None
-    version_id: str | None = None
-    version_name: str | None = None
+    dataset_id: str
+    dataset_name: str
+    version_id: str
+    version_name: str
+    version_number: int
     model_id: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
@@ -146,24 +134,22 @@ async def list_outputs(job_id: str, version_id: str, request: Request, user: Use
     return {"items": await _outputs(request, job_id, version_id)}
 
 
-@jobs.post("/versions/{version_id}/exports", status_code=202, response_model=DatasetOutput, operation_id="exports_start",
-           summary="Export a version as a zip")
-async def start_export(
-    job_id: str, version_id: str, body: StartExport, request: Request, response: Response,
-    user: User = Depends(get_current_user),
-    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-):
-    """Queues an export of the version in the chosen format. With an ``Idempotency-Key`` a retry returns the export it started."""
+async def start_export_core(
+    request: Request, response: Response, user: User, job_id: str, version: dict[str, Any], body: StartExport,
+    idempotency_key: str | None,
+) -> dict[str, Any]:
+    """Queue an export of a ready version. Shared by the job-addressed and dataset-addressed routes.
+
+    The job may be gone (a deleted job whose published data was kept): the version then names its own copy of the video.
+    """
     container = request.app.state.container
-    versions = get_version_service(request)
-    version = await versions.get(job_id, version_id)
-    if version is None:
-        raise HTTPException(status_code=404, detail="Version not found.")
+    version_id = version["versionId"]
     if version["state"] != "ready":
         raise HTTPException(status_code=409, detail="That version is not ready yet.")
     job = await get_job_service(request).get_job(job_id)
-    if job is None:
+    if job is None and not version.get("videoKey"):
         raise HTTPException(status_code=404, detail="Job not found.")
+    owner_id = int(job.user_id or 0) if job is not None else user.user_id
 
     key = validate_key(idempotency_key)
     blob = container.blob_client
@@ -173,13 +159,17 @@ async def start_export(
     async def start() -> str:
         export_id = exports.new_export_id()
         training_container = container.settings.blob.training_container
+        if version.get("videoKey"):
+            video_container, video_key = container.settings.blob.dataset_version_container, version["videoKey"]
+        else:
+            video_container, video_key = container.settings.blob.video_container, keys.video_key(job_id, job.video_file)
         payload = {
             "job_id": job_id, "export_id": export_id, "format": body.format, "include_frames": body.include_frames,
-            "tenant_id": str(job.user_id) if job.user_id else None,
+            "tenant_id": str(owner_id) if owner_id else None,
             "version_id": version_id, "version_container": container.settings.blob.dataset_version_container,
             "version_prefix": keys.version_prefix(job_id, version_id),
             "artifact_container": training_container, "artifact_key": exports.export_zip_key(job_id, export_id),
-            "video_key": keys.video_key(job_id, job.video_file), "video_container": container.settings.blob.video_container,
+            "video_key": video_key, "video_container": video_container,
             "video_etag": version.get("videoEtag") or None,
         }
         try:
@@ -201,22 +191,30 @@ async def start_export(
         async with store.lock(user.user_id, key):
             export_id = await store.lookup(user.user_id, key, fp) or await start()
             await store.remember(user.user_id, key, fp, export_id)
-    response.headers["Location"] = f"/api/v1/jobs/{job_id}/exports/{export_id}/download"
     for output in await _outputs(request, job_id, version_id):
         if output["outputId"] == export_id:
             return output
     raise HTTPException(status_code=404, detail="Export not found.")
 
 
-@jobs.get("/exports/{export_id}/download", status_code=302, operation_id="exports_download",
-          summary="Download a finished export")
-async def download_export(
-    job_id: str, export_id: str, request: Request,
-    redirect: bool = Query(default=True, description="false: answer with the link as JSON instead of redirecting"),
+@jobs.post("/versions/{version_id}/exports", status_code=202, response_model=DatasetOutput, operation_id="exports_start",
+           summary="Export a version as a zip")
+async def start_export(
+    job_id: str, version_id: str, body: StartExport, request: Request, response: Response,
     user: User = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    """Redirects to a short-lived read-only link for the export's zip. A browser link cannot send the bearer token, so a page asks
-    with ``redirect=false`` and opens the returned link itself."""
+    """Queues an export of the version in the chosen format. With an ``Idempotency-Key`` a retry returns the export it started."""
+    version = await get_version_service(request).get(job_id, version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Version not found.")
+    output = await start_export_core(request, response, user, job_id, version, body, idempotency_key)
+    response.headers["Location"] = f"/api/v1/jobs/{job_id}/exports/{output['outputId']}/download"
+    return output
+
+
+async def export_download(request: Request, job_id: str, export_id: str, redirect: bool):
+    """A short-lived link to a finished export's zip (as JSON, or as a redirect)."""
     container = request.app.state.container
     try:
         run = await _runs(request).get(job_id, export_id)
@@ -237,54 +235,52 @@ async def download_export(
     return RedirectResponse(link, status_code=302)
 
 
-@router.get("/api/v1/versions", response_model=list[LibraryVersion], operation_id="versions_library",
-            summary="Every version of your jobs")
-async def library_versions(request: Request, user: User = Depends(get_current_user)):
-    """The Datasets library: the published versions across all your jobs, newest first."""
+@jobs.get("/exports/{export_id}/download", status_code=302, operation_id="exports_download",
+          summary="Download a finished export")
+async def download_export(
+    job_id: str, export_id: str, request: Request,
+    redirect: bool = Query(default=True, description="false: answer with the link as JSON instead of redirecting"),
+    user: User = Depends(get_current_user),
+):
+    """Redirects to a short-lived read-only link for the export's zip. A browser link cannot send the bearer token, so a page asks
+    with ``redirect=false`` and opens the returned link itself."""
+    return await export_download(request, job_id, export_id, redirect)
+
+
+async def version_index(request: Request, user: User) -> dict[str, dict[str, Any]]:
+    """Every version of the caller's datasets, by version id: ``{"dataset": record, "version": row}``."""
+    datasets = request.app.state.container.services["datasets"]
     versions = get_version_service(request)
-    job_service = get_job_service(request)
-    items: list[dict[str, Any]] = []
-    for job_id in sorted(await job_ids_for_user(user, request)):
-        job = await job_service.get_job(job_id)
-        listed = await versions.list(job_id)
-        if not listed:
-            continue
-        counts: dict[str, int] = {}
-        for output in await _outputs(request, job_id, None):
-            counts[output["versionId"]] = counts.get(output["versionId"], 0) + 1
-        for v in listed:
-            items.append({**v, "videoFile": job.video_file if job else None, "outputsCount": counts.get(v["versionId"], 0)})
-    items.sort(key=lambda v: v["createdAt"], reverse=True)
-    return items
+    index: dict[str, dict[str, Any]] = {}
+    for dataset in await datasets.list_for_user(user):
+        for version in await versions.list_for_dataset(dataset):
+            index[version["versionId"]] = {"dataset": dataset, "version": version}
+    return index
 
 
 @router.get("/api/v1/models", response_model=list[LibraryModel], operation_id="models_library",
-            summary="Every trained model of your jobs")
+            summary="Every trained model of your datasets")
 async def library_models(request: Request, user: User = Depends(get_current_user)):
-    """The Models library: finished training runs across your jobs, each with the version it was trained on."""
-    owned = await job_ids_for_user(user, request)
-    versions = get_version_service(request)
-    job_service = get_job_service(request)
-    names: dict[tuple[str, str], str] = {}
-    files: dict[str, str | None] = {}
+    """The Models library: finished training runs on your datasets' versions, newest first."""
+    index = await version_index(request, user)
     models: list[dict[str, Any]] = []
-    for run in await get_training_service(request).list_runs(job_ids=owned):
-        if run["status"] != "COMPLETED" or not run.get("modelPath"):
+    for run in await get_training_service(request).list_runs():
+        found = index.get(run.get("versionId") or "")
+        if found is None or run["status"] != "COMPLETED" or not run.get("modelPath"):
             continue
-        job_id = str(run["jobId"])
-        if job_id not in files:
-            job = await job_service.get_job(job_id)
-            files[job_id] = job.video_file if job else None
-            for v in await versions.list(job_id):
-                names[(job_id, v["versionId"])] = v["name"]
         metrics = await get_training_service(request).get_run_metrics(run["runId"])
-        models.append({
-            "runId": run["runId"], "jobId": job_id, "videoFile": files[job_id], "versionId": run.get("versionId"),
-            "versionName": names.get((job_id, run.get("versionId") or "")), "modelId": run.get("modelId"),
-            "startedAt": run.get("startedAt"), "finishedAt": run.get("finishedAt"),
-            "finalMetrics": (metrics or {}).get("finalMetrics"),
-        })
+        models.append(_model_row(run, found, (metrics or {}).get("finalMetrics")))
     return models
+
+
+def _model_row(run: dict[str, Any], found: dict[str, Any], final_metrics: Any) -> dict[str, Any]:
+    dataset, version = found["dataset"], found["version"]
+    return {
+        "runId": run["runId"], "jobId": str(run["jobId"]), "datasetId": dataset["datasetId"], "datasetName": dataset["name"],
+        "versionId": version["versionId"], "versionName": version["name"], "versionNumber": version["number"],
+        "modelId": run.get("modelId"), "startedAt": run.get("startedAt"), "finishedAt": run.get("finishedAt"),
+        "finalMetrics": final_metrics,
+    }
 
 
 router.include_router(jobs)

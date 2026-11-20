@@ -545,17 +545,18 @@ class DeleteResult(CamelModel):
 async def delete_job(
     job_id: str, request: Request,
     if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    keep_published: Annotated[bool, Query(alias="keepPublished", description="Keep the datasets and models published from this job")] = True,
     job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> DeleteResult:
-    """Removes the job, its runs, logs and stored files. ``If-Match`` is
-    optional here; when sent it must match."""
+    """Removes the job, its logs and stored files. Its published datasets, models and exports stay (with a copy of the
+    source video) unless ``keepPublished=false``. ``If-Match`` is optional here; when sent it must match."""
     if if_match is not None and not _etag_matches(
         if_match, job_etag(job, await get_job_service(request).get_dataset_path(job_id))
     ):
         raise HTTPException(status_code=412, detail="The job changed. Reload it and try again.")
     try:
-        orphaned = await get_tracking_service(request).delete_job(job_id)
+        orphaned = await get_tracking_service(request).delete_job(job_id, keep_published)
     except KeyError:
         raise HTTPException(status_code=404, detail="Job not found.")
     except RuntimeError as exc:

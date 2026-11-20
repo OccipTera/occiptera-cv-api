@@ -7,10 +7,10 @@ records the version as ``publishing`` and builds it in the background (``202``);
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
-from pydantic import Field
+from pydantic import Field, StringConstraints
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
@@ -18,7 +18,7 @@ from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import get_current_user, get_version_service
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from foundry_api.models import User
-from foundry_api.services.version_service import PublishBlocked, VersionInUse
+from foundry_api.services.version_service import BadPublishTarget, PublishBlocked, VersionInUse
 
 router = APIRouter(prefix="/api/v1/jobs/{job_id}", tags=["Dataset versions"], dependencies=[Depends(require_job_access)])
 
@@ -28,7 +28,16 @@ class SplitIn(StrictRequest):
     seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
 
 
+class PublishTarget(StrictRequest):
+    """Where to publish: the job's own dataset (``dataset``) or a new one (``newDataset``, the name). Neither: the job's dataset,
+    or a new one named after the video on the first publish."""
+
+    dataset: str | None = Field(default=None, max_length=64)
+    new_dataset: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = None
+
+
 class PublishVersion(StrictRequest):
+    target: PublishTarget = Field(default_factory=PublishTarget)
     name: str | None = Field(default=None, max_length=80)
     notes: str = Field(default="", max_length=2000)
     split: SplitIn = Field(default_factory=SplitIn)
@@ -48,6 +57,9 @@ class PublishCheck(CamelModel):
 class DatasetVersion(CamelModel):
     version_id: str
     job_id: str
+    # The dataset this version belongs to; empty only for a version made before datasets existed and not migrated yet.
+    dataset_id: str = ""
+    dataset_name: str | None = None
     number: int
     name: str
     notes: str = ""
@@ -68,6 +80,12 @@ class VersionList(CamelModel):
 
 def _view(version: dict[str, Any]) -> dict[str, Any]:
     return {**version, "error": version.get("error") or None}
+
+
+async def _named(request: Request, version: dict[str, Any]) -> dict[str, Any]:
+    """Add the dataset's name to a version view."""
+    dataset = await request.app.state.container.services["datasets"].get(version.get("datasetId") or "")
+    return {**version, "datasetName": dataset["name"] if dataset else None}
 
 
 @router.get("/publish-check", response_model=PublishCheck, operation_id="versions_publishCheck",
@@ -92,14 +110,18 @@ async def publish_version(
     blob = request.app.state.container.blob_client
     store = IdempotencyStore(blob, get_tunables().job_requests_container) if (key and blob) else None
     fp = fingerprint({"jobId": job_id, **body.model_dump()})
+    target = {k: v for k, v in (("dataset", body.target.dataset), ("newDataset", body.target.new_dataset)) if v is not None}
 
     async def start() -> dict[str, Any]:
         try:
             return await service.publish(
                 job_id, user.user_id, name=body.name, notes=body.notes, val_share=body.split.val, seed=body.split.seed,
+                target=target,
             )
         except PublishBlocked as exc:
             raise HTTPException(status_code=409, detail="Publishing is blocked. " + " ".join(b.message for b in exc.blockers)) from exc
+        except BadPublishTarget as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Job not found.") from exc
 
@@ -114,7 +136,7 @@ async def publish_version(
                 version = await start()
                 await store.remember(user.user_id, key, fp, version["versionId"])
     response.headers["Location"] = f"/api/v1/jobs/{job_id}/versions/{version['versionId']}"
-    return _view(version)
+    return await _named(request, _view(version))
 
 
 @router.get("/versions", response_model=VersionList, operation_id="versions_list",
@@ -122,7 +144,7 @@ async def publish_version(
 async def list_versions(job_id: str, request: Request, user: User = Depends(get_current_user)):
     service = get_version_service(request)
     return {
-        "items": [_view(v) for v in await service.list(job_id)],
+        "items": [await _named(request, _view(v)) for v in await service.list(job_id)],
         "draftChangedSince": await service.draft_changed_since(job_id),
     }
 
@@ -132,7 +154,7 @@ async def get_version(job_id: str, version_id: str, request: Request, user: User
     version = await get_version_service(request).get(job_id, version_id)
     if version is None:
         raise HTTPException(status_code=404, detail="Version not found.")
-    return _view(version)
+    return await _named(request, _view(version))
 
 
 @router.delete("/versions/{version_id}", status_code=204, operation_id="versions_delete", summary="Delete a version",

@@ -1,8 +1,9 @@
 """Which workflow steps are done, open or locked, worked out from the job's own state.
 
 Nothing is stored for this: the answer is derived on every read from what exists (the video, each object's
-tracking state, the quality check, the published versions). The steps are the five in the design contract
-(``docs/design/core-flow/README.md`` section 3): Annotate, Track, Review, Publish, Dataset.
+tracking state, the quality check, the published versions). A job has four steps: Annotate, Track, Review, Publish
+(``docs/design/published-datasets/README.md``). Publishing ends the job; what can be done with the data afterwards is
+reached from the Datasets and Models pages.
 
 Pure functions, no I/O, so every rule is unit-tested without a database.
 """
@@ -14,12 +15,11 @@ from typing import Any
 
 from foundry_api.draft_state import PublishFacts, TrackState, parse_state, publish_blockers
 
-STEPS = ("annotate", "track", "review", "publish", "dataset")
+STEPS = ("annotate", "track", "review", "publish")
 
 DONE, OPEN, RUNNING, LOCKED, FAILED, ATTENTION = "done", "available", "running", "locked", "failed", "attention"
 
 _ACTIVE_JOB = {"QUEUED", "INITIALIZING", "PROMPTING", "TRACKING", "QUALITY_CHECK", "EXPORTING"}
-_ACTIVE_RUN = {"PREPARING", "TRAINING", "CANCELLING"}
 
 
 @dataclass(frozen=True)
@@ -34,7 +34,7 @@ class WorkflowFacts:
     flagged_pending: int                # flagged frames the reviewer has not dealt with
     version_count: int = 0
     draft_changed_since_version: bool = False
-    training_statuses: tuple[str, ...] = ()  # statuses of the job's training runs
+    training_statuses: tuple[str, ...] = ()  # kept so callers need not change; a job's step state no longer depends on training
 
 
 def derive_workflow(f: WorkflowFacts) -> dict[str, Any]:
@@ -77,18 +77,9 @@ def derive_workflow(f: WorkflowFacts) -> dict[str, Any]:
     else:
         steps["publish"] = OPEN
 
-    if f.version_count == 0:
-        steps["dataset"] = LOCKED
-    elif any(str(s).upper() in _ACTIVE_RUN for s in f.training_statuses):
-        steps["dataset"] = RUNNING
-    else:
-        steps["dataset"] = OPEN
-
-    # Aliases for the pages written before the redesign; the web app stops reading them with the new step strip.
+    # Aliases for pages written before the redesign (the old Fix and Train steps).
     steps["fix"] = steps["review"]
-    steps["train"] = OPEN if (tracked > 0 and to_track == 0 and f.flagged_pending == 0 and not run_active) else (
-        steps["dataset"] if steps["dataset"] != LOCKED else LOCKED
-    )
+    steps["train"] = steps["publish"]
 
     order = STEPS
     unlocked = [name for name in order if steps[name] != LOCKED]

@@ -357,9 +357,9 @@ app.include_router(v1_me_router)
 from foundry_api.api.v1.datasets import router as v1_datasets_router  # noqa: E402
 
 app.include_router(v1_datasets_router)
-from foundry_api.api.v1.datasets import collection as v1_datasets_collection  # noqa: E402
+from foundry_api.api.v1.published import router as v1_published_router  # noqa: E402
 
-app.include_router(v1_datasets_collection)
+app.include_router(v1_published_router)
 
 
 if __name__ == "__main__":

@@ -315,7 +315,7 @@ class TrainingService:
 
     async def start_training(
         self, job_id: str, model_id: str, epochs: int, batch_size: int, image_size: int,
-        version_id: str | None = None,
+        version_id: str | None = None, owner_user_id: int | None = None,
     ) -> str:
         """Record the run and queue it. It trains on a published version: the one named, or the newest ready one.
 
@@ -325,8 +325,6 @@ class TrainingService:
         if model_id not in ALLOWED_MODELS:
             raise ValueError(f"modelId must be one of {', '.join(ALLOWED_MODELS)}")
         job = await self._jobs.get_job(job_id)
-        if job is None:
-            raise KeyError("job")
         versions = self._c.services["versions"]
         if version_id is None:
             ready = [v for v in await versions.list(job_id) if v["state"] == "ready"]
@@ -340,11 +338,14 @@ class TrainingService:
             if version["state"] != "ready":
                 raise ValueError("That version is not ready yet.")
         version_id = version["versionId"]
+        if job is None and not version.get("videoKey"):
+            raise KeyError("job")
+        user_id = (job.user_id if job is not None else owner_user_id) or 0
         runs = self._c.services.get("runs")
         if runs is None:
             raise RuntimeError("Work dispatch is not configured")
         try:
-            source_video = await self._source_video_ref(job_id, job)
+            source_video = await self._source_video_ref(job_id, job, version)
         except RuntimeError as exc:
             raise ValueError(str(exc)) from exc
 
@@ -363,10 +364,10 @@ class TrainingService:
         await self.publish_log(run_id, f"Queued DETECT training run with base model '{model_id}' "
                                        f"({epochs} epochs, batch {batch_size}).")
         await runs.start_run(
-            job_id, JobKind.TRAINING_RUN, job.user_id or 0,
+            job_id, JobKind.TRAINING_RUN, user_id,
             {
                 "run_id": run_id,
-                "tenant_id": str(job.user_id) if job.user_id else None,
+                "tenant_id": str(user_id) if user_id else None,
                 "dataset_job_id": job_id,
                 "version_id": version_id,
                 "version_container": self._c.settings.blob.dataset_version_container,
@@ -498,15 +499,16 @@ class TrainingService:
             for run in self._runs.values()
         )
 
-    async def delete_runs_for_job(self, job_id: str) -> list[str]:
+    async def delete_runs_for_job(self, job_id: str, keep_versions: set[str] | None = None) -> list[str]:
         """Delete every (finished) training run of a job: table rows, model
-        artifacts in Blob and local export dirs. Returns blob prefixes that
-        could not be deleted."""
+        artifacts in Blob and local export dirs. Runs trained on a version in ``keep_versions`` stay.
+        Returns blob prefixes that could not be deleted."""
         await self._ensure_loaded()
         orphaned: list[str] = []
         container = self._c.settings.blob.training_container
         for run_id in [
-            rid for rid, run in self._runs.items() if run.get("annotationJobId") == job_id
+            rid for rid, run in self._runs.items()
+            if run.get("annotationJobId") == job_id and run.get("versionId") not in (keep_versions or set())
         ]:
             if self._c.blob_client is not None:
                 try:
@@ -520,13 +522,19 @@ class TrainingService:
             self._runs.pop(run_id, None)
         return orphaned
 
-    async def _source_video_ref(self, job_id: str, job) -> dict[str, Any]:
+    async def _source_video_ref(self, job_id: str, job, version: dict[str, Any] | None = None) -> dict[str, Any]:
         """Where the training worker finds the job's source video, and which version.
 
         The version (ETag) is the one the media check validated; the worker
-        refuses to train on a file that changed since.
+        refuses to train on a file that changed since. A version whose job was deleted keeps its own copy of the video.
         """
         blob = self._c.blob_client
+        kept = (version or {}).get("videoKey")
+        if kept and blob is not None:
+            container = self._c.settings.blob.dataset_version_container
+            props = await asyncio.to_thread(blob.get_properties, container, kept)
+            if props is not None:
+                return {"container": container, "key": kept, "etag": props["etag"]}
         if job is None or not job.video_file or blob is None:
             raise RuntimeError(
                 f"The source video for job {job_id} is no longer available. "

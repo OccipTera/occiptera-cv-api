@@ -265,6 +265,8 @@ def version_to_entity(job_id: str, version: dict[str, Any]) -> dict[str, Any]:
         "splitJson": _encode(version.get("split") or {}),
         "videoEtag": str(version.get("videoEtag", "") or ""),
         "draftFingerprint": str(version.get("draftFingerprint", "") or ""),
+        "datasetId": str(version.get("datasetId", "") or ""),
+        "videoKey": str(version.get("videoKey", "") or ""),
     }
 
 
@@ -285,6 +287,36 @@ def version_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
         "split": _decode(entity.get("splitJson"), {}) or {},
         "videoEtag": str(entity.get("videoEtag", "") or ""),
         "draftFingerprint": str(entity.get("draftFingerprint", "") or ""),
+        "datasetId": str(entity.get("datasetId", "") or ""),
+        "videoKey": str(entity.get("videoKey", "") or ""),
+    }
+
+
+# ---------------------------------------------------------------------------
+# datasets  (PartitionKey="datasets", RowKey=dataset id)
+# ---------------------------------------------------------------------------
+
+def dataset_to_entity(dataset: dict[str, Any]) -> dict[str, Any]:
+    """Serialize a named dataset record to a ``Datasets`` row."""
+    return {
+        "PartitionKey": "datasets",
+        "RowKey": str(dataset["datasetId"]),
+        "ownerUserId": int(dataset.get("ownerUserId", 0) or 0),
+        "name": str(dataset.get("name", "")),
+        "createdAt": str(dataset.get("createdAt", _now_iso())),
+        "updatedAt": str(dataset.get("updatedAt", dataset.get("createdAt", _now_iso()))),
+        "sourceJobIdsJson": _encode(list(dataset.get("sourceJobIds") or [])),
+    }
+
+
+def dataset_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "datasetId": str(entity.get("RowKey", "")),
+        "ownerUserId": int(entity.get("ownerUserId", 0) or 0),
+        "name": str(entity.get("name", "") or ""),
+        "createdAt": str(entity.get("createdAt", "") or ""),
+        "updatedAt": str(entity.get("updatedAt", "") or ""),
+        "sourceJobIds": [str(j) for j in (_decode(entity.get("sourceJobIdsJson"), []) or [])],
     }
 
 

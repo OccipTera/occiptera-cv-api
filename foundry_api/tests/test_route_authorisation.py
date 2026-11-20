@@ -75,3 +75,14 @@ def test_the_app_serves_only_versioned_internal_and_health_routes():
          and not route.path.startswith(allowed) and route.path not in docs}
     )
     assert stray == [], f"routes outside /api/v1, /internal/v1 and /health: {stray}"
+
+
+def test_every_dataset_route_checks_that_the_caller_owns_the_dataset():
+    from foundry_api.auth.access import require_dataset_access
+
+    missing = [
+        f"{sorted(r.methods or [])} {r.path}"
+        for r in _v1_routes()
+        if "{dataset_id}" in r.path and require_dataset_access not in _calls(r.dependant)
+    ]
+    assert not missing, "dataset routes without require_dataset_access:\n" + "\n".join(missing)

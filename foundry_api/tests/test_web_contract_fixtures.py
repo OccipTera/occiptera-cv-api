@@ -288,7 +288,7 @@ def test_training_runs(api, fake_container, monkeypatch):
         "modelPath": None, "error": None, "startedAt": "2026-11-14T00:00:00+00:00", "finishedAt": None,
     }}
 
-    async def start(self, job_id, model_id, epochs, batch_size, image_size, version_id=None):
+    async def start(self, job_id, model_id, epochs, batch_size, image_size, version_id=None, owner_user_id=None):
         return "run-1"
 
     async def list_runs(self, job_ids=None):

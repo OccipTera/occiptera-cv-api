@@ -21,8 +21,9 @@ def steps(**over):
 
 def test_a_new_draft_has_only_annotate_open():
     out = derive_workflow(facts(has_video=False, object_states=(), job_status="QUEUED", is_draft=True, quality_checked=False))
-    five = {k: out["steps"][k] for k in ("annotate", "track", "review", "publish", "dataset")}
-    assert five == {"annotate": "available", "track": "locked", "review": "locked", "publish": "locked", "dataset": "locked"}
+    four = {k: out["steps"][k] for k in ("annotate", "track", "review", "publish")}
+    assert four == {"annotate": "available", "track": "locked", "review": "locked", "publish": "locked"}
+    assert "dataset" not in out["steps"]
     assert out["completedSteps"] == [] and out["unlockedUpTo"] == "annotate" and out["next"] == "annotate"
 
 
@@ -95,17 +96,16 @@ def test_publishing_is_done_only_while_the_draft_matches_the_newest_version():
     assert out["versions"] == 2 and out["draftChangedSinceVersion"] is True
 
 
-def test_the_dataset_step_opens_with_the_first_version_and_shows_running_work():
-    assert steps()["dataset"] == "locked"
-    assert steps(version_count=1)["dataset"] == "available"
-    assert steps(version_count=1, training_statuses=("PREPARING",))["dataset"] == "running"
-    assert steps(version_count=1, training_statuses=("FAILED", "COMPLETED"))["dataset"] == "available"
+def test_a_job_has_four_steps_and_training_does_not_change_them():
+    base = steps(version_count=1)
+    assert tuple(base) [:4] == ("annotate", "track", "review", "publish")
+    assert steps(version_count=1, training_statuses=("PREPARING",)) == base
 
 
 def test_a_fully_finished_job_has_everything_done_or_open():
     out = derive_workflow(facts(version_count=1))
     assert out["completedSteps"] == ["annotate", "track", "review", "publish"]
-    assert out["unlockedUpTo"] == "dataset" and out["next"] == "dataset"
+    assert out["unlockedUpTo"] == "publish" and out["next"] is None
 
 
 def test_a_stale_object_marks_tracking_out_of_date_but_locks_nothing():
