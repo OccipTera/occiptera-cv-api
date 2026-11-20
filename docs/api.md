@@ -28,6 +28,16 @@
 | GET | `/api/v1/jobs/{job_id}/dataset/files/content` | Read one small dataset file (image, text, JSON or XML) | `dataset_getFile` |
 | DELETE | `/api/v1/jobs/{job_id}/video` | Remove the job's video | `video_delete` |
 
+## Dataset versions
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/jobs/{job_id}/publish-check` | What stops this job's dataset from being published | `versions_publishCheck` |
+| GET | `/api/v1/jobs/{job_id}/versions` | List a job's versions, newest first | `versions_list` |
+| POST | `/api/v1/jobs/{job_id}/versions` | Publish the draft as a new version | `versions_publish` |
+| GET | `/api/v1/jobs/{job_id}/versions/{version_id}` | Get a version | `versions_get` |
+| DELETE | `/api/v1/jobs/{job_id}/versions/{version_id}` | Delete a version | `versions_delete` |
+
 ## Health
 
 | Method | Path | What it does | Operation id |
@@ -168,4 +178,7 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `run.not_found` | 404 | The run does not exist or is not yours. |
 | `run.queue_failed` | 502 | The run could not be queued. |
 | `storage.unavailable` | 503 | Storage is temporarily unavailable. |
+| `version.blocked` | 409 | Something has to be fixed before this job can be published. |
+| `version.in_use` | 409 | A model or another output uses this version. |
+| `version.not_found` | 404 | The version does not exist for this job. |
 | `video.not_found` | 404 | The job has no video. |

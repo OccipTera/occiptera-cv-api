@@ -278,6 +278,29 @@
         "title": "AuthConfig",
         "type": "object"
       },
+      "BlockerView": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "step"
+        ],
+        "title": "BlockerView",
+        "type": "object"
+      },
       "BoxIn": {
         "additionalProperties": false,
         "properties": {
@@ -532,6 +555,82 @@
           "entries"
         ],
         "title": "DatasetSummary",
+        "type": "object"
+      },
+      "DatasetVersion": {
+        "properties": {
+          "classCounts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Classcounts",
+            "type": "object"
+          },
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "frameCount": {
+            "default": 0,
+            "title": "Framecount",
+            "type": "integer"
+          },
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "title": "Notes",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "source": {
+            "default": "draft",
+            "title": "Source",
+            "type": "string"
+          },
+          "split": {
+            "additionalProperties": true,
+            "title": "Split",
+            "type": "object"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "versionId": {
+            "title": "Versionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "versionId",
+          "jobId",
+          "number",
+          "name",
+          "createdAt",
+          "state"
+        ],
+        "title": "DatasetVersion",
         "type": "object"
       },
       "DeleteResult": {
@@ -1199,6 +1298,55 @@
         "title": "Preferences",
         "type": "object"
       },
+      "PublishCheck": {
+        "properties": {
+          "blockers": {
+            "items": {
+              "$ref": "#/components/schemas/BlockerView"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ready",
+          "blockers"
+        ],
+        "title": "PublishCheck",
+        "type": "object"
+      },
+      "PublishVersion": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "notes": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Notes",
+            "type": "string"
+          },
+          "split": {
+            "$ref": "#/components/schemas/SplitIn"
+          }
+        },
+        "title": "PublishVersion",
+        "type": "object"
+      },
       "QualityCheckRun": {
         "properties": {
           "error": {
@@ -1544,6 +1692,33 @@
           "frames"
         ],
         "title": "SaveOverrides",
+        "type": "object"
+      },
+      "SplitIn": {
+        "additionalProperties": false,
+        "properties": {
+          "seed": {
+            "anyOf": [
+              {
+                "maximum": 2147483647.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
+          },
+          "val": {
+            "default": 0.2,
+            "exclusiveMaximum": 0.5,
+            "exclusiveMinimum": 0.0,
+            "title": "Val",
+            "type": "number"
+          }
+        },
+        "title": "SplitIn",
         "type": "object"
       },
       "StartReanchor": {
@@ -2256,6 +2431,27 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VersionList": {
+        "properties": {
+          "draftChangedSince": {
+            "title": "Draftchangedsince",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetVersion"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "draftChangedSince"
+        ],
+        "title": "VersionList",
         "type": "object"
       },
       "VideoTicket": {
@@ -3179,6 +3375,48 @@
         "summary": "History of a job's events",
         "tags": [
           "Realtime"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/publish-check": {
+      "get": {
+        "operationId": "versions_publishCheck",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishCheck"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What stops this job's dataset from being published",
+        "tags": [
+          "Dataset versions"
         ]
       }
     },
@@ -4226,6 +4464,215 @@
         "summary": "Start training on a job's dataset",
         "tags": [
           "Training runs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/versions": {
+      "get": {
+        "operationId": "versions_list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a job's versions, newest first",
+        "tags": [
+          "Dataset versions"
+        ]
+      },
+      "post": {
+        "description": "Freezes the draft into the next version (``v1``, ``v2``, ...). With an ``Idempotency-Key`` a retry returns the\nversion it already started.",
+        "operationId": "versions_publish",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishVersion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetVersion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "Publishing is blocked; the message says what to fix."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish the draft as a new version",
+        "tags": [
+          "Dataset versions"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/versions/{version_id}": {
+      "delete": {
+        "description": "Removes the version and its files. Refused while a training run or another output uses it.",
+        "operationId": "versions_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "A model or run uses this version."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete a version",
+        "tags": [
+          "Dataset versions"
+        ]
+      },
+      "get": {
+        "operationId": "versions_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetVersion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get a version",
+        "tags": [
+          "Dataset versions"
         ]
       }
     },

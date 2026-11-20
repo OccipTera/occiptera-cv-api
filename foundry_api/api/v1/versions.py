@@ -1,0 +1,148 @@
+"""``/api/v1/jobs/{jobId}/versions`` and ``/publish-check``: publish the draft as a frozen version, and manage versions.
+
+A version is a frozen snapshot of the job's draft dataset (design contract section 5). ``POST`` checks the publish rules,
+records the version as ``publishing`` and builds it in the background (``202``); poll ``GET`` until it is ``ready`` or
+``failed``. Training and export read versions, never the draft.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from pydantic import Field
+
+from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.auth.access import require_job_access
+from foundry_api.config.tunables import get_tunables
+from foundry_api.dependencies import get_current_user, get_version_service
+from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
+from foundry_api.models import User
+from foundry_api.services.version_service import PublishBlocked, VersionInUse
+
+router = APIRouter(prefix="/api/v1/jobs/{job_id}", tags=["Dataset versions"], dependencies=[Depends(require_job_access)])
+
+
+class SplitIn(StrictRequest):
+    val: float = Field(default=0.2, gt=0.0, lt=0.5)
+    seed: int | None = Field(default=None, ge=0, le=2_147_483_647)
+
+
+class PublishVersion(StrictRequest):
+    name: str | None = Field(default=None, max_length=80)
+    notes: str = Field(default="", max_length=2000)
+    split: SplitIn = Field(default_factory=SplitIn)
+
+
+class BlockerView(CamelModel):
+    code: str
+    message: str
+    step: str
+
+
+class PublishCheck(CamelModel):
+    ready: bool
+    blockers: list[BlockerView]
+
+
+class DatasetVersion(CamelModel):
+    version_id: str
+    job_id: str
+    number: int
+    name: str
+    notes: str = ""
+    created_at: str
+    source: str = "draft"
+    state: str
+    error: str | None = None
+    frame_count: int = 0
+    class_counts: dict[str, int] = Field(default_factory=dict)
+    split: dict[str, Any] = Field(default_factory=dict)
+
+
+class VersionList(CamelModel):
+    items: list[DatasetVersion]
+    # True when the draft differs from the newest ready version (or nothing has been published yet).
+    draft_changed_since: bool
+
+
+def _view(version: dict[str, Any]) -> dict[str, Any]:
+    return {**version, "error": version.get("error") or None}
+
+
+@router.get("/publish-check", response_model=PublishCheck, operation_id="versions_publishCheck",
+            summary="What stops this job's dataset from being published")
+async def publish_check(job_id: str, request: Request, user: User = Depends(get_current_user)):
+    blockers = await get_version_service(request).blockers(job_id)
+    return {"ready": not blockers, "blockers": [{"code": b.code, "message": b.message, "step": b.step} for b in blockers]}
+
+
+@router.post("/versions", status_code=202, response_model=DatasetVersion, operation_id="versions_publish",
+             summary="Publish the draft as a new version",
+             responses={409: {"description": "Publishing is blocked; the message says what to fix."}})
+async def publish_version(
+    job_id: str, body: PublishVersion, request: Request, response: Response,
+    user: User = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Freezes the draft into the next version (``v1``, ``v2``, ...). With an ``Idempotency-Key`` a retry returns the
+    version it already started."""
+    service = get_version_service(request)
+    key = validate_key(idempotency_key)
+    blob = request.app.state.container.blob_client
+    store = IdempotencyStore(blob, get_tunables().job_requests_container) if (key and blob) else None
+    fp = fingerprint({"jobId": job_id, **body.model_dump()})
+
+    async def start() -> dict[str, Any]:
+        try:
+            return await service.publish(
+                job_id, user.user_id, name=body.name, notes=body.notes, val_share=body.split.val, seed=body.split.seed,
+            )
+        except PublishBlocked as exc:
+            raise HTTPException(status_code=409, detail="Publishing is blocked. " + " ".join(b.message for b in exc.blockers)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Job not found.") from exc
+
+    if store is None:
+        version = await start()
+    else:
+        assert key is not None
+        async with store.lock(user.user_id, key):
+            known = await store.lookup(user.user_id, key, fp)
+            version = (await service.get(job_id, known)) if known else None
+            if version is None:
+                version = await start()
+                await store.remember(user.user_id, key, fp, version["versionId"])
+    response.headers["Location"] = f"/api/v1/jobs/{job_id}/versions/{version['versionId']}"
+    return _view(version)
+
+
+@router.get("/versions", response_model=VersionList, operation_id="versions_list",
+            summary="List a job's versions, newest first")
+async def list_versions(job_id: str, request: Request, user: User = Depends(get_current_user)):
+    service = get_version_service(request)
+    return {
+        "items": [_view(v) for v in await service.list(job_id)],
+        "draftChangedSince": await service.draft_changed_since(job_id),
+    }
+
+
+@router.get("/versions/{version_id}", response_model=DatasetVersion, operation_id="versions_get", summary="Get a version")
+async def get_version(job_id: str, version_id: str, request: Request, user: User = Depends(get_current_user)):
+    version = await get_version_service(request).get(job_id, version_id)
+    if version is None:
+        raise HTTPException(status_code=404, detail="Version not found.")
+    return _view(version)
+
+
+@router.delete("/versions/{version_id}", status_code=204, operation_id="versions_delete", summary="Delete a version",
+               responses={409: {"description": "A model or run uses this version."}})
+async def delete_version(job_id: str, version_id: str, request: Request, user: User = Depends(get_current_user)):
+    """Removes the version and its files. Refused while a training run or another output uses it."""
+    try:
+        found = await get_version_service(request).delete(job_id, version_id)
+    except VersionInUse as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not found:
+        raise HTTPException(status_code=404, detail="Version not found.")
+    return Response(status_code=204)
