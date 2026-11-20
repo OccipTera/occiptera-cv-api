@@ -173,6 +173,28 @@ class VersionService:
         spawn(self._build(job_id, version, job.video_file, val_share, used_seed), name=f"publish-{version_id}")
         return version
 
+    async def import_version(self, job_id: str, *, source: str = "imported", val_share: float = 0.2) -> dict[str, Any]:
+        """Freeze a job's current dataset as its next version without the publish checklist, and wait for it.
+
+        For jobs that existed before versions: their reviewed (or trained-on) dataset becomes ``v1`` so models point at something.
+        Returns the version (``ready``, or ``failed`` with its error). Raises KeyError for an unknown job.
+        """
+        job = await self._jobs.get_job(job_id)
+        if job is None:
+            raise KeyError(job_id)
+        existing = await self.list(job_id)
+        number = max((v["number"] for v in existing), default=0) + 1
+        seed = get_tunables().training_split_seed
+        version = {
+            "versionId": f"dsv_{uuid.uuid4().hex[:12]}", "jobId": job_id, "number": number, "name": f"v{number}",
+            "notes": "Imported from the dataset this job had before versions existed.", "createdAt": _now().isoformat(),
+            "createdBy": job.user_id or 0, "source": source, "state": "publishing", "split": {"seed": seed, "valShare": val_share},
+            "videoEtag": await self._video_etag(job.video_file), "draftFingerprint": await self.fingerprint(job_id),
+        }
+        await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
+        await self._build(job_id, version, job.video_file, val_share, seed)
+        return version
+
     async def _video_etag(self, video_file: str) -> str:
         try:
             row = await asyncio.to_thread(self._c.video_repo.get, keys.normalize_video_id(video_file))
