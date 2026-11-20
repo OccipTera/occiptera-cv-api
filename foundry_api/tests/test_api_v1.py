@@ -240,27 +240,32 @@ def test_workflow_in_the_workspace_follows_the_jobs_real_state(env):
     first = workflow()
     assert first["steps"]["annotate"] == "available" and first["steps"]["track"] == "locked"
 
-    # Adding objects completes annotate; the job is already COMPLETED so tracking shows done.
+    # A new object has not been tracked, so Track is open for it even though the job's last run finished.
     put_annotations(client, {"objects": [_obj(1)]})
     after = workflow()
-    assert after["steps"]["annotate"] == "done" and after["steps"]["track"] == "done"
-    assert after["steps"]["review"] == "available" and after["unlockedUpTo"] == "review"
+    assert after["steps"]["annotate"] == "done" and after["steps"]["track"] == "available"
+    assert after["objectsToTrack"] == 1 and after["steps"]["review"] == "locked"
 
-    # A flagged frame the reviewer has not dealt with holds the review back.
-    container.services["quality"]  # the service exists in the container
+    # Once the object is tracked, Review and Publish open.
     import asyncio
 
+    from foundry_api.draft_state import TrackState
+
+    asyncio.run(container.services["objects"].set_states(JOB, [1], TrackState.TRACKED))
+    tracked = workflow()
+    assert tracked["steps"]["track"] == "done" and tracked["steps"]["review"] in ("available", "done")
+    assert tracked["steps"]["publish"] == "available" and tracked["publishBlockers"] == []
+
+    # A flagged frame nobody has decided holds Publish back and asks for attention in Review.
     asyncio.run(container.services["quality"].persist_reannotation(
         JOB, {"flagged": 1}, [{"frameId": "000001", "fileName": "000001.jpg", "errors": ["tiny"], "warnings": [], "status": "pending"}],
     ))
     flagged = workflow()
-    assert flagged["steps"]["fix"] == "attention" and flagged["steps"]["review"] == "locked"
+    assert flagged["steps"]["review"] == "attention" and flagged["steps"]["publish"] == "attention"
+    assert [b["code"] for b in flagged["publishBlockers"]] == ["flagged_pending"]
 
-    # Once it is dealt with, review opens again; completing the review opens training.
+    # Once it is dealt with, Publish opens again.
     asyncio.run(container.services["quality"].persist_reannotation(
         JOB, {"flagged": 1}, [{"frameId": "000001", "fileName": "000001.jpg", "errors": ["tiny"], "warnings": [], "status": "ignored"}],
     ))
-    assert workflow()["steps"]["review"] == "available"
-    client.post(f"/api/v1/jobs/{JOB}/review/completion", json={"framesReviewed": 1, "totalFrames": 1})
-    done = workflow()
-    assert done["steps"]["review"] == "done" and done["steps"]["train"] == "available"
+    assert workflow()["steps"]["publish"] == "available"

@@ -70,7 +70,6 @@ class TrainingService:
         self._c = container
         self._jobs = container.services["job"]
         self._dataset = container.services["dataset"]
-        self._steps = container.services["steps"]
         # In-memory working set: run_id -> run dict. Mirrors the table for the
         # process lifetime; the table is authoritative on reads.
         self._runs: dict[str, dict[str, Any]] = {}
@@ -414,10 +413,6 @@ class TrainingService:
             run_id, status="COMPLETED", percent=100.0, modelPath=model_path, finalMetrics=metrics,
         )
         await self._record_training_link(job_id, run_id, completed=True)
-        try:
-            await self._steps.record_step(job_id, "train")
-        except Exception:  # noqa: BLE001
-            logger.exception("Failed to record train step for run %s", run_id)
         await self._persist_run(run_id)
         await self.publish_log(
             run_id,

@@ -9,7 +9,6 @@ from foundry_api.services.dataset_service import DatasetService
 from foundry_api.services.job_classes_service import JobClassesService
 from foundry_api.services.job_objects_service import JobObjectsService
 from foundry_api.services.job_service import JobService
-from foundry_api.services.job_steps_service import JobStepsService
 from foundry_api.services.quality_service import QualityService
 from foundry_api.services.review_service import ReviewService
 from foundry_api.services.tracking_service import TrackingService
@@ -20,7 +19,6 @@ __all__ = [
     "JobService",
     "JobObjectsService",
     "JobClassesService",
-    "JobStepsService",
     "TrackingService",
     "QualityService",
     "ReviewService",

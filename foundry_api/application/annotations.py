@@ -11,6 +11,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from foundry_api.draft_state import ObjectBusy, TrackState, check_can_delete, next_state_on_edit, parse_state
 from foundry_api.models import ObjectTrack
 from foundry_api.services.job_classes_service import ClassInUseError
 
@@ -21,6 +22,10 @@ class AnnotationsRejected(ValueError):
 
 class ClassStillInUse(AnnotationsRejected):
     """A class to be removed is still used by an object that remains."""
+
+
+class ObjectInRun(AnnotationsRejected):
+    """An object that is being tracked was changed or removed; nothing was written."""
 
 
 @dataclass(frozen=True)
@@ -45,6 +50,8 @@ class ReplaceResult:
     objects_deleted: int = 0
     changed: bool = False
     notes: list[str] = field(default_factory=list)
+    deleted_object_ids: list[int] = field(default_factory=list)
+    stale_object_ids: list[int] = field(default_factory=list)
 
 
 def annotations_etag(classes: list[dict[str, Any]], objects: list[Any]) -> str:
@@ -86,6 +93,7 @@ async def replace_annotations(
     free id. Raises :class:`AnnotationsRejected` (and :class:`ClassStillInUse` when a
     removed class is still referenced).
     """
+    stale_ids: list[int] = []
     existing_classes = await classes_service.list(job_id)
     existing_ids = {str(c["id"]) for c in existing_classes}
 
@@ -110,7 +118,29 @@ async def replace_annotations(
 
     validate_objects(objects, final_class_ids)
 
+    # Per-object tracking state (design contract section 2). Decided before anything is written, so a refusal changes nothing.
+    current = await objects_service.list(job_id)
+    existing = {o.object_id: o for o in current}
+    wanted = {o.object_id for o in objects}
+    delete_ids = [o.object_id for o in current if o.object_id not in wanted]
+    try:
+        for obj in objects:
+            old = existing.get(obj.object_id)
+            if old is None:
+                obj.track_state, obj.tracked_at = TrackState.NEW.value, None
+                continue
+            before = parse_state(old.track_state)
+            after = next_state_on_edit(before, old, obj)
+            obj.track_state, obj.tracked_at = after.value, old.tracked_at
+            if after is TrackState.STALE and before is not TrackState.STALE:
+                stale_ids.append(obj.object_id)
+        for object_id in delete_ids:
+            check_can_delete(parse_state(existing[object_id].track_state), object_id)
+    except ObjectBusy as exc:
+        raise ObjectInRun(str(exc)) from exc
+
     result = ReplaceResult()
+    result.stale_object_ids = stale_ids
     for spec in creates:
         await classes_service.create(job_id, spec.as_dict())
         result.classes_created += 1
@@ -118,11 +148,9 @@ async def replace_annotations(
         await classes_service.update(job_id, spec.id, {"name": spec.name, "color": spec.color})
         result.classes_updated += 1
 
-    current = await objects_service.list(job_id)
-    wanted = {o.object_id for o in objects}
-    delete_ids = [o.object_id for o in current if o.object_id not in wanted]
     written, _, deleted, any_mutation = await objects_service.sync(job_id, objects, [], delete_ids)
     result.objects_written, result.objects_deleted = written, deleted
+    result.deleted_object_ids = delete_ids
 
     for class_id in deletes:
         try:
@@ -135,15 +163,3 @@ async def replace_annotations(
         any_mutation or result.classes_created or result.classes_updated or result.classes_deleted
     )
     return result
-
-
-async def mark_modified_if_completed(job, job_service) -> None:
-    """Any object or box change on a COMPLETED job marks it ``modified`` and invalidates
-    the tracking step onward."""
-    from foundry_api.models import TrackingJobStatus
-
-    if job.status != TrackingJobStatus.COMPLETED:
-        return
-    job.modified = True
-    await job_service.persist(job)
-    await job_service.invalidate_steps_from(job.job_id, "tracking")

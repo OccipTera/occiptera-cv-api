@@ -324,10 +324,3 @@ def test_v1_a_null_box_removes_a_saved_override_and_later_saves_merge(review_cli
     assert set(client.get(f"{V1}/overrides").json()) == {"000000", "000001"}
     client.put(f"{V1}/overrides", json={"frames": {"000000": {"1": None}}})
     assert set(client.get(f"{V1}/overrides").json()) == {"000001"}
-
-
-def test_v1_completing_the_review_makes_the_next_step_available(review_client):
-    client, _ = review_client
-    assert client.post(f"{V1}/completion", json={"framesReviewed": 2, "totalFrames": 2}).status_code in (200, 201)
-    workflow = client.get("/api/v1/jobs/job-a", params={"include": "workflow"}).json()["workflow"]
-    assert workflow["steps"]["review"] == "done"

@@ -31,8 +31,8 @@ from foundry_api.application.annotations import (
     AnnotationsRejected,
     ClassSpec,
     ClassStillInUse,
+    ObjectInRun,
     annotations_etag,
-    mark_modified_if_completed,
 )
 from foundry_api.application.annotations import (
     replace_annotations as apply_annotations,
@@ -43,6 +43,7 @@ from foundry_api.auth.access import require_job_access, require_video_access
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.tunables import get_tunables
+from foundry_api.draft_files import remove_object_masks
 from foundry_api.dependencies import (
     get_classes_service,
     get_current_user,
@@ -606,23 +607,20 @@ async def get_job(
         return await get_classes_service(request).list(job_id)
 
     async def objects() -> list[dict[str, Any]]:
-        return [o.to_dict() for o in await objects_list()]
+        return [o.to_view() for o in await objects_list()]
 
     async def workflow() -> dict[str, Any]:
         entry = await get_quality_service(request).get_reannotation(job_id)
         issues = (entry or {}).get("issues") or []
         runs = await get_training_service(request).list_runs(job_ids={job_id})
-        review_row = await asyncio.to_thread(container.review_repo.get, job_id)
-        objects_count = job.objects_count or len(await objects_list())
+        objects = await objects_list()
         return derive_workflow(WorkflowFacts(
             has_video=bool(job.video_file),
-            object_count=objects_count,
+            object_states=tuple(o.track_state for o in objects),
             job_status=job.status.value,
             is_draft=bool(job.draft),
-            annotations_changed_since_tracking=bool(job.modified),
             quality_checked=entry is not None,
             flagged_pending=sum(1 for i in issues if i.get("status", "pending") == "pending"),
-            review_completed=bool(review_row and review_row.get("completed")),
             training_statuses=tuple(str(r.get("status", "")).upper() for r in runs),
         ))
 
@@ -733,7 +731,7 @@ async def get_annotations(
     classes = await get_classes_service(request).list(job_id)
     objects = await get_objects_service(request).list(job_id)
     response.headers["ETag"] = annotations_etag(classes, objects)
-    return AnnotationsView(classes=classes, objects=[o.to_dict() for o in objects])
+    return AnnotationsView(classes=classes, objects=[o.to_view() for o in objects])
 
 
 @router.put(
@@ -785,13 +783,15 @@ async def replace_annotations(
                     classes_service=classes_service,
                     objects_service=objects_service,
                 )
-            except ClassStillInUse as exc:
+            except (ClassStillInUse, ObjectInRun) as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             except AnnotationsRejected as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-            if outcome.changed:
-                await mark_modified_if_completed(job, get_job_service(request))
+            for object_id in outcome.deleted_object_ids:
+                await asyncio.to_thread(
+                    remove_object_masks, container.blob_client, container.settings.blob.dataset_container, job_id, object_id
+                )
             response.headers["ETag"] = annotations_etag(
                 await classes_service.list(job_id), await objects_service.list(job_id)
             )

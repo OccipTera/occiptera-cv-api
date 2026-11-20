@@ -101,7 +101,6 @@ class QualityService:
         self._jobs = container.services["job"]
         self._dataset = container.services["dataset"]
         self._objects = container.services["objects"]
-        self._steps = container.services["steps"]
         # Outcome of each finished run, picked up by a caller waiting for it.
         self._outcomes: dict[str, Any] = {}
 
@@ -194,10 +193,6 @@ class QualityService:
                 flagged = int(summary.get("flaggedFrames", 0))
             except (TypeError, ValueError):
                 flagged = 0
-        if flagged == 0:
-            await self._steps.record_step(job_id, "reannotate")
-        else:
-            await self._steps.invalidate_steps_from(job_id, "reannotate")
 
     @staticmethod
     def reannotation_cache_key(job_id: str) -> str:

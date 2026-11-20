@@ -184,7 +184,6 @@ def build_container(
         JobClassesService,
         JobObjectsService,
         JobService,
-        JobStepsService,
         QualityService,
         ReviewService,
         TrackingService,
@@ -200,7 +199,6 @@ def build_container(
     container.services["dataset"] = DatasetService(container)
     container.services["objects"] = JobObjectsService(container)
     container.services["classes"] = JobClassesService(container)
-    container.services["steps"] = JobStepsService(container)
     container.services["quality"] = QualityService(container)
     container.services["tracking"] = TrackingService(container)
     container.services["review"] = ReviewService(container)

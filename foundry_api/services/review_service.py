@@ -79,7 +79,6 @@ class ReviewService:
         self._c = container
         self._jobs = container.services["job"]
         self._dataset = container.services["dataset"]
-        self._steps = container.services["steps"]
 
     # -- accessors ----------------------------------------------------------
 
@@ -325,7 +324,6 @@ class ReviewService:
         await asyncio.to_thread(self._review_repo.upsert, entity)
         # Write-through invalidation (plan §5.3) — TTL is the backstop.
         await self._c.cache.delete(self.review_cache_key(job_id))
-        await self._steps.record_step(job_id, "review")
         # Minimal ack (Issue 10E): the client only reads `review.completed` to
         # flip its in-memory gate — the full job payload was dead weight.
         return {"review": review}

@@ -30,6 +30,7 @@ from foundry_api.activity import publish_run_end
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.dispatch.state_machine import TERMINAL, RunState
+from foundry_api.draft_state import TrackState, parse_state
 from foundry_api.errors import QUALITY_CHECK_FAILED, REANCHOR_FAILED, TRACKING_FAILED
 from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.progress import overall_percent
@@ -210,7 +211,6 @@ class TrackingService:
         self._dataset = container.services["dataset"]
         self._objects = container.services["objects"]
         self._classes = container.services["classes"]
-        self._steps = container.services["steps"]
 
     # -- accessors ----------------------------------------------------------
 
@@ -292,7 +292,7 @@ class TrackingService:
 
             job.status = TrackingJobStatus.INITIALIZING
             job.modified = False
-            await self._steps.invalidate_steps_from(job_id, "tracking")
+            await self._move_objects(job_id, None, TrackState.TRACKING)
             await self.publish_log(job_id, f"Using video file: {video_file}")
 
             request_payload = {
@@ -355,8 +355,7 @@ class TrackingService:
         job.progress = 100.0
         job.output_dir = f"blob://{self._c.settings.blob.dataset_container}/{job_id}/"
         job.updated_at = datetime.now(timezone.utc).isoformat()
-        await self._steps.record_step(job_id, "annotate")
-        await self._steps.record_step(job_id, "tracking")
+        await self._move_objects(job_id, TrackState.TRACKING, TrackState.TRACKED)
         # A completed job now has a dataset: drop the derived dataset list so
         # the "Use dataset" hub shows it (plan §5.3).
         await self._c.cache.delete("dataset:list")
@@ -434,6 +433,15 @@ class TrackingService:
         self._last_progress_persist.pop(run.job_id, None)
         await self.reset_results(run.job_id)
 
+    async def _move_objects(self, job_id: str, only: TrackState | None, to: TrackState) -> None:
+        """Set the tracking state of the job's objects (those currently in ``only``, or all when None)."""
+        try:
+            objects = await self._objects.list(job_id)
+            ids = [o.object_id for o in objects if only is None or parse_state(o.track_state) is only]
+            await self._objects.set_states(job_id, ids, to)
+        except Exception:  # noqa: BLE001 - the state is repaired by the next run; it must not fail the run's own bookkeeping
+            logger.warning("Could not set the tracking state of job %s objects to %s", job_id, to.value, exc_info=True)
+
     async def reset_results(self, job_id: str) -> None:
         """Remove everything tracking produced (the dataset, its quality check, the review): back to the state before tracking.
 
@@ -446,6 +454,7 @@ class TrackingService:
                 await asyncio.to_thread(client.delete_prefix, self._c.settings.blob.dataset_container, blob_keys.dataset_prefix(job_id))
             except Exception:  # noqa: BLE001 - a store hiccup must not leave the job half reset: carry on, the next reset retries
                 logger.warning("Could not remove the dataset of job %s", job_id, exc_info=True)
+        await self._move_objects(job_id, TrackState.TRACKING, TrackState.NEW)
         await self._quality.clear_quality(job_id)
         await asyncio.to_thread(self._c.review_repo.delete, job_id)
         await self._c.cache.delete("dataset:list")

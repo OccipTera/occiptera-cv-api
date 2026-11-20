@@ -46,10 +46,6 @@ def get_classes_service(request: Request):
     return request.app.state.container.services["classes"]
 
 
-def get_steps_service(request: Request):
-    return request.app.state.container.services["steps"]
-
-
 def get_tracking_service(request: Request):
     return request.app.state.container.services["tracking"]
 
@@ -84,7 +80,6 @@ __all__ = [
     "get_job_service",
     "get_objects_service",
     "get_classes_service",
-    "get_steps_service",
     "get_tracking_service",
     "get_quality_service",
     "get_review_service",
