@@ -20,6 +20,17 @@
             ],
             "title": "Currentframe"
           },
+          "datasetId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasetid"
+          },
           "ended": {
             "default": false,
             "title": "Ended",
@@ -123,6 +134,17 @@
               }
             ],
             "title": "Totalframes"
+          },
+          "versionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versionid"
           }
         },
         "required": [

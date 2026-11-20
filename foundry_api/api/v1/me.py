@@ -7,6 +7,7 @@ a user are ever returned.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -159,6 +160,9 @@ class Activity(CamelModel):
     error: str | None = None
     ended: bool = False
     cancellable: bool = False
+    # For training and export: the dataset version the run works on, so "Open" can go to its page. None for other kinds.
+    dataset_id: str | None = None
+    version_id: str | None = None
 
 
 class ActivityList(CamelModel):
@@ -176,6 +180,30 @@ def _entry(run: Any) -> dict[str, Any] | None:
     return None if view is None else {**view, "run_id": run.attempt_id}
 
 
+async def _with_version(request: Request, entry: dict[str, Any]) -> dict[str, Any]:
+    """Add the dataset and version a training or export run works on."""
+    if entry["kind"] not in ("training", "export"):
+        return entry
+    container = request.app.state.container
+    job_id, run_id = entry["jobId"], entry["run_id"]
+    version_id: str | None = None
+    if entry["kind"] == "training":
+        for run in await container.services["training"].list_runs(job_ids={job_id}):
+            if run["runId"] == run_id:
+                version_id = run.get("versionId")
+    elif container.blob_client is not None:
+        from foundry_api import exports
+
+        records = await asyncio.to_thread(
+            exports.read_records, container.blob_client, container.settings.blob.training_container, job_id,
+        )
+        version_id = next((r.get("versionId") for r in records if r.get("exportId") == run_id), None)
+    if not version_id:
+        return entry
+    version = await container.services["versions"].get(job_id, version_id)
+    return {**entry, "version_id": version_id, "dataset_id": (version or {}).get("datasetId") or None}
+
+
 @router.get("/me/activity", response_model=ActivityList, operation_id="me_activity",
             summary="Everything of yours that is running in the background")
 async def my_activity(
@@ -190,7 +218,7 @@ async def my_activity(
     container = request.app.state.container
     runs = container.services.get("runs")
     active = await runs.list_active_runs(user.user_id) if runs is not None else []
-    items = [e for e in (_entry(r) for r in active) if e is not None]
+    items = [await _with_version(request, e) for e in (_entry(r) for r in active) if e is not None]
     if include != "recent":
         return ActivityList(items=[Activity(**e) for e in items])
 
@@ -203,7 +231,7 @@ async def my_activity(
                     continue
                 entry = _entry(run)
                 if entry is not None and entry["ended"]:
-                    recent.append((run.finished_at, entry))
+                    recent.append((run.finished_at, await _with_version(request, entry)))
     recent.sort(key=lambda pair: pair[0], reverse=True)
     saved = await container.services["user"].get_preferences(user.user_id)
     return ActivityList(
