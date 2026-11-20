@@ -87,7 +87,9 @@ def test_the_dataset_outputs_match_the_job_addressed_outputs(env):
 
     dataset_outputs = client.get(f"/api/v1/datasets/{version['datasetId']}/versions/{vid}/outputs").json()["items"]
     job_outputs = client.get(f"/api/v1/jobs/{JOB}/versions/{vid}/outputs").json()["items"]
-    assert dataset_outputs == job_outputs
+    # An export may be picked up by a worker between the two reads, so its state is not compared, only what each output is.
+    key = lambda o: (o["outputId"], o["tool"], o["versionId"])  # noqa: E731
+    assert [key(o) for o in dataset_outputs] == [key(o) for o in job_outputs]
     assert {o["tool"] for o in dataset_outputs} == {"train", "export"}
 
 
