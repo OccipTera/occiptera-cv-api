@@ -108,6 +108,8 @@ class BlobSettings:
     retry_max_attempts: int
     retry_backoff_seconds: float
     auth_mode: str = "connection_string"
+    # Frozen dataset versions (design contract section 5) live apart from the editable draft.
+    dataset_version_container: str = "dataset-versions"
 
 
 @dataclass(frozen=True)
@@ -341,6 +343,10 @@ def load_settings(path: Path | None = None) -> Settings:
         training_container=_env_str(
             "BLOB_TRAINING_CONTAINER",
             str(blob_cfg.get("trainingContainer", "training-artifacts")),
+        ),
+        dataset_version_container=_env_str(
+            "BLOB_DATASET_VERSION_CONTAINER",
+            str(blob_cfg.get("datasetVersionContainer", "dataset-versions")),
         ),
         logs_container=_env_str(
             "BLOB_LOGS_CONTAINER",

@@ -50,6 +50,10 @@ def get_tracking_service(request: Request):
     return request.app.state.container.services["tracking"]
 
 
+def get_version_service(request: Request):
+    return request.app.state.container.services["versions"]
+
+
 def get_quality_service(request: Request):
     return request.app.state.container.services["quality"]
 
@@ -82,6 +86,7 @@ __all__ = [
     "get_classes_service",
     "get_tracking_service",
     "get_quality_service",
+    "get_version_service",
     "get_review_service",
     "get_training_service",
     "get_dataset_service",

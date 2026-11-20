@@ -34,6 +34,8 @@ class StartTrainingRun(StrictRequest):
     epochs: int = Field(default=50, gt=0, le=10_000)
     batch_size: int = Field(default=16, gt=0, le=1024)
     image_size: int = Field(default=640, gt=0, le=8192)
+    # The published version to train on. Without it, the newest ready version is used.
+    version_id: str | None = Field(default=None, max_length=64)
 
 
 class TrainingRunSummary(CamelModel):
@@ -41,6 +43,7 @@ class TrainingRunSummary(CamelModel):
     status: str
     percent: float = 0.0
     job_id: str | None = None
+    version_id: str | None = None
     model_id: str | None = None
     model_path: str | None = None
     error: str | None = None
@@ -78,13 +81,16 @@ async def _dispatch(job_id: str, body: "StartTrainingRun", request: Request, use
         raise HTTPException(status_code=429, detail=str(exc)) from exc
     try:
         return await get_training_service(request).start_training(
-            job_id, body.model_id, body.epochs, body.batch_size, body.image_size
+            job_id, body.model_id, body.epochs, body.batch_size, body.image_size, body.version_id
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except KeyError as exc:
-        if str(exc) == "dataset":
-            raise HTTPException(status_code=404, detail=f"Job {job_id} has no dataset to train on") from exc
+        if exc.args and exc.args[0] in ("dataset", "version"):
+            raise HTTPException(
+                status_code=409,
+                detail="Publish a version of this job's dataset first, then train on it.",
+            ) from exc
         raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}") from exc
 
 

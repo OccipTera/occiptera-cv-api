@@ -82,6 +82,17 @@ def dataset_key(job_id: str, rel_path: str) -> str:
     return f"{job_id}/{rel}"
 
 
+def version_prefix(job_id: str, version_id: str) -> str:
+    """Container-relative prefix of one frozen dataset version (``{job_id}/{version_id}/``)."""
+    return f"{job_id}/{version_id}/"
+
+
+def version_key(job_id: str, version_id: str, rel_path: str) -> str:
+    """Container-relative key for one file of a dataset version."""
+    rel = rel_path.replace("\\", "/").lstrip("/")
+    return f"{job_id}/{version_id}/{rel}"
+
+
 def training_prefix(run_id: str) -> str:
     """Container-relative prefix for a training run (``{run_id}/``)."""
     return f"{run_id}/"
@@ -121,6 +132,8 @@ __all__ = [
     "thumbnail_key",
     "legacy_video_key",
     "dataset_prefix",
+    "version_prefix",
+    "version_key",
     "dataset_key",
     "training_prefix",
     "training_key",

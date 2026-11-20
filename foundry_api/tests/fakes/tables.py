@@ -243,6 +243,28 @@ class FakeStepsRepository:
         self.delete(job_id)
 
 
+class FakeDatasetVersionRepository:
+    def __init__(self) -> None:
+        self._rows: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def get(self, job_id: str, version_id: str) -> dict[str, Any] | None:
+        row = self._rows.get((str(job_id), str(version_id)))
+        return copy.deepcopy(row) if row is not None else None
+
+    def list(self, job_id: str) -> list[dict[str, Any]]:
+        return [copy.deepcopy(r) for (j, _), r in self._rows.items() if j == str(job_id)]
+
+    def upsert(self, entity: dict[str, Any]) -> None:
+        self._rows[(str(entity["PartitionKey"]), str(entity["RowKey"]))] = copy.deepcopy(entity)
+
+    def delete(self, job_id: str, version_id: str) -> None:
+        self._rows.pop((str(job_id), str(version_id)), None)
+
+    def delete_by_job(self, job_id: str) -> None:
+        for key in [k for k in self._rows if k[0] == str(job_id)]:
+            del self._rows[key]
+
+
 class FakeCounterRepository:
     def __init__(self) -> None:
         self._counters: dict[str, int] = {}
@@ -385,6 +407,7 @@ def build_fake_container(settings, blob_client=None, staging=None) -> "Container
         object_repo=FakeObjectRepository(),
         class_repo=FakeClassRepository(),
         steps_repo=FakeStepsRepository(),
+        version_repo=FakeDatasetVersionRepository(),
         user_repo=FakeUserRepository(),
         user_identity_repo=FakeUserIdentitiesRepository(),
         run_repo=FakeRunRepository(),
@@ -405,6 +428,7 @@ __all__ = [
     "FakeObjectRepository",
     "FakeClassRepository",
     "FakeStepsRepository",
+    "FakeDatasetVersionRepository",
     "FakeUserRepository",
     "FakeUserIdentitiesRepository",
     "FakeLogArchiveRepository",

@@ -13,9 +13,11 @@ from foundry_api.services.quality_service import QualityService
 from foundry_api.services.review_service import ReviewService
 from foundry_api.services.tracking_service import TrackingService
 from foundry_api.services.training_service import TrainingService
+from foundry_api.services.version_service import VersionService
 from foundry_api.services.video_service import VideoService
 
 __all__ = [
+    "VersionService",
     "JobService",
     "JobObjectsService",
     "JobClassesService",

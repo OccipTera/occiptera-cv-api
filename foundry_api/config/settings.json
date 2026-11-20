@@ -11,6 +11,7 @@
     "videoContainer": "source-videos",
     "datasetContainer": "tracking-datasets",
     "trainingContainer": "training-artifacts",
+    "datasetVersionContainer": "dataset-versions",
     "logsContainer": "job-logs",
     "signedUrlTtlSeconds": 900,
     "stagingMaxAgeHours": 24,

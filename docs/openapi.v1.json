@@ -1617,6 +1617,18 @@
             "minLength": 1,
             "title": "Modelid",
             "type": "string"
+          },
+          "versionId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versionid"
           }
         },
         "required": [
@@ -1939,6 +1951,17 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "versionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versionid"
           }
         },
         "required": [
@@ -2028,6 +2051,17 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "versionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versionid"
           }
         },
         "required": [

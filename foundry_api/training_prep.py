@@ -168,7 +168,31 @@ def copy_dataset_labels(dataset_dir: Path, data_dir: Path) -> tuple[int, set[int
     return written, kept_frames
 
 
+def copy_version_labels(version_dir: Path, data_dir: Path) -> int:
+    """Copy a published version's labels into the training data dir, with the class ids made contiguous.
+
+    The labels are final (corrections and exclusions were applied when the version was published), so nothing is
+    recomputed here. The version's own train/validation split is copied next to them for the split step.
+    """
+    labels_dir = version_dir / "labels"
+    if not labels_dir.is_dir():
+        raise RuntimeError("The version contains no label files to train on")
+    out_labels = data_dir / "labels"
+    out_labels.mkdir(parents=True, exist_ok=True)
+    remap = class_id_remap(version_dir)
+    written = 0
+    for label_file in sorted(labels_dir.glob("*.txt")):
+        text = label_file.read_text(encoding="utf-8")
+        (out_labels / label_file.name).write_text(_remap_label_text(text, remap), encoding="utf-8")
+        written += 1
+    split_file = version_dir / "split.json"
+    if split_file.is_file():
+        (data_dir / "split.json").write_text(split_file.read_text(encoding="utf-8"), encoding="utf-8")
+    return written
+
+
 __all__ = [
+    "copy_version_labels",
     "write_json_atomically",
     "dataset_class_names",
     "class_id_remap",

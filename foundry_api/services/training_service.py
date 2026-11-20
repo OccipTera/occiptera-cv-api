@@ -265,6 +265,7 @@ class TrainingService:
                 "status": str(run.get("status", "UNKNOWN")).upper(),
                 "percent": round(float(run.get("percent", 0.0)), 2),
                 "jobId": run.get("annotationJobId"),
+                "versionId": run.get("versionId"),
                 "modelId": run.get("modelId"),
                 "modelPath": run.get("modelPath"),
                 "error": run.get("error"),
@@ -312,20 +313,32 @@ class TrainingService:
     # -- commands -----------------------------------------------------------
 
     async def start_training(
-        self, job_id: str, model_id: str, epochs: int, batch_size: int, image_size: int
+        self, job_id: str, model_id: str, epochs: int, batch_size: int, image_size: int,
+        version_id: str | None = None,
     ) -> str:
-        """Record the run and queue it. The training worker prepares the dataset
-        (labels with review overrides applied, images cut from the source video)."""
+        """Record the run and queue it. It trains on a published version: the one named, or the newest ready one.
+
+        The version already holds the final labels (corrections applied) and its own train/validation split; the training
+        worker only cuts the frames out of the source video.
+        """
         if model_id not in ALLOWED_MODELS:
             raise ValueError(f"modelId must be one of {', '.join(ALLOWED_MODELS)}")
         job = await self._jobs.get_job(job_id)
         if job is None:
             raise KeyError("job")
-        has_dataset = await asyncio.to_thread(
-            self._blob.list_blobs, self._c.settings.blob.dataset_container, keys.dataset_prefix(job_id)
-        )
-        if not has_dataset:
-            raise KeyError("dataset")
+        versions = self._c.services["versions"]
+        if version_id is None:
+            ready = [v for v in await versions.list(job_id) if v["state"] == "ready"]
+            if not ready:
+                raise KeyError("version")
+            version = ready[0]
+        else:
+            version = await versions.get(job_id, version_id)
+            if version is None:
+                raise KeyError("version")
+            if version["state"] != "ready":
+                raise ValueError("That version is not ready yet.")
+        version_id = version["versionId"]
         runs = self._c.services.get("runs")
         if runs is None:
             raise RuntimeError("Work dispatch is not configured")
@@ -342,6 +355,7 @@ class TrainingService:
             percent=0.0,
             annotationJobId=job_id,
             modelId=model_id,
+            versionId=version_id,
             startedAt=_now_iso(),
         )
         await self.publish_log(run_id, f"Queued DETECT training run with base model '{model_id}' "
@@ -352,6 +366,9 @@ class TrainingService:
                 "run_id": run_id,
                 "tenant_id": str(job.user_id) if job.user_id else None,
                 "dataset_job_id": job_id,
+                "version_id": version_id,
+                "version_container": self._c.settings.blob.dataset_version_container,
+                "version_prefix": keys.version_prefix(job_id, version_id),
                 "dataset_container": self._c.settings.blob.dataset_container,
                 "data_container": training_container,
                 "artifact_container": training_container,

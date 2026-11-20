@@ -244,6 +244,51 @@ def class_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# datasetversions  (PartitionKey=job_id, RowKey=version id)
+# ---------------------------------------------------------------------------
+
+def version_to_entity(job_id: str, version: dict[str, Any]) -> dict[str, Any]:
+    """Serialize a dataset version (see ``VersionService``) to a ``DatasetVersions`` row."""
+    return {
+        "PartitionKey": str(job_id),
+        "RowKey": str(version["versionId"]),
+        "number": int(version.get("number", 0)),
+        "name": str(version.get("name", "")),
+        "notes": str(version.get("notes", "")),
+        "createdAt": str(version.get("createdAt", _now_iso())),
+        "createdBy": int(version.get("createdBy", 0) or 0),
+        "source": str(version.get("source", "draft")),
+        "state": str(version.get("state", "publishing")),
+        "error": str(version.get("error", "") or ""),
+        "frameCount": int(version.get("frameCount", 0) or 0),
+        "classCountsJson": _encode(version.get("classCounts") or {}),
+        "splitJson": _encode(version.get("split") or {}),
+        "videoEtag": str(version.get("videoEtag", "") or ""),
+        "draftFingerprint": str(version.get("draftFingerprint", "") or ""),
+    }
+
+
+def version_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "versionId": str(entity.get("RowKey", "")),
+        "jobId": str(entity.get("PartitionKey", "")),
+        "number": int(entity.get("number", 0) or 0),
+        "name": str(entity.get("name", "") or ""),
+        "notes": str(entity.get("notes", "") or ""),
+        "createdAt": str(entity.get("createdAt", "") or ""),
+        "createdBy": int(entity.get("createdBy", 0) or 0),
+        "source": str(entity.get("source", "draft") or "draft"),
+        "state": str(entity.get("state", "ready") or "ready"),
+        "error": str(entity.get("error", "") or ""),
+        "frameCount": int(entity.get("frameCount", 0) or 0),
+        "classCounts": _decode(entity.get("classCountsJson"), {}) or {},
+        "split": _decode(entity.get("splitJson"), {}) or {},
+        "videoEtag": str(entity.get("videoEtag", "") or ""),
+        "draftFingerprint": str(entity.get("draftFingerprint", "") or ""),
+    }
+
+
+# ---------------------------------------------------------------------------
 # jobsteps  (PartitionKey=job_id, RowKey="steps")
 # ---------------------------------------------------------------------------
 
@@ -342,6 +387,7 @@ def training_run_to_entity(run_id: str, run: dict[str, Any]) -> dict[str, Any]:
         "PartitionKey": "runs",
         "RowKey": str(run_id),
         "jobId": run.get("annotationJobId"),
+        "versionId": run.get("versionId"),
         "status": str(run.get("status", "PREPARING")),
         "percent": float(run.get("percent", 0.0) or 0.0),
         "modelId": run.get("modelId"),
@@ -360,6 +406,7 @@ def training_run_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
         "status": str(entity.get("status", "PREPARING")),
         "percent": float(entity.get("percent", 0.0) or 0.0),
         "annotationJobId": entity.get("jobId"),
+        "versionId": entity.get("versionId"),
         "modelId": entity.get("modelId"),
         "modelPath": entity.get("modelPath"),
         "error": entity.get("error"),

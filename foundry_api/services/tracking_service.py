@@ -965,7 +965,10 @@ class TrackingService:
                     prefix,
                     exc,
                 )
-        # Cascade: training runs + model artifacts, and archived log segments.
+        # Cascade: the published versions, training runs + model artifacts, and archived log segments.
+        versions = self._c.services.get("versions")
+        if versions is not None:
+            await versions.delete_by_job(job_id)
         if training is not None:
             orphaned.extend(await training.delete_runs_for_job(job_id))
         orphaned.extend(await self._delete_log_archives(job))

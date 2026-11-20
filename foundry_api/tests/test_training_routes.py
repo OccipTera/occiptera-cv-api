@@ -98,7 +98,25 @@ def _make_dataset(container, upload_root: Path, job_id: str, with_overrides: boo
     container.staging.publish_directory(
         container.settings.blob.dataset_container, f"{job_id}/", dataset_dir
     )
+    _publish_version(container, job_id)
     return dataset_dir
+
+
+def _publish_version(container, job_id: str, version_id: str = "dsv_test00000001") -> None:
+    """Freeze the job's draft as version 1 (the way Publish does), so training has something to train on."""
+    from foundry_api.storage import entities
+    from foundry_api.version_build import build_version
+
+    manifest = build_version(
+        container.blob_client,
+        dataset_container=container.settings.blob.dataset_container,
+        version_container=container.settings.blob.dataset_version_container,
+        job_id=job_id, version_id=version_id, number=1, val_share=0.2, seed=42,
+    )
+    container.version_repo.upsert(entities.version_to_entity(job_id, {
+        "versionId": version_id, "number": 1, "name": "v1", "state": "ready", "createdAt": "2026-11-19T00:00:00+00:00",
+        "frameCount": manifest["frameCount"], "classCounts": manifest["classCounts"], "split": manifest["split"],
+    }))
 
 
 class _V1Shim:
@@ -267,7 +285,7 @@ def test_start_rejects_job_without_dataset(env, tmp_path):
     video.write_bytes(b"fake video")
     _seed_job(env[0].app.state.container, upload_root, "job-nodata", video)
     res = client.post("/training/start", json={"jobId": "job-nodata", "modelId": "yolov8n"})
-    assert res.status_code == 404
+    assert res.status_code == 409 and "Publish a version" in res.json()["detail"]
 
 
 def test_start_rejects_bad_model(env, tmp_path):

@@ -26,6 +26,7 @@ from foundry_api.storage.repositories import (
     ReviewRepository,
     RunRepository,
     StepsRepository,
+    DatasetVersionRepository,
     TrainingRepository,
     UserIdentitiesRepository,
     UserRepository,
@@ -55,6 +56,8 @@ class Container:
     object_repo: ObjectRepository | None = None
     class_repo: ClassRepository | None = None
     steps_repo: StepsRepository | None = None
+    # Frozen dataset versions (design contract section 5).
+    version_repo: DatasetVersionRepository | None = None
     # Authentication: internal users + external-identity mappings.
     user_repo: UserRepository | None = None
     user_identity_repo: UserIdentitiesRepository | None = None
@@ -89,6 +92,7 @@ def build_container(
     object_repo: ObjectRepository | None = None,
     class_repo: ClassRepository | None = None,
     steps_repo: StepsRepository | None = None,
+    version_repo: DatasetVersionRepository | None = None,
     user_repo: UserRepository | None = None,
     user_identity_repo: UserIdentitiesRepository | None = None,
     log_archive_repo: LogArchiveRepository | None = None,
@@ -126,6 +130,8 @@ def build_container(
         class_repo = ClassRepository(table_factory)
     if steps_repo is None and table_factory is not None:
         steps_repo = StepsRepository(table_factory)
+    if version_repo is None and table_factory is not None:
+        version_repo = DatasetVersionRepository(table_factory)
     if user_repo is None and table_factory is not None:
         user_repo = UserRepository(table_factory)
     if user_identity_repo is None and table_factory is not None:
@@ -169,6 +175,7 @@ def build_container(
         object_repo=object_repo,
         class_repo=class_repo,
         steps_repo=steps_repo,
+        version_repo=version_repo,
         user_repo=user_repo,
         user_identity_repo=user_identity_repo,
         log_archive_repo=log_archive_repo,
@@ -188,6 +195,7 @@ def build_container(
         ReviewService,
         TrackingService,
         TrainingService,
+        VersionService,
         VideoService,
     )
 
@@ -203,6 +211,7 @@ def build_container(
     container.services["tracking"] = TrackingService(container)
     container.services["review"] = ReviewService(container)
     container.services["training"] = TrainingService(container)
+    container.services["versions"] = VersionService(container)
     container.services["video"] = VideoService(container)
     from foundry_api.services.video_upload_service import VideoUploadService
 

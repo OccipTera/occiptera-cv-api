@@ -20,6 +20,7 @@ from foundry_api.storage.repositories.user_identity_repository import (
     UserIdentitiesRepository,
 )
 from foundry_api.storage.repositories.user_repository import UserRepository
+from foundry_api.storage.repositories.version_repository import DatasetVersionRepository
 from foundry_api.storage.repositories.video_repository import VideoRepository
 
 __all__ = [
@@ -33,6 +34,7 @@ __all__ = [
     "ObjectRepository",
     "ClassRepository",
     "StepsRepository",
+    "DatasetVersionRepository",
     "UserRepository",
     "UserIdentitiesRepository",
     "LogArchiveRepository",

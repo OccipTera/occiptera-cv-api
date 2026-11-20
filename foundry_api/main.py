@@ -179,6 +179,7 @@ async def lifespan(app: FastAPI):
                     settings.blob.video_container,
                     settings.blob.dataset_container,
                     settings.blob.training_container,
+                    settings.blob.dataset_version_container,
                     settings.blob.logs_container,
                     get_tunables().job_requests_container,
                     get_tunables().uploads_staging_container,

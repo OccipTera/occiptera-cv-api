@@ -7,6 +7,7 @@ when images are actually extracted.
 
 from __future__ import annotations
 
+import json
 import random
 import shutil
 import tempfile
@@ -77,6 +78,30 @@ def materialize_training_images(
     return written, last_tick
 
 
+def _published_split(data_dir: Path, pairs: list[tuple[Path, Path]], labels_root: Path) -> tuple[list[int], list[int]] | None:
+    """Train and validation positions from the version's ``split.json`` next to the data, or None when there is none."""
+    path = data_dir / "split.json"
+    if not path.is_file():
+        return None
+    try:
+        split = json.loads(path.read_text(encoding="utf-8"))
+        train_frames = {int(f) for f in split["train"]}
+        val_frames = {int(f) for f in split["val"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    train, val = [], []
+    for position, (_, label) in enumerate(pairs):
+        stem = label.relative_to(labels_root).with_suffix("").name
+        if not stem.isdigit():
+            continue
+        frame = int(stem)
+        if frame in val_frames:
+            val.append(position)
+        if frame in train_frames:
+            train.append(position)
+    return (train, val) if train and val else None
+
+
 def ensure_train_val_split(data_dir: Path, data_yaml: Path) -> tuple[int, bool]:
     """Create Ultralytics-required train/val directories from exported labels."""
     try:
@@ -104,7 +129,12 @@ def ensure_train_val_split(data_dir: Path, data_yaml: Path) -> tuple[int, bool]:
     indices = list(range(len(pairs)))
     tunables = get_tunables()
     random.Random(tunables.training_split_seed).shuffle(indices)
-    if len(indices) == 1:
+    published = _published_split(data_dir, pairs, labels_root)
+    if published is not None:
+        # A published version fixed its split when it was made, so every model trained on it sees the same validation frames.
+        train_indices, val_indices = published
+        independent_validation = set(train_indices).isdisjoint(val_indices)
+    elif len(indices) == 1:
         train_indices = val_indices = indices
         independent_validation = False
     else:
