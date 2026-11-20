@@ -81,7 +81,9 @@ OBJECT = {
 
 
 def _seed_annotations(c):
-    c.object_repo.upsert(entities.object_to_entity("1001", ObjectTrack.from_dict(OBJECT)))
+    tracked = ObjectTrack.from_dict(OBJECT)
+    tracked.track_state = "tracked"  # job 1001 is a finished run, so its object has results
+    c.object_repo.upsert(entities.object_to_entity("1001", tracked))
     c.class_repo.upsert(entities.class_to_entity("1001", {"id": "0", "name": "car", "color": "#ef4444"}))
 
 
