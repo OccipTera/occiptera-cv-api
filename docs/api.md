@@ -118,7 +118,6 @@
 
 | Method | Path | What it does | Operation id |
 |---|---|---|---|
-| POST | `/api/v1/jobs/{job_id}/review/completion` | Mark the review finished | `review_complete` |
 | GET | `/api/v1/jobs/{job_id}/review/frames/{frame_index}` | One frame's boxes, the reviewer's edits and a link to its image | `review_getFrame` |
 | GET | `/api/v1/jobs/{job_id}/review/overrides` | Every edit the reviewer has made, by frame | `review_getOverrides` |
 | PUT | `/api/v1/jobs/{job_id}/review/overrides` | Save the reviewer's box edits | `review_saveOverrides` |

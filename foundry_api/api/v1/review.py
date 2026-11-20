@@ -43,11 +43,6 @@ class SaveOverrides(StrictRequest):
     frames: dict[str, dict[str, list[float] | None]] = Field(max_length=MAX_FRAMES_PER_SAVE)
 
 
-class ReviewDone(StrictRequest):
-    frames_reviewed: int = Field(ge=0)
-    total_frames: int = Field(ge=0)
-
-
 def _dataset_missing() -> HTTPException:
     return HTTPException(status_code=404, detail="Dataset not found for this job.")
 
@@ -98,15 +93,3 @@ async def save_overrides(
         raise _dataset_missing() from None
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@router.post("/completion", status_code=201, operation_id="review_complete",
-             summary="Mark the review finished")
-async def complete_review(
-    job_id: str, body: ReviewDone, request: Request, user: User = Depends(get_current_user),
-) -> dict[str, Any]:
-    """Records that the review step is done so training can start."""
-    try:
-        return await get_review_service(request).complete_review(job_id, body.frames_reviewed, body.total_frames)
-    except KeyError:
-        raise HTTPException(status_code=404, detail="Job not found.") from None

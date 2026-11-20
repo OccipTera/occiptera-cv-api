@@ -1926,27 +1926,6 @@
         "title": "ReanchorOperation",
         "type": "object"
       },
-      "ReviewDone": {
-        "additionalProperties": false,
-        "properties": {
-          "framesReviewed": {
-            "minimum": 0.0,
-            "title": "Framesreviewed",
-            "type": "integer"
-          },
-          "totalFrames": {
-            "minimum": 0.0,
-            "title": "Totalframes",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "framesReviewed",
-          "totalFrames"
-        ],
-        "title": "ReviewDone",
-        "type": "object"
-      },
       "ReviewFrame": {
         "properties": {
           "boxes": {
@@ -4181,61 +4160,6 @@
         "summary": "Get a re-anchor operation",
         "tags": [
           "Re-anchors"
-        ]
-      }
-    },
-    "/api/v1/jobs/{job_id}/review/completion": {
-      "post": {
-        "description": "Records that the review step is done so training can start.",
-        "operationId": "review_complete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "job_id",
-            "required": true,
-            "schema": {
-              "title": "Job Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ReviewDone"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Review Complete",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Mark the review finished",
-        "tags": [
-          "Review"
         ]
       }
     },

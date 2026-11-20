@@ -293,18 +293,10 @@ def test_v1_a_bad_save_changes_nothing_and_unknown_fields_are_refused(review_cli
     assert client.put(f"{V1}/overrides", json={"frames": {}, "extra": 1}).status_code == 422
 
 
-def test_v1_completing_the_review_records_it(review_client):
-    client, _ = review_client
-    done = client.post(f"{V1}/completion", json={"framesReviewed": 2, "totalFrames": 2})
-    assert done.status_code == 201 and done.json()["review"]["completed"] is True
-    assert client.post(f"{V1}/completion", json={"framesReviewed": -1, "totalFrames": 2}).status_code == 422
-
-
 def test_v1_review_is_owner_only(review_client):
     client, _ = review_client
     assert client.get("/api/v1/jobs/nope/review/frames/0").status_code == 404
     assert client.put("/api/v1/jobs/nope/review/overrides", json={"frames": {}}).status_code == 404
-    assert client.post("/api/v1/jobs/nope/review/completion", json={"framesReviewed": 1, "totalFrames": 1}).status_code == 404
 
 
 def test_v1_overrides_for_an_unknown_object_or_a_bad_box_are_refused(review_client):

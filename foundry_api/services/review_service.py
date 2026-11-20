@@ -9,7 +9,6 @@ lives in the ``jobreview`` table (one row per job), replacing the
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import json
 import math
@@ -33,7 +32,6 @@ from foundry_api.overrides import (
 )
 from foundry_api.review_index import INDEX_KEY
 from foundry_api.review_index import VERSION as INDEX_VERSION
-from foundry_api.storage import entities
 
 OVERRIDES_KEY = f"review/{OVERRIDES_FILENAME}"
 
@@ -304,29 +302,6 @@ class ReviewService:
         boxes = self._boxes(job_id, frame)
         overrides = self.get_box_overrides(job_id).get(f"{frame:06d}", {})
         return {"boxes": boxes, "overrides": overrides}
-
-    # -- review state (jobreview table) ------------------------------------
-
-    async def complete_review(
-        self, job_id: str, frames_reviewed: int, total_frames: int
-    ) -> dict[str, Any]:
-        job = await self._jobs.get_job(job_id)
-        if job is None:
-            raise KeyError("job")
-
-        review = {
-            "completed": True,
-            "framesReviewed": frames_reviewed,
-            "totalFrames": total_frames,
-            "updatedAt": _now_iso(),
-        }
-        entity = entities.review_to_entity(job_id, review)
-        await asyncio.to_thread(self._review_repo.upsert, entity)
-        # Write-through invalidation (plan §5.3) — TTL is the backstop.
-        await self._c.cache.delete(self.review_cache_key(job_id))
-        # Minimal ack (Issue 10E): the client only reads `review.completed` to
-        # flip its in-memory gate — the full job payload was dead weight.
-        return {"review": review}
 
     @staticmethod
     def review_cache_key(job_id: str) -> str:
