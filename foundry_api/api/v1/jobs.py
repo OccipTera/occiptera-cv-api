@@ -614,6 +614,9 @@ async def get_job(
         issues = (entry or {}).get("issues") or []
         runs = await get_training_service(request).list_runs(job_ids={job_id})
         objects = await objects_list()
+        version_service = request.app.state.container.services["versions"]
+        versions = await version_service.list(job_id)
+        changed = await version_service.draft_changed_since(job_id) if any(v["state"] == "ready" for v in versions) else False
         return derive_workflow(WorkflowFacts(
             has_video=bool(job.video_file),
             object_states=tuple(o.track_state for o in objects),
@@ -621,6 +624,8 @@ async def get_job(
             is_draft=bool(job.draft),
             quality_checked=entry is not None,
             flagged_pending=sum(1 for i in issues if i.get("status", "pending") == "pending"),
+            version_count=sum(1 for v in versions if v["state"] == "ready"),
+            draft_changed_since_version=changed,
             training_statuses=tuple(str(r.get("status", "")).upper() for r in runs),
         ))
 

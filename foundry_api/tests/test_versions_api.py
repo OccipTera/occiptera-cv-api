@@ -327,3 +327,14 @@ def test_a_finished_export_answers_with_a_short_link_as_json_when_asked(env):
     assert link.status_code == 200 and link.json()["url"].endswith(f"{export_id}.zip") and link.headers["cache-control"] == "no-store"
     listed = client.get(f"/api/v1/jobs/{JOB}/versions/{version['versionId']}/outputs").json()["items"][0]
     assert listed["state"] == "COMPLETED" and listed["result"]["downloadPath"].endswith(f"/exports/{export_id}/download")
+
+
+def test_the_dataset_step_opens_once_a_version_is_published_and_the_workflow_counts_versions(env):
+    client, _ = env
+    url = f"/api/v1/jobs/{JOB}"
+    before = client.get(url, params={"include": "workflow"}).json()["workflow"]
+    assert before["steps"]["dataset"] == "locked" and before["versions"] == 0
+    _ready_version(client)
+    after = client.get(url, params={"include": "workflow"}).json()["workflow"]
+    assert after["steps"]["dataset"] == "available" and after["versions"] == 1
+    assert after["draftChangedSinceVersion"] is False and after["steps"]["publish"] == "done"
