@@ -77,6 +77,11 @@ class ObjectTrack:
     start_time: float | None = None
     end_frame: int | None = None
     reanchors: list[Reanchor] = field(default_factory=list)
+    # Where this object is in tracking: "new", "tracking", "tracked" or "stale" (``draft_state.TrackState``). Kept
+    # out of ``to_dict`` on purpose: that payload feeds the annotations ETag and the worker request, and a run
+    # ending must not make a client's saved ETag go stale.
+    track_state: str = "new"
+    tracked_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {

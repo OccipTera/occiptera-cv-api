@@ -188,6 +188,8 @@ def object_to_entity(job_id: str, obj: ObjectTrack, now_iso: str | None = None) 
         "initialBbox": _encode(obj.initial_bbox.to_dict()),
         "endFrame": obj.end_frame,
         "reanchorsJson": _encode([r.to_dict() for r in obj.reanchors]),
+        "trackState": str(obj.track_state or "new"),
+        "trackedAt": obj.tracked_at,
         "createdAt": stamp,
         "updatedAt": stamp,
     }
@@ -205,6 +207,9 @@ def object_from_entity(entity: dict[str, Any]) -> ObjectTrack:
         initial_bbox=BoundingBox.from_dict(_decode(entity.get("initialBbox"), None)),
         end_frame=entity.get("endFrame"),
         reanchors=[Reanchor.from_dict(item) for item in reanchors_payload],
+        # Rows written before per-object states have no value; the objects service fills those in.
+        track_state=str(entity.get("trackState") or ""),
+        tracked_at=entity.get("trackedAt") or None,
     )
 
 
