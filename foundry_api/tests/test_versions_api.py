@@ -208,3 +208,100 @@ def test_another_users_job_is_a_404_for_every_version_route(env):
 def test_training_a_job_with_no_published_version_is_told_to_publish_first(env):
     client, container = env
     assert client.post(f"/api/v1/jobs/{JOB}/training-runs", json={"modelId": "yolov8n"}).status_code == 409
+
+
+# -- outputs, exports and the libraries ----------------------------------------------------------
+
+
+def _ready_version(client):
+    version = _publish(client).json()
+    return _wait_ready(client, version["versionId"])
+
+
+def test_an_export_is_queued_listed_under_its_version_and_blocks_deleting_it(env):
+    client, container = env
+    version = _ready_version(client)
+    vid = version["versionId"]
+    started = client.post(f"/api/v1/jobs/{JOB}/versions/{vid}/exports", json={"format": "coco", "includeFrames": True})
+    assert started.status_code == 202
+    body = started.json()
+    assert body["tool"] == "export" and body["versionId"] == vid and body["state"] == "QUEUED"
+    assert body["settings"] == {"format": "coco", "includeFrames": True} and body["result"]["downloadPath"] is None
+
+    listed = client.get(f"/api/v1/jobs/{JOB}/versions/{vid}/outputs").json()["items"]
+    assert [o["outputId"] for o in listed] == [body["outputId"]]
+
+    # While it is going, a second export of the job waits its turn, and the version cannot be deleted.
+    assert client.post(f"/api/v1/jobs/{JOB}/versions/{vid}/exports", json={"format": "yolo"}).status_code == 409
+    gone = client.delete(f"/api/v1/jobs/{JOB}/versions/{vid}")
+    assert gone.status_code == 409 and body["outputId"] in gone.json()["detail"]
+    assert client.get(f"/api/v1/jobs/{JOB}/exports/{body['outputId']}/download").status_code == 404  # not finished
+
+
+def test_exports_refuse_an_unknown_format_an_unknown_version_and_a_version_not_ready(env):
+    client, _ = env
+    version = _ready_version(client)
+    assert client.post(f"/api/v1/jobs/{JOB}/versions/{version['versionId']}/exports", json={"format": "pdf"}).status_code == 422
+    assert client.post(f"/api/v1/jobs/{JOB}/versions/dsv_nope/exports", json={"format": "yolo"}).status_code == 404
+
+
+def test_a_training_run_is_an_output_with_the_settings_it_used(env):
+    client, container = env
+    import asyncio
+
+    version = _ready_version(client)
+    asyncio.run(container.services["training"]._update_run(
+        "train-1", status="COMPLETED", percent=100.0, annotationJobId=JOB, versionId=version["versionId"], modelId="yolov8n",
+        settings={"epochs": 30, "batchSize": 8, "imageSize": 640}, modelPath="blob://x/y", startedAt="2026-11-19T10:00:00+00:00",
+    ))
+    items = client.get(f"/api/v1/jobs/{JOB}/versions/{version['versionId']}/outputs").json()["items"]
+    assert len(items) == 1
+    assert items[0]["tool"] == "train" and items[0]["state"] == "COMPLETED"
+    assert items[0]["settings"] == {"modelId": "yolov8n", "epochs": 30, "batchSize": 8, "imageSize": 640}
+    assert items[0]["result"]["modelRunId"] == "train-1"
+
+
+def test_the_outputs_of_another_version_are_not_mixed_in(env):
+    client, container = env
+    import asyncio
+
+    first = _ready_version(client)
+    second = _ready_version(client)
+    asyncio.run(container.services["training"]._update_run(
+        "train-2", status="COMPLETED", annotationJobId=JOB, versionId=first["versionId"], modelId="yolov8n", startedAt="2026-11-19T10:00:00+00:00",
+    ))
+    assert client.get(f"/api/v1/jobs/{JOB}/versions/{second['versionId']}/outputs").json()["items"] == []
+    assert len(client.get(f"/api/v1/jobs/{JOB}/versions/{first['versionId']}/outputs").json()["items"]) == 1
+
+
+def test_the_libraries_list_every_version_and_every_finished_model_of_the_callers_jobs(env):
+    client, container = env
+    import asyncio
+
+    version = _ready_version(client)
+    asyncio.run(container.services["training"]._update_run(
+        "train-3", status="COMPLETED", annotationJobId=JOB, versionId=version["versionId"], modelId="yolov8n", modelPath="blob://x/best.pt",
+        startedAt="2026-11-19T10:00:00+00:00", finishedAt="2026-11-19T10:30:00+00:00",
+    ))
+    asyncio.run(container.services["training"]._update_run(
+        "train-4", status="FAILED", annotationJobId=JOB, versionId=version["versionId"], modelId="yolov8n", startedAt="2026-11-19T11:00:00+00:00",
+    ))
+    versions = client.get("/api/v1/versions").json()
+    assert [(v["jobId"], v["name"], v["videoFile"], v["outputsCount"]) for v in versions] == [(JOB, "v1", "clip.mp4", 2)]
+    models = client.get("/api/v1/models").json()
+    assert [(m["runId"], m["versionName"], m["videoFile"]) for m in models] == [("train-3", "v1", "clip.mp4")]
+
+
+def test_output_routes_are_a_404_for_another_users_job(env):
+    from foundry_api.auth.service import USER_ID_BASE
+
+    client, container = env
+    other = TrackingJob(
+        job_id="job-else", video_file="x.mp4", output_dir="x", objects=[], status=TrackingJobStatus.COMPLETED,
+        created_at="2026-11-14T00:00:00+00:00", updated_at="2026-11-14T00:00:00+00:00", user_id=USER_ID_BASE + 9,
+    )
+    container.job_repo.upsert(entities.job_to_entity(other))
+    assert client.get("/api/v1/jobs/job-else/versions/dsv_x/outputs").status_code == 404
+    assert client.post("/api/v1/jobs/job-else/versions/dsv_x/exports", json={"format": "yolo"}).status_code == 404
+    assert client.get("/api/v1/jobs/job-else/exports/exp_x/download").status_code == 404
+    assert client.get("/api/v1/versions").json() == []

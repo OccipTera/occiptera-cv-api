@@ -266,6 +266,7 @@ class TrainingService:
                 "percent": round(float(run.get("percent", 0.0)), 2),
                 "jobId": run.get("annotationJobId"),
                 "versionId": run.get("versionId"),
+                "settings": run.get("settings") or {},
                 "modelId": run.get("modelId"),
                 "modelPath": run.get("modelPath"),
                 "error": run.get("error"),
@@ -356,6 +357,7 @@ class TrainingService:
             annotationJobId=job_id,
             modelId=model_id,
             versionId=version_id,
+            settings={"epochs": epochs, "batchSize": batch_size, "imageSize": image_size},
             startedAt=_now_iso(),
         )
         await self.publish_log(run_id, f"Queued DETECT training run with base model '{model_id}' "

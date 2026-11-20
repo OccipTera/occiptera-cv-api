@@ -218,6 +218,13 @@ class VersionService:
             for run in await training.list_runs(job_ids={job_id}):
                 if run.get("versionId") == version_id:
                     users.append(f"training run {run['runId']}")
+        if self._c.blob_client is not None:
+            from foundry_api import exports
+
+            records = await asyncio.to_thread(
+                exports.read_records, self._c.blob_client, self._c.settings.blob.training_container, job_id,
+            )
+            users += [f"export {r['exportId']}" for r in records if r.get("versionId") == version_id]
         return users
 
     async def delete(self, job_id: str, version_id: str) -> bool:

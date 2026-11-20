@@ -44,6 +44,7 @@ class TrainingRunSummary(CamelModel):
     percent: float = 0.0
     job_id: str | None = None
     version_id: str | None = None
+    settings: dict[str, Any] = Field(default_factory=dict)
     model_id: str | None = None
     model_path: str | None = None
     error: str | None = None

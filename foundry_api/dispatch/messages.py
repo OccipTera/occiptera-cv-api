@@ -25,6 +25,7 @@ class JobKind(str, Enum):
     MEDIA_PROBE = "media.probe"
     QUALITY_RUN = "quality.run"
     DATASET_PREPARE = "dataset.prepare"
+    DATASET_EXPORT = "dataset.export"
 
 
 # Logical queue per kind. Real queue names get a configurable prefix.
@@ -35,6 +36,7 @@ QUEUE_FOR_KIND: dict[JobKind, str] = {
     JobKind.MEDIA_PROBE: "jobs-media",
     JobKind.QUALITY_RUN: "jobs-media",
     JobKind.DATASET_PREPARE: "jobs-media",
+    JobKind.DATASET_EXPORT: "jobs-media",
 }
 
 POISON_SUFFIX = "-poison"

@@ -28,6 +28,16 @@
 | GET | `/api/v1/jobs/{job_id}/dataset/files/content` | Read one small dataset file (image, text, JSON or XML) | `dataset_getFile` |
 | DELETE | `/api/v1/jobs/{job_id}/video` | Remove the job's video | `video_delete` |
 
+## Dataset outputs
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/jobs/{job_id}/exports/{export_id}/download` | Download a finished export | `exports_download` |
+| POST | `/api/v1/jobs/{job_id}/versions/{version_id}/exports` | Export a version as a zip | `exports_start` |
+| GET | `/api/v1/jobs/{job_id}/versions/{version_id}/outputs` | Everything made from a version, newest first | `outputs_list` |
+| GET | `/api/v1/models` | Every trained model of your jobs | `models_library` |
+| GET | `/api/v1/versions` | Every version of your jobs | `versions_library` |
+
 ## Dataset versions
 
 | Method | Path | What it does | Operation id |

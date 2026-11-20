@@ -23,6 +23,7 @@ KIND_NAMES: dict[JobKind, str] = {
     JobKind.REANCHOR_RUN: "reanchor",
     JobKind.TRAINING_RUN: "training",
     JobKind.QUALITY_RUN: "quality",
+    JobKind.DATASET_EXPORT: "export",
 }
 
 

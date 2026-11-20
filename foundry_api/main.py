@@ -336,6 +336,9 @@ app.include_router(v1_job_runs_router)
 from foundry_api.api.v1.versions import router as v1_versions_router  # noqa: E402
 
 app.include_router(v1_versions_router)
+from foundry_api.api.v1.outputs import router as v1_outputs_router  # noqa: E402
+
+app.include_router(v1_outputs_router)
 from foundry_api.api.v1.training import router as v1_training_router  # noqa: E402
 
 app.include_router(v1_training_router)
