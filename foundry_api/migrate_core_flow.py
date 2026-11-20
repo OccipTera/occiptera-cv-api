@@ -1,4 +1,4 @@
-"""Move jobs that existed before the draft and versions model onto it.
+"""Move jobs that existed before the draft, versions and datasets models onto them.
 
     python -m foundry_api.migrate_core_flow --dry-run          # report what would change, change nothing
     python -m foundry_api.migrate_core_flow                    # do it
@@ -12,7 +12,11 @@ For every job:
   that dataset (no publish checklist; the build still applies the user's corrections and exclusions). Its training runs that
   have no version are pointed at it, so every model names the data it came from.
 
-Safe to run again: a job that already has a version, and objects that already have a state, are left alone.
+* Every version of the job belongs to a **dataset**: a dataset named after the video is created for the job (or the job's
+  existing one is used) and its versions are linked to it, keeping their numbers.
+
+Safe to run again: a job that already has a version, objects that already have a state, and versions that already
+belong to a dataset are left alone.
 """
 
 from __future__ import annotations
@@ -37,7 +41,7 @@ async def _dataset_exists(container, job_id: str) -> bool:
 
 async def migrate_job(container, job_id: str, *, dry_run: bool) -> dict[str, Any]:
     """Migrate one job. Returns what was (or, in a dry run, would be) done."""
-    report: dict[str, Any] = {"jobId": job_id, "objectsSet": {}, "importedVersion": None, "trainingRunsLinked": [], "notes": []}
+    report: dict[str, Any] = {"jobId": job_id, "objectsSet": {}, "importedVersion": None, "trainingRunsLinked": [], "dataset": None, "notes": []}
     jobs, objects_service = container.services["job"], container.services["objects"]
     job = await jobs.get_job(job_id)
     if job is None:
@@ -75,6 +79,24 @@ async def migrate_job(container, job_id: str, *, dry_run: bool) -> dict[str, Any
                         training._runs[run_id]["versionId"] = version["versionId"]
                         await training._persist_run(run_id)
                         report["trainingRunsLinked"].append(run_id)
+
+    # 3. every version belongs to a dataset
+    legacy = [v for v in await versions.list(job_id) if not v.get("datasetId")]
+    if legacy or (dry_run and report["importedVersion"]):
+        count = len(legacy) + (1 if dry_run and report["importedVersion"] else 0)
+        existing = await container.services["datasets"].for_job(job_id, int(job.user_id or 0))
+        if dry_run:
+            name = existing["name"] if existing else await container.services["datasets"].suggest_name(job.video_file, int(job.user_id or 0))
+            report["dataset"] = f"{name} with {count} version(s)" + ("" if existing else " (new)")
+        else:
+            dataset = existing or await versions.resolve_dataset(job, None)
+            from foundry_api.storage import entities
+
+            for version in legacy:
+                await asyncio.to_thread(
+                    container.version_repo.upsert, entities.version_to_entity(job_id, {**version, "datasetId": dataset["datasetId"]}),
+                )
+            report["dataset"] = f"{dataset['name']} with {len(legacy)} version(s)"
     return report
 
 
@@ -98,6 +120,8 @@ def _summary(reports: list[dict[str, Any]], dry_run: bool) -> str:
             parts.append(f"imported {r['importedVersion']}")
         if r["trainingRunsLinked"]:
             parts.append(f"{len(r['trainingRunsLinked'])} training run(s) linked")
+        if r["dataset"]:
+            parts.append(f"dataset {r['dataset']}")
         parts += r["notes"]
         lines.append(f"  job {r['jobId']}: " + ("; ".join(parts) if parts else "nothing to do"))
     return "\n".join(lines)
