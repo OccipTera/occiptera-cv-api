@@ -34,7 +34,7 @@ def test_each_kind_of_work_is_named_and_internal_kinds_are_left_out():
 
 def test_my_activity_lists_only_my_active_runs_and_is_empty_when_idle(client):
     test_client, container = client
-    assert test_client.get("/api/v1/me/activity").json() == {"items": []}
+    assert test_client.get("/api/v1/me/activity").json() == {"items": [], "recent": [], "activitySeenAt": None}
     me = test_client.get("/api/v1/me").json()
     runs = container.services["runs"]
     mine = _run(JobKind.TRAINING_RUN)

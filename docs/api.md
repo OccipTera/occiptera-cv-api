@@ -85,6 +85,7 @@
 | GET | `/api/v1/me` | The signed-in user | `me_get` |
 | PATCH | `/api/v1/me` | Change your display name | `me_update` |
 | GET | `/api/v1/me/activity` | Everything of yours that is running in the background | `me_activity` |
+| POST | `/api/v1/me/activity/seen` | Record that you looked at your activity | `me_activitySeen` |
 | GET | `/api/v1/me/preferences` | Your saved interface preferences | `me_preferencesGet` |
 | PATCH | `/api/v1/me/preferences` | Change some of your interface preferences | `me_preferencesUpdate` |
 | PUT | `/api/v1/me/recent-jobs/{job_id}` | Record that you opened a job | `me_openJob` |

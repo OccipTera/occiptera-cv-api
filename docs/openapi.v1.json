@@ -82,6 +82,11 @@
             ],
             "title": "Queuedat"
           },
+          "runId": {
+            "default": "",
+            "title": "Runid",
+            "type": "string"
+          },
           "stage": {
             "anyOf": [
               {
@@ -130,11 +135,29 @@
       },
       "ActivityList": {
         "properties": {
+          "activitySeenAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activityseenat"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/Activity"
             },
             "title": "Items",
+            "type": "array"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/Activity"
+            },
+            "title": "Recent",
             "type": "array"
           }
         },
@@ -1536,6 +1559,17 @@
         "additionalProperties": false,
         "description": "Interface choices that follow you between browsers. Every field is optional;\n``PATCH`` changes only the fields you send.",
         "properties": {
+          "activitySeenAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Activityseenat"
+          },
           "classPalette": {
             "anyOf": [
               {
@@ -5711,8 +5745,59 @@
     },
     "/api/v1/me/activity": {
       "get": {
-        "description": "One entry per waiting or running piece of work (tracking, training, quality check, re-annotate), across all your jobs.",
+        "description": "One entry per waiting or running piece of work (tracking, training, quality check, re-anchor, export), across all your jobs.\n\n``?include=recent`` adds the work that ended in the last 7 days and ``activitySeenAt``, the time you last opened the\nActivity center: what ended after it is what happened while you were away.",
         "operationId": "me_activity",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Include"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Everything of yours that is running in the background",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
+    "/api/v1/me/activity/seen": {
+      "post": {
+        "description": "Sets ``activitySeenAt`` to now. Safe to repeat; the response is the (running only) activity list.",
+        "operationId": "me_activitySeen",
         "responses": {
           "200": {
             "content": {
@@ -5725,7 +5810,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Everything of yours that is running in the background",
+        "summary": "Record that you looked at your activity",
         "tags": [
           "Me"
         ]
