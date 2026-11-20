@@ -233,7 +233,9 @@ def _seed_completed_job(container, job_id, upload_root, objects):
     container.job_repo.upsert(entities.job_to_entity(job))
 
     for o in objects:
-        container.object_repo.upsert(entities.object_to_entity(job_id, ObjectTrack.from_dict(o)))
+        tracked = ObjectTrack.from_dict(o)
+        tracked.track_state = "tracked"  # the dataset was built by a finished run
+        container.object_repo.upsert(entities.object_to_entity(job_id, tracked))
     container.staging.publish_directory(
         container.settings.blob.dataset_container,
         f"{job_id}/",
@@ -529,6 +531,13 @@ def test_v1_reanchor_batch_rules(env):
     assert client.post(url, json={"items": [_item(1), _item(1, 6)]}).status_code == 422
     assert client.post(url, json={"items": [_item(99)]}).status_code == 404
     assert client.post(url, json={"items": [_item(1), _item(2)]}).status_code == 202
+    # The objects of a running re-anchor are busy: nothing else may start on them until it ends.
+    assert client.post(url, json={"items": [_item(1)]}).status_code == 409
+    import asyncio
+
+    from foundry_api.draft_state import TrackState
+
+    asyncio.run(container.services["objects"].set_states("job-b2", [1, 2], TrackState.TRACKED))  # the run ended
     bad_box = _item(1)
     bad_box["bbox"] = {"x1": 10, "y1": 10, "x2": 5, "y2": 5}
     assert client.post(url, json={"items": [bad_box]}).status_code == 400
@@ -685,10 +694,37 @@ def test_the_quality_check_is_refused_until_tracking_has_finished(env):
 
     service = container.services["job"]
     job = asyncio.run(service.get_job("job-half"))
-    job.status = TrackingJobStatus.CANCELLED  # a run stopped halfway leaves a partial dataset behind
+    job.status = TrackingJobStatus.TRACKING  # a run that is still building the dataset
     asyncio.run(service.persist(job))
     res = client.post("/api/v1/jobs/job-half/quality-checks")
     assert res.status_code == 409 and res.json()["code"] == "quality.tracking_incomplete"
+
+
+def test_the_quality_check_is_refused_when_no_object_has_results(env):
+    import asyncio
+
+    from foundry_api.draft_state import TrackState
+
+    client, container, upload_root, _ = env
+    _seed_completed_job(container, "job-none", upload_root, OBJECTS)
+    asyncio.run(container.services["objects"].set_states("job-none", [o["object_id"] for o in OBJECTS], TrackState.NEW))
+    res = client.post("/api/v1/jobs/job-none/quality-checks")
+    assert res.status_code == 409 and res.json()["code"] == "quality.tracking_incomplete"
+
+
+def test_a_failed_run_leaves_the_other_objects_checkable(env):
+    """A run that failed for some objects does not stop the check of the objects that still have results."""
+    import asyncio
+
+    from foundry_api.models import TrackingJobStatus
+
+    client, container, upload_root, _ = env
+    _seed_completed_job(container, "job-fail", upload_root, OBJECTS)
+    service = container.services["job"]
+    job = asyncio.run(service.get_job("job-fail"))
+    job.status = TrackingJobStatus.FAILED
+    asyncio.run(service.persist(job))
+    assert client.post("/api/v1/jobs/job-fail/quality-checks").status_code != 409
 
 
 def test_stopping_or_failing_a_run_removes_its_partial_results(env):

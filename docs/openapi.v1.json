@@ -1428,6 +1428,11 @@
             "title": "Detail",
             "type": "object"
           },
+          "droppedCorrections": {
+            "default": 0,
+            "title": "Droppedcorrections",
+            "type": "integer"
+          },
           "jobId": {
             "title": "Jobid",
             "type": "string"
@@ -1569,6 +1574,15 @@
             "maxLength": 100,
             "title": "Modelid",
             "type": "string"
+          },
+          "scope": {
+            "default": "changed",
+            "enum": [
+              "changed",
+              "all"
+            ],
+            "title": "Scope",
+            "type": "string"
           }
         },
         "title": "StartTrackingRun",
@@ -1637,6 +1651,32 @@
           "description"
         ],
         "title": "TrackingModelOption",
+        "type": "object"
+      },
+      "TrackingPreview": {
+        "properties": {
+          "droppedCorrections": {
+            "title": "Droppedcorrections",
+            "type": "integer"
+          },
+          "objectIds": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Objectids",
+            "type": "array"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "objectIds",
+          "droppedCorrections"
+        ],
+        "title": "TrackingPreview",
         "type": "object"
       },
       "TrackingRun": {
@@ -3921,6 +3961,63 @@
           }
         },
         "summary": "Start tracking",
+        "tags": [
+          "Tracking runs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/tracking-runs/preview": {
+      "get": {
+        "description": "The objects a run of this scope would track and how many corrections would be dropped. Changes nothing.",
+        "operationId": "trackingRuns_preview",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "scope",
+            "required": false,
+            "schema": {
+              "default": "changed",
+              "enum": [
+                "changed",
+                "all"
+              ],
+              "title": "Scope",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackingPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What a tracking run would track, and what it would drop",
         "tags": [
           "Tracking runs"
         ]

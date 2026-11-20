@@ -9,13 +9,14 @@ place in line while it waits. Needs durable dispatch (the queue settings).
 
 from __future__ import annotations
 
-
-from typing import Any
+import asyncio
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import Field
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api import corrections
 from foundry_api.application.tracking_runs import StartRefused, start_tracking_run
 from foundry_api.auth.access import require_job_access
 from foundry_api.config.tunables import get_tunables
@@ -24,12 +25,14 @@ from foundry_api.dependencies import (
     get_current_user,
     get_job_service,
     get_objects_service,
+    get_quality_service,
     get_tracking_service,
 )
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.dispatch.service import RunNotFound, RunService
 from foundry_api.dispatch.state_machine import TERMINAL
+from foundry_api.draft_state import TrackState, objects_to_track, parse_state
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from foundry_api.models import User
 from foundry_api.progress import overall_percent
@@ -39,6 +42,14 @@ router = APIRouter(prefix="/api/v1/jobs/{job_id}/tracking-runs", tags=["Tracking
 
 class StartTrackingRun(StrictRequest):
     model_id: str = Field(default="-1", max_length=100)
+    # "changed" tracks the objects that are new or whose seed changed; "all" tracks every object again and drops all corrections.
+    scope: Literal["changed", "all"] = "changed"
+
+
+class TrackingPreview(CamelModel):
+    scope: str
+    object_ids: list[int]
+    dropped_corrections: int
 
 
 class TrackingRun(CamelModel):
@@ -90,9 +101,23 @@ async def _get_run(runs: RunService, job_id: str, run_id: str) -> RunRecord:
     return run
 
 
-def _reset_results(request):
-    """Forget what the previous tracking built (the new run replaces the dataset)."""
-    return get_tracking_service(request).reset_results
+@router.get("/preview", response_model=TrackingPreview, operation_id="trackingRuns_preview",
+            summary="What a tracking run would track, and what it would drop")
+async def preview_run(
+    job_id: str, request: Request, scope: Literal["changed", "all"] = "changed",
+    user: User = Depends(get_current_user),
+):
+    """The objects a run of this scope would track and how many corrections would be dropped. Changes nothing."""
+    container = request.app.state.container
+    objects = await get_objects_service(request).list(job_id)
+    ids = objects_to_track(objects, scope)
+    drop_ids = [o.object_id for o in objects if o.object_id in ids and (scope == "all" or parse_state(o.track_state) is TrackState.STALE)]
+    dropped = 0
+    if drop_ids and container.blob_client is not None:
+        dropped = await asyncio.to_thread(
+            corrections.count_drop, container.blob_client, container.settings.blob.dataset_container, job_id, drop_ids,
+        )
+    return TrackingPreview(scope=scope, object_ids=ids, dropped_corrections=dropped)
 
 
 @router.post("", status_code=202, response_model=TrackingRun, operation_id="trackingRuns_start",
@@ -126,12 +151,16 @@ async def start_run(
                 tracking_service=get_tracking_service(request),
                 dataset_container=container.settings.blob.dataset_container,
                 upload_dir=container.settings.upload_dir,
-                reset=_reset_results(request),
+                scope=body.scope,
+                blob_client=container.blob_client,
+                lock_container=get_tunables().job_requests_container,
+                clear_quality=get_quality_service(request).clear_quality,
             )
         except StartRefused as exc:
             status = {
                 StartRefused.NOT_FOUND: 404, StartRefused.RUNNING: 409, StartRefused.NO_VIDEO: 422,
                 StartRefused.NO_OBJECTS: 422, StartRefused.LIMIT: 429, StartRefused.NOT_QUEUED: 502,
+                StartRefused.NOTHING_TO_TRACK: 409,
             }[exc.reason]
             raise HTTPException(status_code=status, detail=str(exc)) from exc
 

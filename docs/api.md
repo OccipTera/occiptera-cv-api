@@ -108,6 +108,7 @@
 |---|---|---|---|
 | GET | `/api/v1/jobs/{job_id}/tracking-runs` | List a job's tracking runs, newest first | `trackingRuns_list` |
 | POST | `/api/v1/jobs/{job_id}/tracking-runs` | Start tracking | `trackingRuns_start` |
+| GET | `/api/v1/jobs/{job_id}/tracking-runs/preview` | What a tracking run would track, and what it would drop | `trackingRuns_preview` |
 | GET | `/api/v1/jobs/{job_id}/tracking-runs/{run_id}` | Get a tracking run | `trackingRuns_get` |
 | POST | `/api/v1/jobs/{job_id}/tracking-runs/{run_id}/cancel` | Cancel a tracking run | `trackingRuns_cancel` |
 

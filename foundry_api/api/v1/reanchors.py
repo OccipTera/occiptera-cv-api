@@ -49,6 +49,8 @@ class ReanchorOperation(CamelModel):
     job_id: str
     status: str
     detail: dict[str, Any] = Field(default_factory=dict)
+    # Corrections of the re-anchored objects from the new start frame on, dropped because the boxes they described are replaced.
+    dropped_corrections: int = 0
 
 
 @router.post("", status_code=202, response_model=ReanchorOperation, operation_id="reanchors_start",
@@ -83,7 +85,9 @@ async def start_reanchor(
         raise HTTPException(status_code=409, detail="A re-anchor is already in progress for this job.")
     operation_id = str(started.get("operation_id") or started.get("operationId") or "")
     response.headers["Location"] = f"/api/v1/jobs/{job_id}/reanchors/{operation_id}"
-    return await _operation(request, job_id, operation_id)
+    operation = await _operation(request, job_id, operation_id)
+    operation["droppedCorrections"] = int(started.get("droppedCorrections") or 0)
+    return operation
 
 
 async def _operation(request: Request, job_id: str, operation_id: str) -> dict[str, Any]:
