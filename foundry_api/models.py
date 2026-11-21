@@ -5,19 +5,6 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Any
 
-# Workflow step names in order. The index of a step in this tuple is its
-# position in the five-step workflow (Annotate -> Tracking -> Re-annotate ->
-# Review -> Train) and MUST match ``WORKFLOW_STEPS`` in
-# ``client/src/state/stepper.ts`` — the client and backend both key off these
-# indexes for the persisted ``steps`` state. Legacy jobs persisted with the
-# old layouts load fine: a missing ``review`` key reads as "pending".
-WORKFLOW_STEP_NAMES: tuple[str, ...] = (
-    "annotate", "tracking", "reannotate", "review", "train",
-)
-WORKFLOW_STEP_INDEX: dict[str, int] = {
-    name: index for index, name in enumerate(WORKFLOW_STEP_NAMES)
-}
-
 
 @dataclass
 class BoundingBox:
@@ -77,6 +64,11 @@ class ObjectTrack:
     start_time: float | None = None
     end_frame: int | None = None
     reanchors: list[Reanchor] = field(default_factory=list)
+    # Where this object is in tracking: "new", "tracking", "tracked" or "stale" (``draft_state.TrackState``). Kept
+    # out of ``to_dict`` on purpose: that payload feeds the annotations ETag and the worker request, and a run
+    # ending must not make a client's saved ETag go stale.
+    track_state: str = "new"
+    tracked_at: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -89,6 +81,10 @@ class ObjectTrack:
             "end_frame": self.end_frame,
             "reanchors": [reanchor.to_dict() for reanchor in self.reanchors],
         }
+
+    def to_view(self) -> dict[str, Any]:
+        """What the API shows for an object: the payload plus where it is in tracking."""
+        return {**self.to_dict(), "track_state": self.track_state or "new", "tracked_at": self.tracked_at}
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any] | None) -> "ObjectTrack":
@@ -343,82 +339,6 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _step_status(steps: dict[str, Any], step: str) -> str:
-    """Read a step's authoritative status, deriving it from ``completed``.
-
-    Legacy jobs have no ``status`` key; for them (and for any step missing from
-    the map) the status is derived from the ``completed`` map so the client
-    renders the same result without a data migration.
-    """
-    status = steps.get("status")
-    if isinstance(status, dict) and step in status:
-        return status[step]
-    completed = steps.get("completed")
-    return "completed" if isinstance(completed, dict) and step in completed else "pending"
-
-
-def record_step(job: TrackingJob, step: str) -> None:
-    """Mark a workflow step completed and grow ``maxReached`` (idempotent).
-
-    Updates ``job.steps["completed"][step]`` with a UTC timestamp, sets
-    ``job.steps["status"][step] = "completed"``, sets
-    ``maxReached = max(maxReached, index(step))``, and refreshes ``updatedAt``.
-    The caller is responsible for persisting via ``JobService``. Unknown step
-    names are ignored so a typo can never corrupt the record.
-    """
-    if step not in WORKFLOW_STEP_INDEX:
-        return
-    index = WORKFLOW_STEP_INDEX[step]
-    steps = job.steps if isinstance(job.steps, dict) else {}
-    completed = steps.get("completed")
-    if not isinstance(completed, dict):
-        completed = {}
-        steps["completed"] = completed
-    completed[step] = {"at": _now_iso()}
-    status = steps.get("status")
-    if not isinstance(status, dict):
-        status = {}
-        steps["status"] = status
-    status[step] = "completed"
-    try:
-        current_max = int(steps.get("maxReached", 0))
-    except (TypeError, ValueError):
-        current_max = 0
-    steps["maxReached"] = max(current_max, index)
-    steps["updatedAt"] = _now_iso()
-    job.steps = steps
-
-
-def invalidate_steps_from(job: TrackingJob, step: str) -> None:
-    """Drop completed entries at ``step`` and above; clamp ``maxReached``.
-
-    Mirrors the client's ``stepper.clampTo`` semantics: when a step's results
-    become stale (a fresh tracking run, or an edit to a COMPLETED job), every
-    step at or after it is no longer complete. ``maxReached`` is clamped to
-    ``index(step) - 1`` (the last still-valid step), floored at 0. The
-    ``status`` map is reset to ``"pending"`` for every step at or after
-    ``step`` (mirroring the ``completed`` drop). A no-op when the job has no
-    ``steps`` record yet. The caller persists.
-    """
-    if step not in WORKFLOW_STEP_INDEX or not isinstance(job.steps, dict):
-        return
-    index = WORKFLOW_STEP_INDEX[step]
-    completed = job.steps.get("completed")
-    if isinstance(completed, dict):
-        for name in [n for n in completed if WORKFLOW_STEP_INDEX.get(n, -1) >= index]:
-            del completed[name]
-    status = job.steps.get("status")
-    if isinstance(status, dict):
-        for name in [n for n in status if WORKFLOW_STEP_INDEX.get(n, -1) >= index]:
-            status[name] = "pending"
-    try:
-        current_max = int(job.steps.get("maxReached", 0))
-    except (TypeError, ValueError):
-        current_max = 0
-    job.steps["maxReached"] = max(0, min(current_max, index - 1))
-    job.steps["updatedAt"] = _now_iso()
-
-
 # ---------------------------------------------------------------------------
 # Authentication / user identity (plan AUTH-USER-MANAGEMENT-PLAN.md §2.4)
 # ---------------------------------------------------------------------------
@@ -435,30 +355,12 @@ from auth_core.models import (  # noqa: E402
 )
 
 
-def job_step_status(job: TrackingJob) -> dict[str, str]:
-    """Return the authoritative per-step status map for a job.
-
-    Every workflow step is present, each ``"completed"`` or ``"pending"``.
-    Derived from ``job.steps`` (falling back to the ``completed`` map for
-    legacy jobs without a ``status`` key). A job with no ``steps`` record at
-    all is all ``"pending"``.
-    """
-    if not isinstance(job.steps, dict):
-        return {name: "pending" for name in WORKFLOW_STEP_NAMES}
-    return {name: _step_status(job.steps, name) for name in WORKFLOW_STEP_NAMES}
-
-
 __all__ = [
     "BoundingBox",
     "Reanchor",
     "ObjectTrack",
     "TrackingJobStatus",
     "TrackingJob",
-    "WORKFLOW_STEP_NAMES",
-    "WORKFLOW_STEP_INDEX",
-    "record_step",
-    "invalidate_steps_from",
-    "job_step_status",
     "ExternalIdentity",
     "User",
     "USER_STATUS_ACTIVE",

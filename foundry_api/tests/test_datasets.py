@@ -187,11 +187,6 @@ def test_v1_dataset_routes_are_owner_only_and_404_without_a_dataset(client_and_j
     assert client.get("/api/v1/jobs/job-inflight/dataset").status_code == 404  # a job with no output yet
 
 
-def test_v1_lists_your_datasets(client_and_jobs):
-    client, _ = client_and_jobs
-    assert {d["id"] for d in client.get("/api/v1/datasets").json()} == {"job-a", "job-b"}
-
-
 def test_v1_deleting_the_video_clears_it_from_the_job(client_and_jobs):
     client, container = client_and_jobs
     from foundry_api.blob import keys

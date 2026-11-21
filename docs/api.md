@@ -22,11 +22,45 @@
 
 | Method | Path | What it does | Operation id |
 |---|---|---|---|
-| GET | `/api/v1/datasets` | Your datasets (jobs that have tracking output) | `datasets_list` |
 | GET | `/api/v1/jobs/{job_id}/dataset` | What the job's dataset contains | `dataset_get` |
 | GET | `/api/v1/jobs/{job_id}/dataset/files` | List one folder of the dataset | `dataset_listFiles` |
 | GET | `/api/v1/jobs/{job_id}/dataset/files/content` | Read one small dataset file (image, text, JSON or XML) | `dataset_getFile` |
 | DELETE | `/api/v1/jobs/{job_id}/video` | Remove the job's video | `video_delete` |
+
+## Dataset outputs
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/jobs/{job_id}/exports/{export_id}/download` | Download a finished export | `exports_download` |
+| POST | `/api/v1/jobs/{job_id}/versions/{version_id}/exports` | Export a version as a zip | `exports_start` |
+| GET | `/api/v1/jobs/{job_id}/versions/{version_id}/outputs` | Everything made from a version, newest first | `outputs_list` |
+| GET | `/api/v1/models` | Every trained model of your datasets | `models_library` |
+
+## Dataset versions
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/jobs/{job_id}/publish-check` | What stops this job's dataset from being published | `versions_publishCheck` |
+| GET | `/api/v1/jobs/{job_id}/versions` | List a job's versions, newest first | `versions_list` |
+| POST | `/api/v1/jobs/{job_id}/versions` | Publish the draft as a new version | `versions_publish` |
+| GET | `/api/v1/jobs/{job_id}/versions/{version_id}` | Get a version | `versions_get` |
+| DELETE | `/api/v1/jobs/{job_id}/versions/{version_id}` | Delete a version | `versions_delete` |
+
+## Datasets
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/datasets` | Your datasets, newest first | `datasets_list` |
+| GET | `/api/v1/datasets/{dataset_id}` | Get a dataset | `datasets_get` |
+| PATCH | `/api/v1/datasets/{dataset_id}` | Rename a dataset | `datasets_rename` |
+| GET | `/api/v1/datasets/{dataset_id}/exports/{export_id}/download` | Download a finished export | `datasets_downloadExport` |
+| GET | `/api/v1/datasets/{dataset_id}/versions` | A dataset's versions, newest first | `datasets_versions` |
+| GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}` | Get one version of a dataset | `datasets_version` |
+| DELETE | `/api/v1/datasets/{dataset_id}/versions/{version_id}` | Delete a version | `datasets_deleteVersion` |
+| POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/exports` | Export a version as a zip | `datasets_startExport` |
+| GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/outputs` | Everything made from a version, newest first | `datasets_outputs` |
+| POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/training-runs` | Train a model on a version | `datasets_startTraining` |
+| GET | `/api/v1/models/{run_id}` | One trained model: what it was trained on and how it scored | `models_get` |
 
 ## Health
 
@@ -34,6 +68,12 @@
 |---|---|---|---|
 | GET | `/health/live` | Liveness probe | `health_live` |
 | GET | `/health/ready` | Readiness probe | `health_ready` |
+
+## Job runs
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/jobs/{job_id}/runs` | List every background run of the job, newest first | `jobRuns_list` |
 
 ## Jobs
 
@@ -46,7 +86,10 @@
 | DELETE | `/api/v1/jobs/{job_id}` | Delete a job and all of its data | `jobs_delete` |
 | GET | `/api/v1/jobs/{job_id}/annotations` | Get a job's classes and objects | `annotations_get` |
 | PUT | `/api/v1/jobs/{job_id}/annotations` | Replace a job's classes and objects | `annotations_replace` |
+| GET | `/api/v1/jobs/{job_id}/scrub` | The job's timeline preview sprite | `jobs_getScrub` |
 | GET | `/api/v1/jobs/{job_id}/thumbnail` | The job's first-frame picture | `jobs_getThumbnail` |
+| GET | `/api/v1/jobs/{job_id}/video` | The job's video (HTTP Range supported) | `jobs_getVideo` |
+| POST | `/api/v1/jobs/{job_id}/video-ticket` | A short-lived ticket for the video route | `jobs_createVideoTicket` |
 
 ## Me
 
@@ -56,6 +99,7 @@
 | GET | `/api/v1/me` | The signed-in user | `me_get` |
 | PATCH | `/api/v1/me` | Change your display name | `me_update` |
 | GET | `/api/v1/me/activity` | Everything of yours that is running in the background | `me_activity` |
+| POST | `/api/v1/me/activity/seen` | Record that you looked at your activity | `me_activitySeen` |
 | GET | `/api/v1/me/preferences` | Your saved interface preferences | `me_preferencesGet` |
 | PATCH | `/api/v1/me/preferences` | Change some of your interface preferences | `me_preferencesUpdate` |
 | PUT | `/api/v1/me/recent-jobs/{job_id}` | Record that you opened a job | `me_openJob` |
@@ -88,7 +132,6 @@
 
 | Method | Path | What it does | Operation id |
 |---|---|---|---|
-| POST | `/api/v1/jobs/{job_id}/review/completion` | Mark the review finished | `review_complete` |
 | GET | `/api/v1/jobs/{job_id}/review/frames/{frame_index}` | One frame's boxes, the reviewer's edits and a link to its image | `review_getFrame` |
 | GET | `/api/v1/jobs/{job_id}/review/overrides` | Every edit the reviewer has made, by frame | `review_getOverrides` |
 | PUT | `/api/v1/jobs/{job_id}/review/overrides` | Save the reviewer's box edits | `review_saveOverrides` |
@@ -99,6 +142,7 @@
 |---|---|---|---|
 | GET | `/api/v1/jobs/{job_id}/tracking-runs` | List a job's tracking runs, newest first | `trackingRuns_list` |
 | POST | `/api/v1/jobs/{job_id}/tracking-runs` | Start tracking | `trackingRuns_start` |
+| GET | `/api/v1/jobs/{job_id}/tracking-runs/preview` | What a tracking run would track, and what it would drop | `trackingRuns_preview` |
 | GET | `/api/v1/jobs/{job_id}/tracking-runs/{run_id}` | Get a tracking run | `trackingRuns_get` |
 | POST | `/api/v1/jobs/{job_id}/tracking-runs/{run_id}/cancel` | Cancel a tracking run | `trackingRuns_cancel` |
 
@@ -121,8 +165,9 @@
 | POST | `/api/v1/jobs/{job_id}/video-uploads` | Start (or resume) a video upload | `videoUploads_create` |
 | GET | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}` | Status of an upload | `videoUploads_get` |
 | DELETE | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}` | Cancel an upload | `videoUploads_cancel` |
+| PUT | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/blocks/{index}` | Store one block of the upload | `videoUploads_putBlock` |
 | POST | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/complete` | Finish an upload and queue its check | `videoUploads_complete` |
-| POST | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/sas` | Renew the upload link | `videoUploads_renew` |
+| POST | `/api/v1/jobs/{job_id}/video-uploads/{upload_id}/sas` | Renew the upload (its expiry and limits) | `videoUploads_renew` |
 
 ## Error codes
 
@@ -133,7 +178,7 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 |---|---|---|
 | `dataset.file_not_found` | 404 | That dataset file does not exist. |
 | `dataset.folder_not_found` | 404 | That dataset folder does not exist. |
-| `dataset.not_found` | 404 | The job has no dataset (yet). |
+| `dataset.not_found` | 404 | The dataset does not exist or is not yours. |
 | `dispatch.unavailable` | 503 | Work queues are not configured. |
 | `file.too_large` | 413 | The file is too large to preview. |
 | `file.unsupported_type` | 415 | That kind of file cannot be previewed. |
@@ -145,7 +190,10 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `precondition.failed` | 412 | The resource changed since you read it; reload and retry. |
 | `precondition.required` | 428 | Send If-Match with the ETag you last read. |
 | `quality.issue_not_found` | 404 | A flagged frame in the request does not exist. |
+| `quality.tracking_incomplete` | 409 | The quality check needs a tracking run that finished. |
+| `reanchor.no_dataset` | 404 | The job has no tracked dataset to re-anchor from. |
 | `reanchor.not_found` | 404 | The re-anchor operation is unknown for this job. |
+| `reanchor.object_not_found` | 404 | An object in the request is not part of the job. |
 | `request.invalid_cursor` | 400 | The page cursor is not valid. |
 | `request.invalid_include` | 400 | An include value is not recognised. |
 | `run.already_running` | 409 | A run of this kind is already in progress. |
@@ -154,4 +202,8 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `run.not_found` | 404 | The run does not exist or is not yours. |
 | `run.queue_failed` | 502 | The run could not be queued. |
 | `storage.unavailable` | 503 | Storage is temporarily unavailable. |
+| `version.bad_target` | 400 | That dataset cannot be published to. |
+| `version.blocked` | 409 | Something has to be fixed before this job can be published. |
+| `version.in_use` | 409 | A model or another output uses this version. |
+| `version.not_found` | 404 | The version does not exist for this job. |
 | `video.not_found` | 404 | The job has no video. |

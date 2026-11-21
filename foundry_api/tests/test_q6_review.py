@@ -52,7 +52,6 @@ def test_another_users_job_is_404_on_every_endpoint(env):
     client, c = env
     seed(c, "9999", USER_ID_BASE + 3)
     for res in (
-        client.post("/api/v1/jobs/9999/review/completion", json={"framesReviewed": 1, "totalFrames": 1}),
         client.get("/api/v1/jobs/9999/review/frames/0"),
         client.get("/api/v1/jobs/9999/review/overrides"),
         client.put("/api/v1/jobs/9999/review/overrides", json={"frames": {}}),
@@ -62,10 +61,7 @@ def test_another_users_job_is_404_on_every_endpoint(env):
 
 def test_unknown_job_is_404(env):
     client, _ = env
-    _assert_problem(
-        client.post("/api/v1/jobs/nope/review/completion", json={"framesReviewed": 1, "totalFrames": 1}),
-        404,
-    )
+    _assert_problem(client.get("/api/v1/jobs/nope/review/overrides"), 404)
 
 
 def test_review_without_a_finished_dataset_is_404(env):
@@ -81,27 +77,6 @@ def test_saving_overrides_without_a_dataset_is_404(env):
     _assert_problem(
         client.put("/api/v1/jobs/1001/review/overrides", json={"frames": {"000000": {"1": [0, 0, 5, 5]}}}),
         404, code="dataset.not_found",
-    )
-
-
-def test_completion_with_negative_frames_is_422(env):
-    client, _ = env
-    _assert_problem(
-        client.post("/api/v1/jobs/1001/review/completion", json={"framesReviewed": -1, "totalFrames": 1}),
-        422, code="request.validation_failed",
-    )
-
-
-def test_completion_with_missing_fields_is_422(env):
-    client, _ = env
-    _assert_problem(client.post("/api/v1/jobs/1001/review/completion", json={}), 422)
-
-
-def test_completion_rejects_unknown_field(env):
-    client, _ = env
-    _assert_problem(
-        client.post("/api/v1/jobs/1001/review/completion", json={"framesReviewed": 1, "totalFrames": 1, "bogus": 1}),
-        422,
     )
 
 
@@ -147,7 +122,6 @@ def test_save_overrides_with_bad_box_shape_is_400(env):
 def test_error_bodies_leak_no_stack_trace_or_internal_path(env):
     client, _ = env
     for res in (
-        client.post("/api/v1/jobs/1001/review/completion", json={}),
         client.get("/api/v1/jobs/1001/review/frames/0"),
         client.get("/api/v1/jobs/nope/review/overrides"),
     ):

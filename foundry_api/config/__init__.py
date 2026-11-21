@@ -108,6 +108,8 @@ class BlobSettings:
     retry_max_attempts: int
     retry_backoff_seconds: float
     auth_mode: str = "connection_string"
+    # Frozen dataset versions (design contract section 5) live apart from the editable draft.
+    dataset_version_container: str = "dataset-versions"
 
 
 @dataclass(frozen=True)
@@ -194,6 +196,9 @@ class Settings:
     # Live logs/progress over Redis Streams + SSE (plan 04). Uses the same
     # Redis as the cache (REDIS_HOST/PORT/DB). Off by default.
     realtime_enabled: bool = False
+    # HMAC secret for short-lived video playback tickets (Q26). Empty means a
+    # per-process random secret (local dev; tickets do not survive a restart).
+    video_ticket_secret: str = ""
 
 
 def _check_production(storage, blob, cors_origins, worker_secret: str) -> None:
@@ -339,6 +344,10 @@ def load_settings(path: Path | None = None) -> Settings:
             "BLOB_TRAINING_CONTAINER",
             str(blob_cfg.get("trainingContainer", "training-artifacts")),
         ),
+        dataset_version_container=_env_str(
+            "BLOB_DATASET_VERSION_CONTAINER",
+            str(blob_cfg.get("datasetVersionContainer", "dataset-versions")),
+        ),
         logs_container=_env_str(
             "BLOB_LOGS_CONTAINER",
             str(blob_cfg.get("logsContainer", "job-logs")),
@@ -469,6 +478,7 @@ def load_settings(path: Path | None = None) -> Settings:
         queue_account_url=os.environ.get("AZURE_QUEUE_ACCOUNT_URL", ""),
         worker_shared_secret=os.environ.get("WORKER_SHARED_SECRET", ""),
         realtime_enabled=_env_bool("REALTIME_ENABLED", False),
+        video_ticket_secret=os.environ.get("VIDEO_TICKET_SECRET", ""),
     )
 
 

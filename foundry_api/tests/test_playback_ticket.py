@@ -1,0 +1,75 @@
+"""Unit tests for the short-lived video playback ticket (Q26).
+
+The ticket is the only credential the ``<video>`` element can present: it must
+round-trip, refuse tampering, refuse the wrong job or video, and expire.
+"""
+
+from datetime import datetime, timedelta, timezone
+
+from foundry_api.services import playback_ticket as pt
+
+SECRET = "unit-test-secret"
+NOW = datetime(2026, 11, 14, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def test_issue_then_verify_round_trips():
+    token = pt.issue(SECRET, "1001", "clip.mp4", now=NOW)
+    assert pt.verify(SECRET, token, "1001", "clip.mp4", now=NOW) is True
+    # Still valid just before the 30 s lifetime is up.
+    assert pt.verify(SECRET, token, "1001", "clip.mp4", now=NOW + timedelta(seconds=29)) is True
+
+
+def test_the_payload_encodes_the_job_the_video_and_the_expiry():
+    ticket = pt.parse(pt._b64url_decode(pt.issue(SECRET, "1001", "clip.mp4", now=NOW).split(".")[0]))
+    assert ticket is not None
+    assert (ticket.job_id, ticket.video_file) == ("1001", "clip.mp4")
+    assert ticket.expires_at == NOW + timedelta(seconds=pt.TICKET_TTL_SECONDS)
+
+
+def test_an_expired_ticket_is_refused():
+    token = pt.issue(SECRET, "1001", "clip.mp4", now=NOW)
+    assert pt.verify(SECRET, token, "1001", "clip.mp4", now=NOW + timedelta(seconds=pt.TICKET_TTL_SECONDS)) is False
+    assert pt.verify(SECRET, token, "1001", "clip.mp4", now=NOW + timedelta(seconds=pt.TICKET_TTL_SECONDS + 5)) is False
+
+
+def test_a_ticket_is_bound_to_its_job():
+    token = pt.issue(SECRET, "1001", "clip.mp4", now=NOW)
+    assert pt.verify(SECRET, token, "1002", "clip.mp4", now=NOW) is False
+
+
+def test_a_ticket_is_bound_to_its_video():
+    token = pt.issue(SECRET, "1001", "clip.mp4", now=NOW)
+    assert pt.verify(SECRET, token, "1001", "other.mp4", now=NOW) is False
+
+
+def test_a_tampered_token_is_refused():
+    token = pt.issue(SECRET, "1001", "clip.mp4", now=NOW)
+    payload, signature = token.split(".")
+    # Flip one character of the signature.
+    flipped = ("0" if signature[0] != "0" else "1") + signature[1:]
+    assert pt.verify(SECRET, f"{payload}.{flipped}", "1001", "clip.mp4", now=NOW) is False
+    # A payload signed by a different secret does not verify.
+    other = pt.issue("another-secret", "1001", "clip.mp4", now=NOW)
+    assert pt.verify(SECRET, other, "1001", "clip.mp4", now=NOW) is False
+
+
+def test_malformed_tokens_are_refused_without_raising():
+    for token in ("", "nodot", "a.b.c", "!!!.###", "a.", ".b"):
+        assert pt.verify(SECRET, token, "1001", "clip.mp4", now=NOW) is False
+
+
+def test_parse_rejects_garbage_payloads():
+    import base64
+
+    for raw in (b"", b"onlyonefield", b"a|b", b"a|b|not-a-date", b"\xff\xfe\x00"):
+        assert pt.parse(base64.urlsafe_b64encode(raw)) is None
+
+
+def test_an_empty_configured_secret_falls_back_to_a_process_secret():
+    # Two tickets issued with no configured secret verify against each other
+    # (same process) but not against a configured secret.
+    a = pt.issue("", "1001", "clip.mp4", now=NOW)
+    b = pt.issue("", "1001", "clip.mp4", now=NOW)
+    assert pt.verify("", a, "1001", "clip.mp4", now=NOW) is True
+    assert pt.verify("", b, "1001", "clip.mp4", now=NOW) is True
+    assert pt.verify(SECRET, a, "1001", "clip.mp4", now=NOW) is False

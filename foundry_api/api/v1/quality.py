@@ -97,6 +97,8 @@ async def start_quality_check(
     except RuntimeError as exc:
         if str(exc) == "running":
             raise HTTPException(status_code=409, detail="A quality check is already running for this job.") from exc
+        if str(exc) == "incomplete":
+            raise HTTPException(status_code=409, detail="Tracking has not finished. Run tracking to completion before the quality check.") from exc
         if str(exc) == "dispatch":
             raise HTTPException(status_code=503, detail="Work dispatch is not configured.") from exc
         raise

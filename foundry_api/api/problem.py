@@ -29,16 +29,26 @@ PROBLEM_MEDIA_TYPE = "application/problem+json"
 # a phrase in the message (lower case). First match wins, so specific phrases come first.
 # Anything not listed gets ``http.<status>``. docs/api.md lists these.
 CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
+    (409, "tracking has not finished", "quality.tracking_incomplete", "The quality check needs a tracking run that finished."),
     (404, "job not found", "job.not_found", "The job does not exist or is not yours."),
     (404, "run not found", "run.not_found", "The run does not exist or is not yours."),
     (404, "training run", "run.not_found", "The run does not exist or is not yours."),
     (404, "re-anchor operation", "reanchor.not_found", "The re-anchor operation is unknown for this job."),
     (404, "folder not found", "dataset.folder_not_found", "That dataset folder does not exist."),
     (404, "file not found", "dataset.file_not_found", "That dataset file does not exist."),
+    (404, "dataset not found", "dataset.not_found", "The dataset does not exist or is not yours."),
+    # Re-anchor causes (POST /jobs/{id}/reanchors): each has its own code.
+    # Specific phrases first — they also contain "dataset" / "object".
+    (404, "tracked dataset", "reanchor.no_dataset", "The job has no tracked dataset to re-anchor from."),
+    (404, "is not part of this job", "reanchor.object_not_found", "An object in the request is not part of the job."),
     (404, "dataset", "dataset.not_found", "The job has no dataset (yet)."),
     (404, "no video", "video.not_found", "The job has no video."),
     (404, "object", "object.not_found", "An object in the request is not part of the job."),
     (404, "issue", "quality.issue_not_found", "A flagged frame in the request does not exist."),
+    (400, "publish to", "version.bad_target", "That dataset cannot be published to."),
+    (409, "publishing is blocked", "version.blocked", "Something has to be fixed before this job can be published."),
+    (409, "this version is used by", "version.in_use", "A model or another output uses this version."),
+    (404, "version not found", "version.not_found", "The version does not exist for this job."),
     (409, "already running", "run.already_running", "A run of this kind is already in progress."),
     (409, "already in progress", "run.already_running", "A run of this kind is already in progress."),
     (409, "training run", "job.training_active", "A training run is still using the job."),

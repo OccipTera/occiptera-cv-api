@@ -160,6 +160,23 @@ def test_worker_events_batch_publishes_to_the_job_stream(env):
     assert client.post(url, json=body, headers={"Authorization": "Bearer wrong"}).status_code == 401
 
 
+def test_a_workers_progress_event_carries_the_runs_overall_percent(env):
+    """A bar fed by live events must be on the same scale as the run record: tracking's 0-100 is the 5-90 band."""
+    client, container = env
+    run = asyncio.run(container.services["runs"].start_run(JOB, JobKind.TRACKING_RUN, 1000, {}))
+    asyncio.run(container.services["runs"].claim(JOB, run.attempt_id, "w1", 1))
+    url = f"/internal/v1/worker/jobs/{JOB}/attempts/{run.attempt_id}/events:batch"
+    body = {"workerId": "w1", "events": [
+        {"type": "progress", "event": "tracking.progress", "scope": "tracking", "data": {"percent": 100}},
+        {"type": "progress", "event": "tracking.progress", "scope": "tracking", "data": {"percent": 50, "currentFrame": 5}},
+    ]}
+    assert client.post(url, json=body, headers={"Authorization": f"Bearer {SECRET}"}).status_code == 202
+    items = client.get(f"/api/v1/jobs/{JOB}/logs", params={"minLevel": "debug"}).json()["items"]
+    percents = [e["data"]["percent"] for e in items]
+    assert percents == [90.0, 47.5]  # never the raw 100: the bar must not run to the end and fall back
+    assert items[1]["data"]["currentFrame"] == 5  # the other fields are untouched
+
+
 def _jwt_expiring_at(exp: float) -> str:
     import base64
     import time as _time  # noqa: F401

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import re
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -52,7 +53,15 @@ app.add_middleware(
     write_per_minute=_TUNABLES.rate_limit_write_per_minute,
 )
 app.add_middleware(AuthPipelineMiddleware)
-app.add_middleware(BodySizeLimitMiddleware, max_bytes=_TUNABLES.max_request_body_bytes)
+# Video block uploads (``.../video-uploads/{id}/blocks/{n}``) carry one block,
+# up to the ticket's block size, which may exceed the JSON body limit; the
+# route caps the size itself.
+_BLOCK_UPLOAD_PATH = re.compile(r"^/api/v1/jobs/[^/]+/video-uploads/[^/]+/blocks/\d+$")
+app.add_middleware(
+    BodySizeLimitMiddleware,
+    max_bytes=_TUNABLES.max_request_body_bytes,
+    exempt=lambda path: bool(_BLOCK_UPLOAD_PATH.match(path)),
+)
 app.add_middleware(SecurityHeadersMiddleware)
 
 # CORS is outermost so 401/403/413/429 responses still carry the CORS headers
@@ -130,15 +139,17 @@ async def lifespan(app: FastAPI):
                 await asyncio.to_thread(run_migrations, container.table_factory)
             except Exception:  # noqa: BLE001 - a failed copy must not stop the API; reads fall back to the old table
                 logger.exception("Storage migration failed; continuing with the old tables as a fallback")
-            # Mark any job that was mid-run when the API last exited as FAILED.
-            interrupted = container.services["job"].mark_interrupted()
-            if interrupted:
-                logger.warning("Marked %d interrupted job(s) as FAILED after restore", interrupted)
-            training = container.services.get("training")
-            if training is not None:
-                stale_runs = training.mark_interrupted()
-                if stale_runs:
-                    logger.warning("Marked %d interrupted training run(s) after restore", stale_runs)
+            # Repair the jobs the previous process left behind (Q30) BEFORE the
+            # interrupt sweep: a run that finished while the API was down (or
+            # whose listener never ran) must end in the status its run ended
+            # in, not a blanket FAILED. Runs that are still active are left
+            # alone — the listeners and the reconciler own them.
+            repaired_jobs = await container.services["tracking"].repair_jobs()
+            if repaired_jobs:
+                logger.warning("Repaired %d job(s) left behind by the previous process", repaired_jobs)
+            # No blanket "interrupted -> FAILED" sweep any more: a run is a queue message that a worker owns, so it keeps going
+            # while the API restarts. The repair above ends what finished or was lost, the reconciler repairs the rest, and a job
+            # whose run is still active stays in its running state with its progress.
         except Exception as exc:  # noqa: BLE001 - degraded boot, never crash startup
             app.state.table_store_healthy = False
             logger.error(
@@ -168,6 +179,7 @@ async def lifespan(app: FastAPI):
                     settings.blob.video_container,
                     settings.blob.dataset_container,
                     settings.blob.training_container,
+                    settings.blob.dataset_version_container,
                     settings.blob.logs_container,
                     get_tunables().job_requests_container,
                     get_tunables().uploads_staging_container,
@@ -232,6 +244,13 @@ async def lifespan(app: FastAPI):
                         repaired = await runs_service.reconcile()
                         if repaired:
                             logger.info("Reconciler repaired %d run(s)", len(repaired))
+                        # The same replica that repairs runs also repairs the
+                        # jobs those runs left behind (Q30): a run that ended
+                        # without its listener running (an API restart in
+                        # between) must not keep its job in-flight forever.
+                        repaired_jobs = await container.services["tracking"].repair_jobs()
+                        if repaired_jobs:
+                            logger.warning("Reconciler repaired %d abandoned job(s)", repaired_jobs)
                     except Exception:  # noqa: BLE001 - keep the loop alive
                         logger.exception("Reconciler pass failed")
             finally:
@@ -311,6 +330,15 @@ app.include_router(v1_jobs_router)
 from foundry_api.api.v1.runs import router as v1_runs_router  # noqa: E402
 
 app.include_router(v1_runs_router)
+from foundry_api.api.v1.job_runs import router as v1_job_runs_router  # noqa: E402
+
+app.include_router(v1_job_runs_router)
+from foundry_api.api.v1.versions import router as v1_versions_router  # noqa: E402
+
+app.include_router(v1_versions_router)
+from foundry_api.api.v1.outputs import router as v1_outputs_router  # noqa: E402
+
+app.include_router(v1_outputs_router)
 from foundry_api.api.v1.training import router as v1_training_router  # noqa: E402
 
 app.include_router(v1_training_router)
@@ -329,9 +357,9 @@ app.include_router(v1_me_router)
 from foundry_api.api.v1.datasets import router as v1_datasets_router  # noqa: E402
 
 app.include_router(v1_datasets_router)
-from foundry_api.api.v1.datasets import collection as v1_datasets_collection  # noqa: E402
+from foundry_api.api.v1.published import router as v1_published_router  # noqa: E402
 
-app.include_router(v1_datasets_collection)
+app.include_router(v1_published_router)
 
 
 if __name__ == "__main__":

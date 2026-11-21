@@ -18,10 +18,13 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
+from foundry_api.activity import publish_run_end
 from foundry_api.blob import keys
 from foundry_api.catalog import load_catalog
 from foundry_api.config.container import Container
 from foundry_api.dispatch.messages import JobKind
+from foundry_api.dispatch.runs import RunRecord
+from foundry_api.dispatch.state_machine import RunState
 from foundry_api.errors import TRAINING_FAILED
 from foundry_api.storage import entities
 
@@ -67,7 +70,6 @@ class TrainingService:
         self._c = container
         self._jobs = container.services["job"]
         self._dataset = container.services["dataset"]
-        self._steps = container.services["steps"]
         # In-memory working set: run_id -> run dict. Mirrors the table for the
         # process lifetime; the table is authoritative on reads.
         self._runs: dict[str, dict[str, Any]] = {}
@@ -263,6 +265,8 @@ class TrainingService:
                 "status": str(run.get("status", "UNKNOWN")).upper(),
                 "percent": round(float(run.get("percent", 0.0)), 2),
                 "jobId": run.get("annotationJobId"),
+                "versionId": run.get("versionId"),
+                "settings": run.get("settings") or {},
                 "modelId": run.get("modelId"),
                 "modelPath": run.get("modelPath"),
                 "error": run.get("error"),
@@ -310,25 +314,38 @@ class TrainingService:
     # -- commands -----------------------------------------------------------
 
     async def start_training(
-        self, job_id: str, model_id: str, epochs: int, batch_size: int, image_size: int
+        self, job_id: str, model_id: str, epochs: int, batch_size: int, image_size: int,
+        version_id: str | None = None, owner_user_id: int | None = None,
     ) -> str:
-        """Record the run and queue it. The training worker prepares the dataset
-        (labels with review overrides applied, images cut from the source video)."""
+        """Record the run and queue it. It trains on a published version: the one named, or the newest ready one.
+
+        The version already holds the final labels (corrections applied) and its own train/validation split; the training
+        worker only cuts the frames out of the source video.
+        """
         if model_id not in ALLOWED_MODELS:
             raise ValueError(f"modelId must be one of {', '.join(ALLOWED_MODELS)}")
         job = await self._jobs.get_job(job_id)
-        if job is None:
+        versions = self._c.services["versions"]
+        if version_id is None:
+            ready = [v for v in await versions.list(job_id) if v["state"] == "ready"]
+            if not ready:
+                raise KeyError("version")
+            version = ready[0]
+        else:
+            version = await versions.get(job_id, version_id)
+            if version is None:
+                raise KeyError("version")
+            if version["state"] != "ready":
+                raise ValueError("That version is not ready yet.")
+        version_id = version["versionId"]
+        if job is None and not version.get("videoKey"):
             raise KeyError("job")
-        has_dataset = await asyncio.to_thread(
-            self._blob.list_blobs, self._c.settings.blob.dataset_container, keys.dataset_prefix(job_id)
-        )
-        if not has_dataset:
-            raise KeyError("dataset")
+        user_id = (job.user_id if job is not None else owner_user_id) or 0
         runs = self._c.services.get("runs")
         if runs is None:
             raise RuntimeError("Work dispatch is not configured")
         try:
-            source_video = await self._source_video_ref(job_id, job)
+            source_video = await self._source_video_ref(job_id, job, version)
         except RuntimeError as exc:
             raise ValueError(str(exc)) from exc
 
@@ -340,16 +357,21 @@ class TrainingService:
             percent=0.0,
             annotationJobId=job_id,
             modelId=model_id,
+            versionId=version_id,
+            settings={"epochs": epochs, "batchSize": batch_size, "imageSize": image_size},
             startedAt=_now_iso(),
         )
         await self.publish_log(run_id, f"Queued DETECT training run with base model '{model_id}' "
                                        f"({epochs} epochs, batch {batch_size}).")
         await runs.start_run(
-            job_id, JobKind.TRAINING_RUN, job.user_id or 0,
+            job_id, JobKind.TRAINING_RUN, user_id,
             {
                 "run_id": run_id,
-                "tenant_id": str(job.user_id) if job.user_id else None,
+                "tenant_id": str(user_id) if user_id else None,
                 "dataset_job_id": job_id,
+                "version_id": version_id,
+                "version_container": self._c.settings.blob.dataset_version_container,
+                "version_prefix": keys.version_prefix(job_id, version_id),
                 "dataset_container": self._c.settings.blob.dataset_container,
                 "data_container": training_container,
                 "artifact_container": training_container,
@@ -389,6 +411,21 @@ class TrainingService:
 
     # -- paths / helpers ----------------------------------------------------
 
+    async def _publish_end(self, run_id: str, status: str) -> None:
+        """The ONE ended event for a training run (Q30): scope "training",
+        event ``training.<status>`` of type status, so open pages update."""
+        run = self._runs.get(run_id)
+        job_id = str(run.get("annotationJobId")) if isinstance(run, dict) and run.get("annotationJobId") else None
+        if job_id is None:
+            return
+        await publish_run_end(
+            self._c.events,
+            await self._resolve_run_tenant(run_id),
+            job_id,
+            RunRecord(job_id=job_id, attempt_id=run_id, kind=JobKind.TRAINING_RUN,
+                      user_id=0, state=RunState(status)),
+        )
+
     async def _finalize_completed(
         self, run_id: str, job_id: str, model_path: str | None, metrics: Any
     ) -> None:
@@ -396,10 +433,6 @@ class TrainingService:
             run_id, status="COMPLETED", percent=100.0, modelPath=model_path, finalMetrics=metrics,
         )
         await self._record_training_link(job_id, run_id, completed=True)
-        try:
-            await self._steps.record_step(job_id, "train")
-        except Exception:  # noqa: BLE001
-            logger.exception("Failed to record train step for run %s", run_id)
         await self._persist_run(run_id)
         await self.publish_log(
             run_id,
@@ -410,12 +443,14 @@ class TrainingService:
             modelPath=model_path,
             error=None,
         )
+        await self._publish_end(run_id, "COMPLETED")
 
     async def _finalize_failed(self, run_id: str, safe_error: str) -> None:
         await self._update_run(run_id, status="FAILED", percent=0.0, error=safe_error)
         await self.publish_log(
             run_id, safe_error, "error", done=True, status="failed", modelPath=None, error=safe_error,
         )
+        await self._publish_end(run_id, "FAILED")
 
     # -- durable dispatch (plan 03) -------------------------------------------------
 
@@ -453,6 +488,7 @@ class TrainingService:
     async def _finish_cancelled_run(self, run_id: str, message: str = "Training stopped by user.") -> None:
         await self._update_run(run_id, status="CANCELLED", error=message)
         await self.publish_log(run_id, message, "warning", done=True, status="cancelled", modelPath=None, error=message)
+        await self._publish_end(run_id, "CANCELLED")
 
     async def has_active_run(self, job_id: str) -> bool:
         """True when any non-terminal training run belongs to ``job_id``."""
@@ -463,15 +499,16 @@ class TrainingService:
             for run in self._runs.values()
         )
 
-    async def delete_runs_for_job(self, job_id: str) -> list[str]:
+    async def delete_runs_for_job(self, job_id: str, keep_versions: set[str] | None = None) -> list[str]:
         """Delete every (finished) training run of a job: table rows, model
-        artifacts in Blob and local export dirs. Returns blob prefixes that
-        could not be deleted."""
+        artifacts in Blob and local export dirs. Runs trained on a version in ``keep_versions`` stay.
+        Returns blob prefixes that could not be deleted."""
         await self._ensure_loaded()
         orphaned: list[str] = []
         container = self._c.settings.blob.training_container
         for run_id in [
-            rid for rid, run in self._runs.items() if run.get("annotationJobId") == job_id
+            rid for rid, run in self._runs.items()
+            if run.get("annotationJobId") == job_id and run.get("versionId") not in (keep_versions or set())
         ]:
             if self._c.blob_client is not None:
                 try:
@@ -485,13 +522,19 @@ class TrainingService:
             self._runs.pop(run_id, None)
         return orphaned
 
-    async def _source_video_ref(self, job_id: str, job) -> dict[str, Any]:
+    async def _source_video_ref(self, job_id: str, job, version: dict[str, Any] | None = None) -> dict[str, Any]:
         """Where the training worker finds the job's source video, and which version.
 
         The version (ETag) is the one the media check validated; the worker
-        refuses to train on a file that changed since.
+        refuses to train on a file that changed since. A version whose job was deleted keeps its own copy of the video.
         """
         blob = self._c.blob_client
+        kept = (version or {}).get("videoKey")
+        if kept and blob is not None:
+            container = self._c.settings.blob.dataset_version_container
+            props = await asyncio.to_thread(blob.get_properties, container, kept)
+            if props is not None:
+                return {"container": container, "key": kept, "etag": props["etag"]}
         if job is None or not job.video_file or blob is None:
             raise RuntimeError(
                 f"The source video for job {job_id} is no longer available. "

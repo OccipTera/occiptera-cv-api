@@ -63,6 +63,9 @@ class FakeBlobClient:
         self._check(f"upload {container}/{key}")
         dest = self._blob_path(container, key)
         dest.parent.mkdir(parents=True, exist_ok=True)
+        blocks = dest.parent / f"{key}.blocks"
+        if blocks.is_dir():
+            shutil.rmtree(blocks, ignore_errors=True)
         written = 0
         with dest.open("wb") as out:
             while chunk := stream.read(1024 * 1024):
@@ -172,6 +175,37 @@ class FakeBlobClient:
             f.seek(offset)
             return f.read(length)
 
+    def stage_block(self, container: str, key: str, block_id: str, data: BinaryIO, size: int | None = None) -> None:
+        self._check(f"stage_block {container}/{key}")
+        block_file = self._blob_path(container, key).parent / f"{key}.blocks" / block_id
+        block_file.parent.mkdir(parents=True, exist_ok=True)
+        with block_file.open("wb") as out:
+            while chunk := data.read(1024 * 1024):
+                out.write(chunk)
+
+    def get_stored_blocks(self, container: str, key: str) -> list[tuple[str, int | None]]:
+        self._check(f"get_stored_blocks {container}/{key}")
+        blocks_dir = self._blob_path(container, key).parent / f"{key}.blocks"
+        if not blocks_dir.is_dir():
+            return []
+        return sorted(
+            (path.name, path.stat().st_size) for path in blocks_dir.iterdir() if path.is_file()
+        )
+
+    def commit_block_list(self, container: str, key: str, block_ids: list[str], content_type: str | None = None) -> None:
+        self._check(f"commit_block_list {container}/{key}")
+        blocks_dir = self._blob_path(container, key).parent / f"{key}.blocks"
+        dest = self._blob_path(container, key)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with dest.open("wb") as out:
+            for block_id in block_ids:
+                block_file = blocks_dir / block_id
+                if not block_file.is_file():
+                    raise FileNotFoundError(f"block not found: {block_id}")
+                with block_file.open("rb") as src:
+                    shutil.copyfileobj(src, out)
+        shutil.rmtree(blocks_dir, ignore_errors=True)
+
     # -- move ---------------------------------------------------------------
 
     def move(self, container: str, src_key: str, dest_key: str) -> bool:
@@ -190,6 +224,9 @@ class FakeBlobClient:
     def delete(self, container: str, key: str) -> bool:
         self._check(f"delete {container}/{key}")
         src = self._blob_path(container, key)
+        blocks = src.parent / f"{key}.blocks"
+        if blocks.is_dir():
+            shutil.rmtree(blocks, ignore_errors=True)
         if src.is_file():
             src.unlink()
             return True

@@ -18,6 +18,7 @@ from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user, get_tracking_service
 from foundry_api.dispatch.service import RunConflict, RunLimitReached
 from foundry_api.models import User
+from foundry_api.services.tracking_service import ReanchorRefused
 
 MAX_ITEMS = 50
 
@@ -48,6 +49,8 @@ class ReanchorOperation(CamelModel):
     job_id: str
     status: str
     detail: dict[str, Any] = Field(default_factory=dict)
+    # Corrections of the re-anchored objects from the new start frame on, dropped because the boxes they described are replaced.
+    dropped_corrections: int = 0
 
 
 @router.post("", status_code=202, response_model=ReanchorOperation, operation_id="reanchors_start",
@@ -62,13 +65,15 @@ async def start_reanchor(
             {"object_id": i.object_id, "start_frame": i.start_frame, "bbox": i.bbox.model_dump()}
             for i in body.items
         ])
-    except KeyError as exc:
-        key = exc.args[0] if exc.args else ""
-        if key == "object":
-            raise HTTPException(status_code=404, detail="One of the objects is not part of this job.")
-        if key == "dataset":
-            raise HTTPException(status_code=404, detail="Tracking video or annotated dataset not found.")
-        raise HTTPException(status_code=404, detail="Job not found.")
+    except ReanchorRefused as exc:
+        # Each cause has its own code (problem.py) and message; nothing else
+        # from the service may surface as a 404 here.
+        status = {
+            ReanchorRefused.JOB_NOT_FOUND: 404,
+            ReanchorRefused.NO_DATASET: 404,
+            ReanchorRefused.OBJECT_NOT_FOUND: 404,
+        }[exc.reason]
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
     except ValueError as exc:
         reason = str(exc)
         if reason == "duplicate-object":
@@ -80,7 +85,9 @@ async def start_reanchor(
         raise HTTPException(status_code=409, detail="A re-anchor is already in progress for this job.")
     operation_id = str(started.get("operation_id") or started.get("operationId") or "")
     response.headers["Location"] = f"/api/v1/jobs/{job_id}/reanchors/{operation_id}"
-    return await _operation(request, job_id, operation_id)
+    operation = await _operation(request, job_id, operation_id)
+    operation["droppedCorrections"] = int(started.get("droppedCorrections") or 0)
+    return operation
 
 
 async def _operation(request: Request, job_id: str, operation_id: str) -> dict[str, Any]:

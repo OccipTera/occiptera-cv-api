@@ -18,7 +18,7 @@ import re
 import shutil
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -26,9 +26,18 @@ from foundry_api.background import spawn
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.container import Container
+from foundry_api.activity import publish_run_end
 from foundry_api.dispatch.messages import JobKind
+from foundry_api.dispatch.runs import RunRecord
+from foundry_api.dispatch.state_machine import TERMINAL, RunState
+from foundry_api import corrections
+from foundry_api.config.tunables import get_tunables
+from foundry_api.draft_files import remove_object_masks
+from foundry_api.draft_state import TrackState, parse_state
 from foundry_api.errors import QUALITY_CHECK_FAILED, REANCHOR_FAILED, TRACKING_FAILED
 from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
+from foundry_api.progress import overall_percent
+from foundry_api.services.training_service import TRAINING_TERMINAL_STATUSES
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +55,16 @@ ACTIVE_JOB_STATUSES = _ACTIVE_STATUSES = frozenset(
     }
 )
 _API_SOURCES = frozenset({"tracking-api", "tracking-api-quality-check"})
+
+
+def _parse_iso(value: str | None) -> datetime | None:
+    """The job row's ISO-8601 stamps as datetimes (``None`` when absent/invalid)."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def _event_name(level: str, message: str, extra: dict[str, Any]) -> str:
@@ -155,6 +174,37 @@ def _worker_objects_payload(objects: list[ObjectTrack]) -> list[dict[str, Any]]:
 _QUEUE_OPERATION = re.compile(r"reanchor-([0-9A-HJKMNP-TV-Z]{26})-(.+)")
 
 
+class ReanchorRefused(Exception):
+    """Re-anchoring cannot start. ``reason`` is one of the constants below; ``str()`` is for the user."""
+
+    JOB_NOT_FOUND = "job-not-found"
+    NO_DATASET = "no-dataset"
+    OBJECT_NOT_FOUND = "object-not-found"
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+
+class _ReanchorRunListener:
+    """A re-anchor ending, however it ends, hands its objects back: they keep the results they had (or the new ones)."""
+
+    def __init__(self, service: "TrackingService") -> None:
+        self._service = service
+
+    async def on_progress(self, run) -> None:
+        return None
+
+    async def on_completed(self, run) -> None:
+        await self._service._end_reanchor(run)
+
+    async def on_failed(self, run) -> None:
+        await self._service._end_reanchor(run)
+
+    async def on_cancelled(self, run) -> None:
+        await self._service._end_reanchor(run)
+
+
 class _TrackingRunListener:
     """Adapts RunService lifecycle hooks to TrackingService (queue dispatch)."""
 
@@ -170,6 +220,9 @@ class _TrackingRunListener:
     async def on_failed(self, run) -> None:
         await self._service._on_run_failed(run)
 
+    async def on_cancelled(self, run) -> None:
+        await self._service._on_run_cancelled(run)
+
 
 class TrackingService:
     def __init__(self, container: Container) -> None:
@@ -180,7 +233,6 @@ class TrackingService:
         self._dataset = container.services["dataset"]
         self._objects = container.services["objects"]
         self._classes = container.services["classes"]
-        self._steps = container.services["steps"]
 
     # -- accessors ----------------------------------------------------------
 
@@ -234,6 +286,7 @@ class TrackingService:
         output_dir: str,
         objects: list[ObjectTrack],
         model_id: str = "-1",
+        object_ids: list[int] | None = None,
     ) -> None:
         """Background task: queue the run (the worker reports back through the worker API)."""
         job = self._jobs.get_live(job_id)
@@ -248,6 +301,11 @@ class TrackingService:
         table_objects = await self._objects.list(job_id)
         if table_objects:
             objects = table_objects
+        # Only these objects are tracked; the rest of the draft stays as it is. Without ids, every object is.
+        run_objects = [o for o in objects if object_ids is None or o.object_id in set(object_ids)]
+        others_tracked = any(
+            o not in run_objects and parse_state(o.track_state) in (TrackState.TRACKED, TrackState.STALE) for o in objects
+        )
         table_classes = await self._classes.list(job_id)
         if table_classes:
             job.classes = table_classes
@@ -262,7 +320,7 @@ class TrackingService:
 
             job.status = TrackingJobStatus.INITIALIZING
             job.modified = False
-            await self._steps.invalidate_steps_from(job_id, "tracking")
+            await self._move_objects(job_id, None, TrackState.TRACKING, ids=[o.object_id for o in run_objects])
             await self.publish_log(job_id, f"Using video file: {video_file}")
 
             request_payload = {
@@ -278,7 +336,13 @@ class TrackingService:
                 "video_container": self._c.settings.blob.video_container,
                 "dataset_container": self._c.settings.blob.dataset_container,
                 "output_dir": output_dir,
-                "objects": _worker_objects_payload(objects),
+                "objects": _worker_objects_payload(run_objects),
+                # The run adds to the dataset that is there when other objects keep their results.
+                "merge": bool(others_tracked),
+                "object_ids": [o.object_id for o in run_objects],
+                "all_objects": [
+                    {"id": o.object_id, "class_id": o.class_id, "class_name": o.class_name} for o in objects
+                ],
                 "classes": _class_manifest(objects, job.classes),
                 "modelId": model_id,
             }
@@ -310,8 +374,14 @@ class TrackingService:
             return None
         return (row or {}).get("blobEtag") or None
 
-    async def _finish_success(self, job_id: str) -> None:
-        """Mark the job COMPLETED and run the automated quality check."""
+    async def _finish_success(self, job_id: str, start_quality_check: bool = True) -> None:
+        """Mark the job COMPLETED and run the automated quality check.
+
+        The repair pass (``repair_jobs``) completes a job whose run already
+        finished with ``start_quality_check=False``: the dataset is what it is,
+        a fresh check would race a worker that is long gone, and the user can
+        always start a check from the UI.
+        """
         job = self._jobs.get_live(job_id)
         if job is None or job.status == TrackingJobStatus.CANCELLED:
             return
@@ -319,13 +389,15 @@ class TrackingService:
         job.progress = 100.0
         job.output_dir = f"blob://{self._c.settings.blob.dataset_container}/{job_id}/"
         job.updated_at = datetime.now(timezone.utc).isoformat()
-        await self._steps.record_step(job_id, "annotate")
-        await self._steps.record_step(job_id, "tracking")
+        await self._move_objects(job_id, TrackState.TRACKING, TrackState.TRACKED)
         # A completed job now has a dataset: drop the derived dataset list so
         # the "Use dataset" hub shows it (plan §5.3).
         await self._c.cache.delete("dataset:list")
         await self.publish_log(job_id, "Tracking completed successfully.", "success")
         await self._jobs.persist(job)
+        await self._publish_end(job_id, "COMPLETED")
+        if not start_quality_check:
+            return
         # The check runs on the media worker and can take minutes: follow it in the
         # background so the worker's "complete" request returns at once.
         spawn(self._finish_with_quality_check(job_id, job), name=f"auto-qc-{job_id}")
@@ -347,6 +419,8 @@ class TrackingService:
             live.updated_at = datetime.now(timezone.utc).isoformat()
             await self._jobs.persist(live)
             await self.publish_log(job_id, TRACKING_FAILED, "error", done=True)
+            await self._abort_run(job_id)
+            await self._publish_end(job_id, "FAILED")
 
     # -- durable dispatch (plan 03) -----------------------------------------------
 
@@ -354,19 +428,27 @@ class TrackingService:
         runs = self._c.services.get("runs")
         if runs is not None:
             runs.add_listener(JobKind.TRACKING_RUN, _TrackingRunListener(self))
+            runs.add_listener(JobKind.REANCHOR_RUN, _ReanchorRunListener(self))
+
+    async def _end_reanchor(self, run) -> None:
+        """The objects of a finished re-anchor are tracked again: a failed one never published, so they still have their old results."""
+        await self._move_objects(run.job_id, TrackState.TRACKING, TrackState.TRACKED)
 
     async def _on_run_progress(self, run) -> None:
         job = self._jobs.get_live(run.job_id)
-        if job is None or job.status == TrackingJobStatus.CANCELLED:
-            return
-        job.progress = run.progress
+        if job is None or job.status == TrackingJobStatus.CANCELLED or run.state.value in ("COMPLETED", "FAILED", "CANCELLED"):
+            return  # a progress tick that arrives after the end must not bring a finished job back to "tracking"
+        # The one overall percent for the run (Q27): weighted by stage, so the
+        # job row, the live event and every bar agree.
+        percent = overall_percent(run.state, run.stage, run.progress)
+        job.progress = percent
         job.current_frame = run.current_frame
         job.total_frames = run.total_frames
         if self._c.events is not None:
             await self._c.events.publish(job.user_id or None, {
                 "jobId": run.job_id, "attemptId": run.attempt_id, "scope": "tracking", "type": "progress",
                 "event": "tracking.progress",
-                "data": {"percent": run.progress, "stage": run.stage or "tracking",
+                "data": {"percent": percent, "stage": run.stage or "tracking",
                          "currentFrame": run.current_frame, "totalFrames": run.total_frames,
                          "status": "TRACKING"},
             })
@@ -385,6 +467,220 @@ class TrackingService:
         self._last_progress_persist.pop(run.job_id, None)
         await self._finish_failure(run.job_id)
 
+    async def _on_run_cancelled(self, run) -> None:
+        """A stopped run leaves nothing behind: the job is back to its state before tracking."""
+        self._last_progress_persist.pop(run.job_id, None)
+        await self._abort_run(run.job_id)
+
+    async def _move_objects(
+        self, job_id: str, only: TrackState | None, to: TrackState, ids: list[int] | None = None
+    ) -> list[int]:
+        """Set the tracking state of objects: those given by ``ids`` (or all), and only those currently in ``only``. Returns the ids moved."""
+        moved: list[int] = []
+        try:
+            objects = await self._objects.list(job_id)
+            moved = [
+                o.object_id for o in objects
+                if (ids is None or o.object_id in set(ids)) and (only is None or parse_state(o.track_state) is only)
+            ]
+            await self._objects.set_states(job_id, moved, to)
+        except Exception:  # noqa: BLE001 - the state is repaired by the next run; it must not fail the run's own bookkeeping
+            logger.warning("Could not set the tracking state of job %s objects to %s", job_id, to.value, exc_info=True)
+        return moved
+
+    async def _abort_run(self, job_id: str) -> None:
+        """A run stopped or failed: only the objects that were in it go back to new, and only their files are removed.
+
+        Everything else in the draft (other objects' results, corrections, the quality check) is left alone. When no object
+        has results at all, nothing worth keeping is left, so the dataset is cleared as a whole (a half-built one must never be
+        checked or used).
+        """
+        aborted = await self._move_objects(job_id, TrackState.TRACKING, TrackState.NEW)
+        try:
+            remaining = await self._objects.list(job_id)
+        except Exception:  # noqa: BLE001
+            remaining = []
+        if not any(parse_state(o.track_state) in (TrackState.TRACKED, TrackState.STALE) for o in remaining):
+            await self.reset_results(job_id)
+            return
+        container = self._c.settings.blob.dataset_container
+        for object_id in aborted:
+            await asyncio.to_thread(remove_object_masks, self._c.blob_client, container, job_id, object_id)
+
+    async def reset_results(self, job_id: str) -> None:
+        """Remove everything tracking produced (the dataset, its quality check, the review): back to the state before tracking.
+
+        Used when a run is stopped or fails halfway (a half-built dataset must never be checked or used) and when a finished job is
+        tracked again.
+        """
+        client = self._c.blob_client
+        if client is not None:
+            try:
+                await asyncio.to_thread(client.delete_prefix, self._c.settings.blob.dataset_container, blob_keys.dataset_prefix(job_id))
+            except Exception:  # noqa: BLE001 - a store hiccup must not leave the job half reset: carry on, the next reset retries
+                logger.warning("Could not remove the dataset of job %s", job_id, exc_info=True)
+        await self._move_objects(job_id, TrackState.TRACKING, TrackState.NEW)
+        await self._quality.clear_quality(job_id)
+        await asyncio.to_thread(self._c.review_repo.delete, job_id)
+        await self._c.cache.delete("dataset:list")
+
+    async def _publish_end(self, job_id: str, status: str) -> None:
+        """Tell every open page that the run ended (cards drop their badge, the tray drops the entry).
+
+        The event shape is the shared one (``activity.publish_run_end``): scope
+        "tracking", event ``tracking.<status>`` of type status. The run record
+        is only needed for its attempt id, taken from the job's latest
+        tracking run when it can be read.
+        """
+        job = self._jobs.get_live(job_id)
+        if job is None or self._c.events is None:
+            return
+        attempt_id = ""
+        runs = self._c.services.get("runs")
+        if runs is not None:
+            try:
+                tracking = [r for r in await runs.list_for_job(job_id) if r.kind is JobKind.TRACKING_RUN]
+                if tracking:
+                    attempt_id = max(tracking, key=lambda r: r.attempt_id).attempt_id
+            except Exception:  # noqa: BLE001 - the ended event must not die with a store hiccup
+                logger.warning("Could not find the tracking run of job %s for its ended event", job_id, exc_info=True)
+        await publish_run_end(
+            self._c.events, job.user_id or None, job_id,
+            RunRecord(job_id=job_id, attempt_id=attempt_id, kind=JobKind.TRACKING_RUN,
+                      user_id=job.user_id or 0, state=RunState(status)),
+        )
+
+    # -- repair of jobs left behind (Q30) ------------------------------------
+
+    # A job whose own stamp is younger than this and whose run row is not
+    # (yet) terminal is left alone: the run was just started and the row is
+    # about to catch up. Older than this with no terminal row, the job is
+    # abandoned and is failed.
+    _REPAIR_STALE_MARGIN = timedelta(minutes=5)
+
+    async def repair_jobs(self, now: datetime | None = None) -> int:
+        """Repair jobs whose run ended but whose job row was never updated (Q30).
+
+        Called once at API start-up (after the working set is loaded, BEFORE
+        ``mark_interrupted``) and on every reconciler pass. A run that finished
+        while the API was down — or whose in-process listener never ran — must
+        not keep its job in an in-flight status forever. For every job still in
+        an in-flight status the latest tracking run decides:
+
+        - COMPLETED -> the normal completion path (idempotent; the automatic
+          quality check is NOT started by the repair);
+        - FAILED    -> ``_finish_failure``;
+        - CANCELLED -> CANCELLED + ``reset_results`` + the terminal event;
+        - no tracking run row at all -> FAILED, unless the job's own stamp is
+          still within the five-minute margin (the run was just started and
+          the row is about to appear);
+        - a run that is still active -> left alone (the normal listeners and
+          the reconciler own it).
+
+        The same pass repairs a training run whose RunRecord is terminal but
+        whose training row is not (mirroring ``_TrainingRunListener``). Every
+        repair logs one line and publishes the terminal event so open pages
+        update. Returns the number of jobs changed.
+        """
+        now = now or datetime.now(timezone.utc)
+        runs = self._c.services.get("runs")
+        if runs is None:
+            return 0
+        # Load the working set when cold (start-up: the table is authoritative).
+        jobs = await self._jobs.list_jobs()
+        repaired = 0
+        for job in jobs:
+            if job.status not in ACTIVE_JOB_STATUSES or job.draft:
+                continue
+            try:
+                job_runs = await runs.list_for_job(job.job_id)
+            except Exception:  # noqa: BLE001 - a store hiccup must not break the pass
+                logger.warning("Repair: could not list runs of job %s", job.job_id, exc_info=True)
+                continue
+            tracking = [r for r in job_runs if r.kind is JobKind.TRACKING_RUN]
+            latest = max(tracking, key=lambda r: r.attempt_id) if tracking else None
+            if latest is not None and latest.state not in TERMINAL:
+                continue  # a run is still active: the listeners and reconciler own it
+            if latest is not None and latest.state is RunState.COMPLETED:
+                if job.status is TrackingJobStatus.COMPLETED:
+                    continue  # already done: a second pass changes nothing
+                logger.warning("Repair: job %s is %s but its tracking run is COMPLETED; completing it",
+                               job.job_id, job.status.value)
+                await self._finish_success(job.job_id, start_quality_check=False)
+                repaired += 1
+            elif latest is not None and latest.state is RunState.FAILED:
+                if job.status is TrackingJobStatus.FAILED:
+                    continue
+                logger.warning("Repair: job %s is %s but its tracking run is FAILED; failing it",
+                               job.job_id, job.status.value)
+                await self._finish_failure(job.job_id)
+                repaired += 1
+            elif latest is not None and latest.state is RunState.CANCELLED:
+                if job.status is TrackingJobStatus.CANCELLED:
+                    continue
+                logger.warning("Repair: job %s is %s but its tracking run is CANCELLED; cancelling it",
+                               job.job_id, job.status.value)
+                job.status = TrackingJobStatus.CANCELLED
+                job.progress = 0.0
+                job.updated_at = now.isoformat()
+                await self._jobs.persist(job)
+                await self._abort_run(job.job_id)
+                await self._publish_end(job.job_id, "CANCELLED")
+                repaired += 1
+            else:
+                # No tracking run row at all (the row was lost, or the run was
+                # just started and the row is about to appear). A job whose own
+                # stamp is still young is left alone for the margin; an older
+                # job has nothing running and nothing finished, so it fails.
+                stamp = _parse_iso(job.updated_at)
+                if stamp is not None and (now - stamp) <= self._REPAIR_STALE_MARGIN:
+                    continue  # just started: the run row is about to catch up
+                logger.warning("Repair: job %s is %s with no live tracking run; failing it",
+                               job.job_id, job.status.value)
+                await self._finish_failure(job.job_id)
+                repaired += 1
+        repaired += await self._repair_training_runs(runs)
+        return repaired
+
+    async def _repair_training_runs(self, runs) -> int:
+        """The training half of the repair pass (Q30).
+
+        A training run whose RunRecord is terminal but whose training row is
+        not: the worker reported the outcome, the API was down (or the
+        listener never ran), and the row would show "training" forever. Mirror
+        the ``_TrainingRunListener`` completion/failure/cancel paths. Returns
+        the number of rows changed.
+        """
+        training = self._c.services.get("training")
+        if training is None:
+            return 0
+        try:
+            await training._ensure_loaded()
+        except Exception:  # noqa: BLE001 - a store hiccup must not break the pass
+            logger.warning("Repair: could not load the training runs", exc_info=True)
+            return 0
+        repaired = 0
+        for run_id, row in list(training._runs.items()):
+            status = str(row.get("status", "")).upper()
+            if status in TRAINING_TERMINAL_STATUSES:
+                continue
+            try:
+                record = await runs.get(str(row.get("annotationJobId") or ""), run_id)
+            except Exception:  # noqa: BLE001 - no RunRecord: the row was never dispatched
+                continue
+            if record.kind is not JobKind.TRAINING_RUN or record.state not in TERMINAL:
+                continue
+            logger.warning("Repair: training run %s is %s but its record is %s; finalising the row",
+                           run_id, status, record.state.value)
+            if record.state is RunState.COMPLETED:
+                await training._on_run_completed(record)
+            elif record.state is RunState.FAILED:
+                await training._on_run_failed(record)
+            else:
+                await training._on_run_cancelled(record)
+            repaired += 1
+        return repaired
+
     async def _cancel_active_run(self, job_id: str) -> None:
         runs = self._c.services.get("runs")
         if runs is None:
@@ -392,9 +688,12 @@ class TrackingService:
         from foundry_api.dispatch.service import RunConflict
 
         for run in await runs.list_for_job(job_id):
-            if run.kind is JobKind.TRACKING_RUN and run.state.value in ("QUEUED", "RETRYING", "STARTING", "RUNNING", "FINALIZING"):
+            if run.kind is JobKind.TRACKING_RUN and run.state.value in ("QUEUED", "RETRYING", "STARTING", "RUNNING", "FINALIZING", "CANCELLING"):
                 try:
-                    await runs.request_cancel(job_id, run.attempt_id)
+                    # force=True: the job is being stopped (or deleted) and is
+                    # already CANCELLED, so the run must end up terminal CANCELLED
+                    # now — not wait for a worker that may be gone to ack (Q27).
+                    await runs.request_cancel(job_id, run.attempt_id, force=True)
                 except RunConflict:
                     pass
 
@@ -463,7 +762,10 @@ class TrackingService:
             raise ValueError("duplicate-object")
         job = await self._jobs.get_job(job_id)
         if job is None:
-            raise KeyError("job")
+            raise ReanchorRefused(
+                ReanchorRefused.JOB_NOT_FOUND,
+                "Job not found. Re-open the job and try again.",
+            )
         runs = self._c.services.get("runs")
         if runs is None:
             raise RuntimeError("Work dispatch is not configured")
@@ -476,14 +778,27 @@ class TrackingService:
         )
         dataset_dir = True if has_dataset else None
         if not job.video_file or not dataset_dir:
-            raise KeyError("dataset")
+            raise ReanchorRefused(
+                ReanchorRefused.NO_DATASET,
+                "This job has no tracked dataset to re-anchor from. Run tracking first.",
+            )
         objects = await self._objects.list(job_id)
+        if any(parse_state(o.track_state) is TrackState.TRACKING for o in objects):
+            from foundry_api.dispatch.service import RunConflict
+
+            raise RunConflict("A run is already tracking objects of this job.")
         by_id = {obj.object_id: obj for obj in objects}
         prepared: list[dict[str, Any]] = []
         for item in items:
             target = by_id.get(int(item["object_id"]))
             if target is None:
-                raise KeyError("object")
+                # The id came from the dataset's boxes, so it can be stale when the
+                # annotations changed after tracking (an object was deleted or
+                # renumbered): name it so the client can say which box is stale.
+                raise ReanchorRefused(
+                    ReanchorRefused.OBJECT_NOT_FOUND,
+                    f"Object {int(item['object_id'])} is not part of this job.",
+                )
             if int(item["start_frame"]) < 0:
                 raise ValueError("frame")
             try:
@@ -497,6 +812,14 @@ class TrackingService:
                 "start_frame": int(item["start_frame"]), "bbox": {"x1": x1, "y1": y1, "x2": x2, "y2": y2},
             })
         first = prepared[0]
+
+        # The corrections from the new start frame on described boxes that are about to be replaced, so they go with them.
+        dropped = 0
+        for item in prepared:
+            dropped += await asyncio.to_thread(
+                corrections.apply_drop, self._c.blob_client, self._c.settings.blob.dataset_container, job_id,
+                [item["object_id"]], item["start_frame"], lock_container=get_tunables().job_requests_container,
+            )
 
         operation_id = f"reanchor-{uuid.uuid4().hex}"
         request_payload = {
@@ -521,10 +844,15 @@ class TrackingService:
             "items": prepared,
             "modelId": job.model_id or "base_plus",
         }
-        run = await runs.start_run(job_id, JobKind.REANCHOR_RUN, job.user_id, request_payload)
+        await self._objects.set_states(job_id, [item["object_id"] for item in prepared], TrackState.TRACKING)
+        try:
+            run = await runs.start_run(job_id, JobKind.REANCHOR_RUN, job.user_id, request_payload)
+        except Exception:
+            await self._objects.set_states(job_id, [item["object_id"] for item in prepared], TrackState.TRACKED)
+            raise
         # The operation id carries the attempt and the job, so the status
         # route can resolve and authorize it with no extra lookup table.
-        return {"operationId": f"reanchor-{run.attempt_id}-{job_id}", "status": "queued"}
+        return {"operationId": f"reanchor-{run.attempt_id}-{job_id}", "status": "queued", "droppedCorrections": dropped}
 
     def reanchor_job_id(self, operation_id: str) -> str | None:
         """The dataset job a re-anchor operation belongs to (for ownership
@@ -572,8 +900,11 @@ class TrackingService:
         await self.publish_log(job_id, "Tracking job was manually stopped.", "warning", done=True)
 
         job.status = TrackingJobStatus.CANCELLED
+        job.progress = 0.0
         job.updated_at = datetime.now(timezone.utc).isoformat()
         await self._jobs.persist(job)
+        await self._abort_run(job_id)
+        await self._publish_end(job_id, "CANCELLED")
 
     async def _delete_log_archives(self, job) -> list[str]:
         """Remove the job's archived log blobs and index rows."""
@@ -592,8 +923,11 @@ class TrackingService:
         await asyncio.to_thread(repo.delete_job, job.job_id)
         return orphaned
 
-    async def delete_job(self, job_id: str) -> list[str]:
-        """Permanently delete a tracking job and all of its data.
+    async def delete_job(self, job_id: str, keep_published: bool = True) -> list[str]:
+        """Permanently delete a tracking job and its data, keeping what was published from it unless told not to.
+
+        With ``keep_published`` (the default) the datasets and versions made from the job stay, with their models and exports and
+        a copy of the source video; without it they go too.
 
         Stops the worker, deletes the job's video
         and dataset blob prefixes, unstages local copies, and drops the job
@@ -612,6 +946,11 @@ class TrackingService:
         if job.status in _ACTIVE_STATUSES and not job.draft:
             # Ask a running worker to stop; it must not keep a GPU for a deleted job.
             await self._cancel_active_run(job_id)
+
+        versions = self._c.services.get("versions")
+        kept: set[str] = set()
+        if keep_published and versions is not None:
+            kept = await versions.keep_published(job_id, job.video_file)
 
         # Delete the job's video and dataset prefixes. Blob delete failures
         # are reported so operators can reconcile orphaned artifacts.
@@ -634,9 +973,16 @@ class TrackingService:
                     prefix,
                     exc,
                 )
-        # Cascade: training runs + model artifacts, and archived log segments.
+        # Cascade: the published versions, training runs + model artifacts, and archived log segments.
+        if versions is not None:
+            if kept:
+                await versions.delete_unkept(job_id, kept)
+            else:
+                await versions.delete_by_job(job_id)
+        if not kept and self._c.services.get("datasets") is not None:
+            await self._c.services["datasets"].forget_job(job_id)
         if training is not None:
-            orphaned.extend(await training.delete_runs_for_job(job_id))
+            orphaned.extend(await training.delete_runs_for_job(job_id, keep_versions=kept))
         orphaned.extend(await self._delete_log_archives(job))
         if self._c.staging is not None:
             self._c.staging.unstage_dataset(job_id)

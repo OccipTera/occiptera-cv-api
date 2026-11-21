@@ -11,10 +11,12 @@ this service (D4), and each mutation re-syncs the job row's maintained
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from typing import Any, List
 
 from foundry_api.config.container import Container
-from foundry_api.models import BoundingBox, ObjectTrack
+from foundry_api.draft_state import TrackState
+from foundry_api.models import BoundingBox, ObjectTrack, TrackingJobStatus
 from foundry_api.storage import entities
 
 
@@ -35,13 +37,42 @@ class JobObjectsService:
 
     async def list(self, job_id: str) -> list[ObjectTrack]:
         rows = await asyncio.to_thread(self._object_repo.list, job_id)
-        return [entities.object_from_entity(row) for row in rows]
+        objects = [entities.object_from_entity(row) for row in rows]
+        await self._fill_legacy_state(job_id, objects)
+        return objects
 
     async def get(self, job_id: str, object_id: int | str) -> ObjectTrack | None:
         entity = await asyncio.to_thread(self._object_repo.get, job_id, object_id)
         if entity is None:
             return None
-        return entities.object_from_entity(entity)
+        obj = entities.object_from_entity(entity)
+        await self._fill_legacy_state(job_id, [obj])
+        return obj
+
+    async def _fill_legacy_state(self, job_id: str, objects: list[ObjectTrack]) -> None:
+        """Rows saved before per-object states have none: a job whose tracking finished has tracked objects, any other job new ones."""
+        missing = [o for o in objects if not o.track_state]
+        if not missing:
+            return
+        job = await self._jobs.get_job(job_id)
+        tracked = job is not None and not job.draft and job.status == TrackingJobStatus.COMPLETED
+        for obj in missing:
+            obj.track_state = TrackState.TRACKED.value if tracked else TrackState.NEW.value
+
+    async def set_states(
+        self, job_id: str, object_ids: list[int], state: TrackState, *, tracked_at: str | None = None
+    ) -> int:
+        """Set the tracking state of the given objects (absent ids are skipped). Returns how many rows changed."""
+        changed = 0
+        for object_id in object_ids:
+            entity = await asyncio.to_thread(self._object_repo.get, job_id, object_id)
+            if entity is None:
+                continue
+            entity["trackState"] = state.value
+            entity["trackedAt"] = (tracked_at or datetime.now(timezone.utc).isoformat()) if state is TrackState.TRACKED else None
+            await asyncio.to_thread(self._object_repo.upsert, entity)
+            changed += 1
+        return changed
 
     # -- commands -----------------------------------------------------------
 

@@ -7,14 +7,17 @@ a user are ever returned.
 
 from __future__ import annotations
 
+import asyncio
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import Field, field_validator
 
-from foundry_api.activity import activity_for
+from foundry_api.activity import run_view
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
+from foundry_api.auth.ownership import job_ids_for_user
 from foundry_api.dependencies import get_current_user, get_job_service
 from foundry_api.models import User
 
@@ -64,6 +67,9 @@ class Preferences(StrictRequest):
     class_palette: list[str] | None = Field(default=None, max_length=32)
     training_defaults: TrainingDefaults | None = None
     terminal_dock_collapsed: bool | None = None
+    # When the person last opened the Activity center, set by the server (POST /me/activity/seen), so what ended
+    # after it can be shown as "while you were away" on any device.
+    activity_seen_at: str | None = None
 
     @field_validator("class_palette")
     @classmethod
@@ -136,21 +142,109 @@ async def auth_config(request: Request) -> AuthConfig:
 
 
 class Activity(CamelModel):
+    """One background run, in the same shape ``GET /jobs/{id}/runs`` sends
+    (``activity.run_view`` is the single definition of a run on the wire)."""
+
+    run_id: str = ""
     job_id: str
     kind: str
     state: str
     percent: float = 0.0
     stage: str | None = None
+    current_frame: int | None = None
+    total_frames: int | None = None
+    queue_position: int | None = None
+    queued_at: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    error: str | None = None
+    ended: bool = False
+    cancellable: bool = False
+    # For training and export: the dataset version the run works on, so "Open" can go to its page. None for other kinds.
+    dataset_id: str | None = None
+    version_id: str | None = None
 
 
 class ActivityList(CamelModel):
     items: list[Activity]
+    # Only with ``?include=recent``: work that ended in the last 7 days, newest first, and when the person last looked.
+    recent: list[Activity] = Field(default_factory=list)
+    activity_seen_at: str | None = None
+
+
+RECENT_DAYS = 7
+
+
+def _entry(run: Any) -> dict[str, Any] | None:
+    view = run_view(run)
+    return None if view is None else {**view, "run_id": run.attempt_id}
+
+
+async def _with_version(request: Request, entry: dict[str, Any]) -> dict[str, Any]:
+    """Add the dataset and version a training or export run works on."""
+    if entry["kind"] not in ("training", "export"):
+        return entry
+    container = request.app.state.container
+    job_id, run_id = entry["jobId"], entry["run_id"]
+    version_id: str | None = None
+    if entry["kind"] == "training":
+        for run in await container.services["training"].list_runs(job_ids={job_id}):
+            if run["runId"] == run_id:
+                version_id = run.get("versionId")
+    elif container.blob_client is not None:
+        from foundry_api import exports
+
+        records = await asyncio.to_thread(
+            exports.read_records, container.blob_client, container.settings.blob.training_container, job_id,
+        )
+        version_id = next((r.get("versionId") for r in records if r.get("exportId") == run_id), None)
+    if not version_id:
+        return entry
+    version = await container.services["versions"].get(job_id, version_id)
+    return {**entry, "version_id": version_id, "dataset_id": (version or {}).get("datasetId") or None}
 
 
 @router.get("/me/activity", response_model=ActivityList, operation_id="me_activity",
             summary="Everything of yours that is running in the background")
-async def my_activity(request: Request, user: User = Depends(get_current_user)) -> ActivityList:
-    """One entry per waiting or running piece of work (tracking, training, quality check, re-annotate), across all your jobs."""
-    runs = request.app.state.container.services.get("runs")
-    entries: list[dict[str, Any]] = activity_for(await runs.list_active_runs(user.user_id)) if runs is not None else []
-    return ActivityList(items=[Activity(**e) for e in entries])
+async def my_activity(
+    request: Request, include: str | None = Query(default=None, max_length=32), user: User = Depends(get_current_user),
+) -> ActivityList:
+    """One entry per waiting or running piece of work (tracking, training, quality check, re-anchor, export), across all your jobs.
+
+    ``?include=recent`` adds the work that ended in the last 7 days and ``activitySeenAt``, the time you last opened the
+    Activity center: what ended after it is what happened while you were away."""
+    if include not in (None, "recent"):
+        raise HTTPException(status_code=400, detail="Unknown include value. Allowed: recent.")
+    container = request.app.state.container
+    runs = container.services.get("runs")
+    active = await runs.list_active_runs(user.user_id) if runs is not None else []
+    items = [await _with_version(request, e) for e in (_entry(r) for r in active) if e is not None]
+    if include != "recent":
+        return ActivityList(items=[Activity(**e) for e in items])
+
+    cutoff = datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)
+    recent: list[tuple[datetime, dict[str, Any]]] = []
+    if runs is not None:
+        for job_id in await job_ids_for_user(user, request):
+            for run in await runs.list_for_job(job_id):
+                if run.finished_at is None or run.finished_at < cutoff:
+                    continue
+                entry = _entry(run)
+                if entry is not None and entry["ended"]:
+                    recent.append((run.finished_at, await _with_version(request, entry)))
+    recent.sort(key=lambda pair: pair[0], reverse=True)
+    saved = await container.services["user"].get_preferences(user.user_id)
+    return ActivityList(
+        items=[Activity(**e) for e in items], recent=[Activity(**e) for _, e in recent[:100]],
+        activity_seen_at=saved.get("activitySeenAt"),
+    )
+
+
+@router.post("/me/activity/seen", response_model=ActivityList, operation_id="me_activitySeen",
+             summary="Record that you looked at your activity")
+async def activity_seen(request: Request, user: User = Depends(get_current_user)) -> ActivityList:
+    """Sets ``activitySeenAt`` to now. Safe to repeat; the response is the (running only) activity list."""
+    service = request.app.state.container.services["user"]
+    saved = await service.get_preferences(user.user_id)
+    await service.set_preferences(user.user_id, {**saved, "activitySeenAt": datetime.now(timezone.utc).isoformat()})
+    return await my_activity(request, None, user)

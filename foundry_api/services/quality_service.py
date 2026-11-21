@@ -43,10 +43,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from foundry_api.activity import publish_run_end
 from foundry_api.blob import keys
 from foundry_api.config.container import Container
 from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.messages import JobKind
+from foundry_api.draft_state import TrackState, parse_state
+from foundry_api.models import TrackingJobStatus
+from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.quality_check import (  # noqa: F401 - re-exported for callers and tests
     _build_objects_meta,
     _check_frame,
@@ -99,7 +103,6 @@ class QualityService:
         self._jobs = container.services["job"]
         self._dataset = container.services["dataset"]
         self._objects = container.services["objects"]
-        self._steps = container.services["steps"]
         # Outcome of each finished run, picked up by a caller waiting for it.
         self._outcomes: dict[str, Any] = {}
 
@@ -186,17 +189,6 @@ class QualityService:
         # backstop and the table is authoritative.
         await self._c.cache.delete(self.reannotation_cache_key(job_id))
 
-        flagged = 0
-        if isinstance(summary, dict):
-            try:
-                flagged = int(summary.get("flaggedFrames", 0))
-            except (TypeError, ValueError):
-                flagged = 0
-        if flagged == 0:
-            await self._steps.record_step(job_id, "reannotate")
-        else:
-            await self._steps.invalidate_steps_from(job_id, "reannotate")
-
     @staticmethod
     def reannotation_cache_key(job_id: str) -> str:
         return f"job:reannotation:{job_id}"
@@ -263,6 +255,13 @@ class QualityService:
         for run in await runs.list_for_job(job_id):
             if run.kind is JobKind.QUALITY_RUN and run.state.value in active:
                 raise RuntimeError("running")
+        # Only objects with results are checked, and not while a run is still building them: a stopped or failed run leaves
+        # nothing worth checking unless other objects were tracked before it.
+        tracked = await self._jobs.get_job(job_id)
+        if tracked is not None and (tracked.draft or tracked.status in ACTIVE_JOB_STATUSES):
+            raise RuntimeError("incomplete")
+        if not any(parse_state(o.track_state) in (TrackState.TRACKED, TrackState.STALE) for o in await self._objects.list(job_id)):
+            raise RuntimeError("incomplete")
         container = self._c.settings.blob.dataset_container
         has_dataset = await asyncio.to_thread(
             self._blob.list_blobs, container, keys.dataset_prefix(job_id)
@@ -317,11 +316,14 @@ class QualityService:
             payload = await asyncio.to_thread(self._blob.download_bytes, container, key)
             result = json.loads(payload)
             issues = self.format_issues(result)
+            previous = await self.get_reannotation(run.job_id)
+            issues = carry_over_decisions((previous or {}).get("issues") or [], issues)
             summary = self._summary(result)
             await self.persist_reannotation(run.job_id, summary, issues, run_id=run.attempt_id)
         except Exception:  # noqa: BLE001 - tell the waiting caller, never crash the worker API
             logger.exception("Could not store the quality-check result of %s/%s", run.job_id, run.attempt_id)
             self._outcomes[run.attempt_id] = RuntimeError("failed")
+            await self._publish_end(run)
             return
         finally:
             if key:
@@ -330,13 +332,23 @@ class QualityService:
                 except Exception:  # noqa: BLE001 - a stale scratch blob is harmless
                     logger.debug("Could not remove %s", key, exc_info=True)
         self._outcomes[run.attempt_id] = {"summary": summary, "issues": issues}
+        await self._publish_end(run)
 
     async def _on_run_failed(self, run) -> None:
         logger.error("Quality check %s/%s failed: %s", run.job_id, run.attempt_id, run.error)
         self._outcomes[run.attempt_id] = RuntimeError("failed")
+        await self._publish_end(run)
 
     async def _on_run_cancelled(self, run) -> None:
         self._outcomes[run.attempt_id] = RuntimeError("failed")
+        await self._publish_end(run)
+
+    async def _publish_end(self, run) -> None:
+        """The ONE ended event for a quality-check run (Q30): scope "quality",
+        event ``quality.<status>`` of type status, so open pages update."""
+        job = await self._jobs.get_job(run.job_id)
+        user_id = job.user_id if job is not None and job.user_id else None
+        await publish_run_end(self._c.events, user_id, run.job_id, run)
 
     # -- issue actions (flag-only exclusions) -------------------------------
 
@@ -596,8 +608,13 @@ class QualityService:
         await self.persist_reannotation(job_id, summary, issues)
         return {"status": "pending", "restored": restored_ids, "skipped": skipped}
 
+    async def clear_quality(self, job_id: str) -> None:
+        """Forget the quality check of a job: it is back to "not checked yet" (the state right after tracking, before a check)."""
+        await asyncio.to_thread(self._reannotation_repo.delete, job_id)
+        await self._c.cache.delete(self.reannotation_cache_key(job_id))
+
     async def reset_quality_check(self, job_id: str) -> dict[str, Any]:
-        """Clear the reviewer's exclusions and return every issue to pending."""
+        """Clear the reviewer's exclusions and the check itself: the job is back to "quality check required"."""
         dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
 
         # Delete the exclusions file.
@@ -607,18 +624,29 @@ class QualityService:
         self._dataset.publish_dataset(
             job_id, dataset_dir, delete_paths=("review/exclusions.json",)
         )
-
-        # Reset every issue's status to pending.
-        entry = await self.get_reannotation(job_id)
-        if entry is not None:
-            issues = [dict(item) for item in (entry.get("issues") or [])]
-            for item in issues:
-                item["status"] = "pending"
-            summary = entry.get("summary")
-            await self.persist_reannotation(job_id, summary, issues)
-
+        await self.clear_quality(job_id)
         return {"jobId": job_id, "reset": True}
 
 
-__all__ = ["QualityService", "perform_quality_check", "apply_exclusions_to_disk"]
+def carry_over_decisions(previous: list[dict[str, Any]], fresh: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep the reviewer's decisions across a new check.
+
+    A flagged frame the reviewer already decided (accepted, ignored, marked not visible) stays decided when the new check
+    flags it for the same reasons. A frame with a new reason, or one nobody decided, comes back as pending. Frames the new
+    check no longer flags are gone.
+    """
+    decided = {
+        issue.get("frameId"): issue for issue in previous
+        if issue.get("status", "pending") != "pending"
+    }
+    carried: list[dict[str, Any]] = []
+    for issue in fresh:
+        old = decided.get(issue.get("frameId"))
+        if old is not None and sorted(old.get("errors") or []) == sorted(issue.get("errors") or []):
+            issue = {**issue, "status": old["status"]}
+        carried.append(issue)
+    return carried
+
+
+__all__ = ["QualityService", "carry_over_decisions", "perform_quality_check", "apply_exclusions_to_disk"]
 

@@ -22,6 +22,7 @@ longer exposes a WebSocket resolver.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -71,6 +72,15 @@ DOCS_ROUTES: frozenset[str] = frozenset(
 INTERNAL_PREFIX = "/internal/v1/worker/"
 
 
+_TICKETED_VIDEO = re.compile(r"^/api/v1/jobs/[^/]+/video$")
+
+
+def _is_ticketed_video(request: Any) -> bool:
+    """A video read that carries a playback ticket. The ``<video>`` element cannot send a bearer token, so the ticket (signed, bound to
+    one job and one video, short-lived, issued only to the owner) is its credential; the route verifies it and refuses anything else."""
+    return request.method in ("GET", "HEAD") and bool(request.query_params.get("ticket")) and bool(_TICKETED_VIDEO.match(request.url.path))
+
+
 def _is_public(path: str) -> bool:
     return path in PUBLIC_ROUTES or path in DOCS_ROUTES or path.startswith(INTERNAL_PREFIX)
 
@@ -93,7 +103,7 @@ class AuthPipelineMiddleware(BaseHTTPMiddleware):
         super().__init__(app)
 
     async def dispatch(self, request, call_next):
-        if _is_public(request.url.path):
+        if _is_public(request.url.path) or _is_ticketed_video(request):
             # Public route: no identity required. ``request.state.user`` is
             # left unset; ``get_current_user`` would 401 if a public route
             # ever tried to read it.

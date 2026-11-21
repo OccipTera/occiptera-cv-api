@@ -26,7 +26,7 @@ from azure.core.exceptions import (
     ResourceExistsError,
     ServiceRequestError,
 )
-from azure.storage.blob import BlobServiceClient, ContentSettings
+from azure.storage.blob import BlobBlock, BlobServiceClient, ContentSettings
 
 from foundry_api.config import BlobSettings
 from foundry_api.config.tunables import get_tunables
@@ -342,6 +342,55 @@ class BlobClient:
             if _is_missing(exc.__cause__ or exc):
                 raise FileNotFoundError(f"blob not found: {container}/{key}") from exc
             raise
+
+    def stage_block(self, container: str, key: str, block_id: str, data: BinaryIO, size: int | None = None) -> None:
+        """Stage one block of a block-blob upload (``PUT ...?comp=block``).
+
+        ``block_id`` is the base64 name the client will commit; ``size`` is the
+        exact byte count (the SDK needs it to skip buffering). The blob does
+        not exist until the block list is committed.
+        """
+
+        def _op() -> None:
+            blob = self._container(container).get_blob_client(key)
+            blob.stage_block(block_id, data, size)
+
+        self._execute(_op, f"stage_block {container}/{key}")
+
+    def get_stored_blocks(self, container: str, key: str) -> list[tuple[str, int | None]]:
+        """The uncommitted blocks of a block-blob as ``[(block_id, size)]``.
+
+        An empty list when the blob does not exist yet (a fresh upload has
+        nothing stored). Used to resume an interrupted upload.
+        """
+
+        def _op() -> list[tuple[str, int | None]]:
+            blob = self._container(container).get_blob_client(key)
+            # (committed, uncommitted): blob properties cannot see uncommitted blocks, the block list can.
+            _committed, uncommitted = blob.get_block_list("uncommitted")
+            return [(block.id, getattr(block, "size", None)) for block in (uncommitted or [])]
+
+        try:
+            return self._execute(_op, f"get_stored_blocks {container}/{key}")
+        except BlobStorageError as exc:
+            if _is_missing(exc.__cause__ or exc):
+                return []
+            raise
+
+    def commit_block_list(self, container: str, key: str, block_ids: list[str], content_type: str | None = None) -> None:
+        """Commit the staged blocks of a block-blob (``PUT ...?comp=blocklist``).
+
+        ``block_ids`` are the base64 names in the order they make up the blob.
+        After this the blob exists (a missing block raises ``BlobStorageError``
+        and the staged blocks stay for a retry).
+        """
+
+        def _op() -> None:
+            blob = self._container(container).get_blob_client(key)
+            settings = ContentSettings(content_type=content_type) if content_type else None
+            blob.commit_block_list([BlobBlock(block_id=block_id) for block_id in block_ids], content_settings=settings)
+
+        self._execute(_op, f"commit_block_list {container}/{key}")
 
     # -- move ---------------------------------------------------------------
 

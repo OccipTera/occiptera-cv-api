@@ -26,6 +26,8 @@ from foundry_api.storage.repositories import (
     ReviewRepository,
     RunRepository,
     StepsRepository,
+    DatasetRepository,
+    DatasetVersionRepository,
     TrainingRepository,
     UserIdentitiesRepository,
     UserRepository,
@@ -55,6 +57,10 @@ class Container:
     object_repo: ObjectRepository | None = None
     class_repo: ClassRepository | None = None
     steps_repo: StepsRepository | None = None
+    # Frozen dataset versions (design contract section 5).
+    version_repo: DatasetVersionRepository | None = None
+    # Named, published datasets (versions belong to one).
+    dataset_repo: DatasetRepository | None = None
     # Authentication: internal users + external-identity mappings.
     user_repo: UserRepository | None = None
     user_identity_repo: UserIdentitiesRepository | None = None
@@ -89,6 +95,8 @@ def build_container(
     object_repo: ObjectRepository | None = None,
     class_repo: ClassRepository | None = None,
     steps_repo: StepsRepository | None = None,
+    version_repo: DatasetVersionRepository | None = None,
+    dataset_repo: DatasetRepository | None = None,
     user_repo: UserRepository | None = None,
     user_identity_repo: UserIdentitiesRepository | None = None,
     log_archive_repo: LogArchiveRepository | None = None,
@@ -126,6 +134,10 @@ def build_container(
         class_repo = ClassRepository(table_factory)
     if steps_repo is None and table_factory is not None:
         steps_repo = StepsRepository(table_factory)
+    if version_repo is None and table_factory is not None:
+        version_repo = DatasetVersionRepository(table_factory)
+    if dataset_repo is None and table_factory is not None:
+        dataset_repo = DatasetRepository(table_factory)
     if user_repo is None and table_factory is not None:
         user_repo = UserRepository(table_factory)
     if user_identity_repo is None and table_factory is not None:
@@ -169,6 +181,8 @@ def build_container(
         object_repo=object_repo,
         class_repo=class_repo,
         steps_repo=steps_repo,
+        version_repo=version_repo,
+        dataset_repo=dataset_repo,
         user_repo=user_repo,
         user_identity_repo=user_identity_repo,
         log_archive_repo=log_archive_repo,
@@ -184,11 +198,12 @@ def build_container(
         JobClassesService,
         JobObjectsService,
         JobService,
-        JobStepsService,
         QualityService,
         ReviewService,
         TrackingService,
         TrainingService,
+        DatasetRecordService,
+        VersionService,
         VideoService,
     )
 
@@ -200,11 +215,12 @@ def build_container(
     container.services["dataset"] = DatasetService(container)
     container.services["objects"] = JobObjectsService(container)
     container.services["classes"] = JobClassesService(container)
-    container.services["steps"] = JobStepsService(container)
     container.services["quality"] = QualityService(container)
     container.services["tracking"] = TrackingService(container)
     container.services["review"] = ReviewService(container)
     container.services["training"] = TrainingService(container)
+    container.services["versions"] = VersionService(container)
+    container.services["datasets"] = DatasetRecordService(container)
     container.services["video"] = VideoService(container)
     from foundry_api.services.video_upload_service import VideoUploadService
 

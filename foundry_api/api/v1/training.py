@@ -16,7 +16,7 @@ from pydantic import Field
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access, require_run_access
-from foundry_api.auth.ownership import ensure_job_owner, job_ids_for_user
+from foundry_api.auth.ownership import ensure_job_owner, ensure_run_owner, job_ids_for_user, published_job_ids_for_user
 from foundry_api.blob import keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.catalog import load_catalog
@@ -34,6 +34,8 @@ class StartTrainingRun(StrictRequest):
     epochs: int = Field(default=50, gt=0, le=10_000)
     batch_size: int = Field(default=16, gt=0, le=1024)
     image_size: int = Field(default=640, gt=0, le=8192)
+    # The published version to train on. Without it, the newest ready version is used.
+    version_id: str | None = Field(default=None, max_length=64)
 
 
 class TrainingRunSummary(CamelModel):
@@ -41,6 +43,8 @@ class TrainingRunSummary(CamelModel):
     status: str
     percent: float = 0.0
     job_id: str | None = None
+    version_id: str | None = None
+    settings: dict[str, Any] = Field(default_factory=dict)
     model_id: str | None = None
     model_path: str | None = None
     error: str | None = None
@@ -59,13 +63,10 @@ class CatalogModel(CamelModel):
 
 async def _run_owner_check(run_id: str, user: User, request: Request) -> None:
     """A training run carries no user of its own: it belongs to whoever owns its job."""
-    job_id = await get_training_service(request).get_run_job_id(run_id)
-    if not job_id:
-        raise HTTPException(status_code=404, detail=f"Unknown training run: {run_id}")
-    await ensure_job_owner(user, job_id, request)
+    await ensure_run_owner(user, run_id, request)
 
 
-async def _dispatch(job_id: str, body: "StartTrainingRun", request: Request, user: User) -> str:
+async def dispatch_training(job_id: str, body: "StartTrainingRun", request: Request, user: User) -> str:
     """Check the caller's limit, prepare and queue the run; returns its id."""
     runs = request.app.state.container.services.get("runs")
     if runs is None:
@@ -78,13 +79,16 @@ async def _dispatch(job_id: str, body: "StartTrainingRun", request: Request, use
         raise HTTPException(status_code=429, detail=str(exc)) from exc
     try:
         return await get_training_service(request).start_training(
-            job_id, body.model_id, body.epochs, body.batch_size, body.image_size
+            job_id, body.model_id, body.epochs, body.batch_size, body.image_size, body.version_id, user.user_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except KeyError as exc:
-        if str(exc) == "dataset":
-            raise HTTPException(status_code=404, detail=f"Job {job_id} has no dataset to train on") from exc
+        if exc.args and exc.args[0] in ("dataset", "version"):
+            raise HTTPException(
+                status_code=409,
+                detail="Publish a version of this job's dataset first, then train on it.",
+            ) from exc
         raise HTTPException(status_code=404, detail=f"Unknown job: {job_id}") from exc
 
 
@@ -128,7 +132,7 @@ async def start_training_run(
     fp = fingerprint({"jobId": job_id, **body.model_dump()})
 
     async def start() -> str:
-        return await _dispatch(job_id, body, request, user)
+        return await dispatch_training(job_id, body, request, user)
 
     if store is None:
         run_id = await start()
@@ -157,7 +161,7 @@ async def list_training_runs(
     status: str | None = Query(default=None, max_length=32),
     user: User = Depends(get_current_user),
 ):
-    owned = await job_ids_for_user(user, request)
+    owned = await job_ids_for_user(user, request) | await published_job_ids_for_user(user, request)
     if job_id is not None:
         await ensure_job_owner(user, job_id, request)
         owned = {job_id}

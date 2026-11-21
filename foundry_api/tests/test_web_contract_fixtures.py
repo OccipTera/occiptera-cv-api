@@ -81,7 +81,9 @@ OBJECT = {
 
 
 def _seed_annotations(c):
-    c.object_repo.upsert(entities.object_to_entity("1001", ObjectTrack.from_dict(OBJECT)))
+    tracked = ObjectTrack.from_dict(OBJECT)
+    tracked.track_state = "tracked"  # job 1001 is a finished run, so its object has results
+    c.object_repo.upsert(entities.object_to_entity("1001", tracked))
     c.class_repo.upsert(entities.class_to_entity("1001", {"id": "0", "name": "car", "color": "#ef4444"}))
 
 
@@ -286,7 +288,7 @@ def test_training_runs(api, fake_container, monkeypatch):
         "modelPath": None, "error": None, "startedAt": "2026-11-14T00:00:00+00:00", "finishedAt": None,
     }}
 
-    async def start(self, job_id, model_id, epochs, batch_size, image_size):
+    async def start(self, job_id, model_id, epochs, batch_size, image_size, version_id=None, owner_user_id=None):
         return "run-1"
 
     async def list_runs(self, job_ids=None):

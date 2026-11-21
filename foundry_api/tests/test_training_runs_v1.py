@@ -34,7 +34,7 @@ def env(fake_container, monkeypatch):
     stopped = []
     runs = {"run-1": dict(RUN)}
 
-    async def start(self, job_id, model_id, epochs, batch_size, image_size):
+    async def start(self, job_id, model_id, epochs, batch_size, image_size, version_id=None, owner_user_id=None):
         started.append((job_id, model_id, epochs))
         return "run-1"
 

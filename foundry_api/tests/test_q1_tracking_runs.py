@@ -89,24 +89,26 @@ class _TrackingService:
     def __init__(self) -> None:
         self.calls = []
 
-    async def start_tracking(self, job_id, video_file, output_dir, objects, model_id):
-        self.calls.append((job_id, video_file, output_dir, objects, model_id))
+    async def start_tracking(self, job_id, video_file, output_dir, objects, model_id, object_ids=None):
+        self.calls.append((job_id, video_file, output_dir, objects, model_id, object_ids))
 
 
 def _run(kind=JobKind.TRACKING_RUN) -> RunRecord:
     return RunRecord(job_id=JOB, attempt_id="attempt-1", kind=kind, user_id=USER)
 
 
-def _start(job, runs, objects, classes=None, limit=False):
+def _start(job, runs, objects, classes=None, limit=False, scope="changed", tracking=None, **extra):
     return asyncio.run(start_tracking_run(
         JOB, USER, MODEL,
         runs=_Runs(runs=runs, limit=limit),
         job_service=_JobService(job),
         objects_service=_ObjectsService(objects),
         classes_service=_ClassesService(classes),
-        tracking_service=_TrackingService(),
+        tracking_service=tracking or _TrackingService(),
         dataset_container="tracking-datasets",
         upload_dir="/tmp/uploads",
+        scope=scope,
+        **extra,
     ))
 
 
@@ -170,3 +172,42 @@ def test_when_no_run_is_queued_the_start_is_refused():
     with pytest.raises(StartRefused) as exc:
         _start(job, [], [_object()])
     assert exc.value.reason == StartRefused.NOT_QUEUED
+
+
+def _tracked_object(object_id=1, state="tracked"):
+    obj = _object()
+    obj.object_id, obj.track_state = object_id, state
+    return obj
+
+
+def test_the_changed_scope_tracks_only_the_new_and_stale_objects():
+    tracking = _TrackingService()
+    objects = [_tracked_object(1), _tracked_object(2, "new"), _tracked_object(3, "stale")]
+    _start(_job(), [_run()], objects, tracking=tracking)
+    assert tracking.calls[0][-1] == [2, 3]
+
+
+def test_the_all_scope_tracks_every_object():
+    tracking = _TrackingService()
+    objects = [_tracked_object(1), _tracked_object(2, "new")]
+    _start(_job(), [_run()], objects, scope="all", tracking=tracking)
+    assert tracking.calls[0][-1] == [1, 2]
+
+
+def test_nothing_to_track_is_refused_with_its_own_reason():
+    with pytest.raises(StartRefused) as exc:
+        _start(_job(), [_run()], [_tracked_object(1), _tracked_object(2)])
+    assert exc.value.reason == StartRefused.NOTHING_TO_TRACK
+
+
+def test_a_stale_objects_corrections_are_dropped_and_others_are_not(monkeypatch):
+    dropped = []
+    from foundry_api import corrections
+
+    monkeypatch.setattr(corrections, "apply_drop", lambda blob, container, job_id, ids, frm=None, **kw: dropped.append((list(ids), frm)) or 3)
+    objects = [_tracked_object(1), _tracked_object(2, "stale"), _tracked_object(3, "new")]
+    _start(_job(), [_run()], objects, blob_client=object())
+    assert dropped == [([2], None)]
+    dropped.clear()
+    _start(_job(), [_run()], objects, scope="all", blob_client=object())
+    assert dropped == [([1, 2, 3], None)]

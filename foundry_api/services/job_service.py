@@ -415,18 +415,6 @@ class JobService:
             "dataset:list",
         )
 
-    async def set_steps(
-        self, job_id: str, max_reached: int, completed_steps: list[int] | None = None
-    ) -> dict[str, Any]:
-        """Delegate to the steps service (JobSteps table).
-
-        Kept as a thin alias so existing call sites keep working; the
-        response is now the steps dict, NOT the job aggregate.
-        """
-        return await self._c.services["steps"].set_steps(
-            job_id, max_reached, completed_steps
-        )
-
     # -- dataset-path fork (replaces the localStorage dataset_workflow key) --
 
     async def get_dataset_path(self, job_id: str) -> str | None:
@@ -465,14 +453,6 @@ class JobService:
         self._jobs[job.job_id] = job
         self._dataset_paths[job.job_id] = entities.dataset_path_from_entity(entity)
         return job
-
-    async def record_step(self, job_id: str, step: str) -> None:
-        """Delegate to the steps service (JobSteps table)."""
-        await self._c.services["steps"].record_step(job_id, step)
-
-    async def invalidate_steps_from(self, job_id: str, step: str) -> None:
-        """Delegate to the steps service (JobSteps table)."""
-        await self._c.services["steps"].invalidate_steps_from(job_id, step)
 
 
 __all__ = ["JobService"]
