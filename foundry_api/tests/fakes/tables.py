@@ -265,6 +265,25 @@ class FakeDatasetVersionRepository:
             del self._rows[key]
 
 
+class FakeNotificationRepository:
+    def __init__(self) -> None:
+        self._rows: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def list(self, user_id: int) -> list[dict[str, Any]]:
+        rows = [copy.deepcopy(r) for (u, _), r in self._rows.items() if u == str(user_id)]
+        return sorted(rows, key=lambda r: str(r["RowKey"]))
+
+    def get(self, user_id: int, row_key: str) -> dict[str, Any] | None:
+        row = self._rows.get((str(user_id), str(row_key)))
+        return copy.deepcopy(row) if row is not None else None
+
+    def upsert(self, entity: dict[str, Any]) -> None:
+        self._rows[(str(entity["PartitionKey"]), str(entity["RowKey"]))] = copy.deepcopy(entity)
+
+    def delete(self, user_id: int, row_key: str) -> None:
+        self._rows.pop((str(user_id), str(row_key)), None)
+
+
 class FakeDatasetRepository:
     def __init__(self) -> None:
         self._rows: dict[str, dict[str, Any]] = {}
@@ -429,6 +448,7 @@ def build_fake_container(settings, blob_client=None, staging=None) -> "Container
         class_repo=FakeClassRepository(),
         steps_repo=FakeStepsRepository(),
         version_repo=FakeDatasetVersionRepository(),
+        notification_repo=FakeNotificationRepository(),
         dataset_repo=FakeDatasetRepository(),
         user_repo=FakeUserRepository(),
         user_identity_repo=FakeUserIdentitiesRepository(),
@@ -451,6 +471,7 @@ __all__ = [
     "FakeClassRepository",
     "FakeStepsRepository",
     "FakeDatasetVersionRepository",
+    "FakeNotificationRepository",
     "FakeDatasetRepository",
     "FakeUserRepository",
     "FakeUserIdentitiesRepository",

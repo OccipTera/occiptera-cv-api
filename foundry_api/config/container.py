@@ -28,6 +28,7 @@ from foundry_api.storage.repositories import (
     StepsRepository,
     DatasetRepository,
     DatasetVersionRepository,
+    NotificationRepository,
     TrainingRepository,
     UserIdentitiesRepository,
     UserRepository,
@@ -59,6 +60,8 @@ class Container:
     steps_repo: StepsRepository | None = None
     # Frozen dataset versions (design contract section 5).
     version_repo: DatasetVersionRepository | None = None
+    # What happened, per user (the notification panel).
+    notification_repo: NotificationRepository | None = None
     # Named, published datasets (versions belong to one).
     dataset_repo: DatasetRepository | None = None
     # Authentication: internal users + external-identity mappings.
@@ -96,6 +99,7 @@ def build_container(
     class_repo: ClassRepository | None = None,
     steps_repo: StepsRepository | None = None,
     version_repo: DatasetVersionRepository | None = None,
+    notification_repo: NotificationRepository | None = None,
     dataset_repo: DatasetRepository | None = None,
     user_repo: UserRepository | None = None,
     user_identity_repo: UserIdentitiesRepository | None = None,
@@ -136,6 +140,8 @@ def build_container(
         steps_repo = StepsRepository(table_factory)
     if version_repo is None and table_factory is not None:
         version_repo = DatasetVersionRepository(table_factory)
+    if notification_repo is None and table_factory is not None:
+        notification_repo = NotificationRepository(table_factory)
     if dataset_repo is None and table_factory is not None:
         dataset_repo = DatasetRepository(table_factory)
     if user_repo is None and table_factory is not None:
@@ -182,6 +188,7 @@ def build_container(
         class_repo=class_repo,
         steps_repo=steps_repo,
         version_repo=version_repo,
+        notification_repo=notification_repo,
         dataset_repo=dataset_repo,
         user_repo=user_repo,
         user_identity_repo=user_identity_repo,
@@ -206,6 +213,7 @@ def build_container(
         VersionService,
         VideoService,
     )
+    from foundry_api.services.notification_service import NotificationService
 
     # Creation order respects constructor dependencies: job + dataset first
     # (used by every other service), then the per-entity services (objects,
@@ -220,6 +228,7 @@ def build_container(
     container.services["review"] = ReviewService(container)
     container.services["training"] = TrainingService(container)
     container.services["versions"] = VersionService(container)
+    container.services["notifications"] = NotificationService(container)
     container.services["datasets"] = DatasetRecordService(container)
     container.services["video"] = VideoService(container)
     from foundry_api.services.video_upload_service import VideoUploadService
@@ -275,6 +284,8 @@ def build_container(
         container.services["training"].register_run_listener()
         container.services["video_uploads"].register_run_listener()
         container.services["quality"].register_run_listener()
+        # One hook for every run that ends: the person is told (plan 20).
+        container.services["runs"].add_observer(container.services["notifications"].on_run_ended)
     return container
 
 

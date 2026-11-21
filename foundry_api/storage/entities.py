@@ -295,6 +295,40 @@ def version_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# notifications  (PartitionKey=user id, RowKey=newest-first id)
+# ---------------------------------------------------------------------------
+
+def notification_to_entity(user_id: int, notification: dict[str, Any]) -> dict[str, Any]:
+    """Serialize a notification (see ``NotificationService``) to a ``Notifications`` row."""
+    return {
+        "PartitionKey": str(user_id),
+        "RowKey": str(notification["id"]),
+        "type": str(notification.get("type", "")),
+        "level": str(notification.get("level", "info")),
+        "title": str(notification.get("title", "")),
+        "body": str(notification.get("body", "") or ""),
+        "createdAt": str(notification.get("createdAt", _now_iso())),
+        "readAt": str(notification.get("readAt", "") or ""),
+        "sourceJson": _encode(notification.get("source") or {}),
+        "dedupeKey": str(notification.get("dedupeKey", "") or ""),
+    }
+
+
+def notification_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(entity.get("RowKey", "")),
+        "type": str(entity.get("type", "") or ""),
+        "level": str(entity.get("level", "info") or "info"),
+        "title": str(entity.get("title", "") or ""),
+        "body": str(entity.get("body", "") or ""),
+        "createdAt": str(entity.get("createdAt", "") or ""),
+        "readAt": str(entity.get("readAt", "") or "") or None,
+        "source": _decode(entity.get("sourceJson"), {}) or {},
+        "dedupeKey": str(entity.get("dedupeKey", "") or "") or None,
+    }
+
+
+# ---------------------------------------------------------------------------
 # datasets  (PartitionKey="datasets", RowKey=dataset id)
 # ---------------------------------------------------------------------------
 

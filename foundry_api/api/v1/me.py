@@ -8,7 +8,6 @@ a user are ever returned.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -17,7 +16,6 @@ from pydantic import Field, field_validator
 from foundry_api.activity import run_view
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
-from foundry_api.auth.ownership import job_ids_for_user
 from foundry_api.dependencies import get_current_user, get_job_service
 from foundry_api.models import User
 
@@ -67,9 +65,6 @@ class Preferences(StrictRequest):
     class_palette: list[str] | None = Field(default=None, max_length=32)
     training_defaults: TrainingDefaults | None = None
     terminal_dock_collapsed: bool | None = None
-    # When the person last opened the Activity center, set by the server (POST /me/activity/seen), so what ended
-    # after it can be shown as "while you were away" on any device.
-    activity_seen_at: str | None = None
 
     @field_validator("class_palette")
     @classmethod
@@ -98,11 +93,16 @@ async def update_me(body: UpdateMe, request: Request, user: User = Depends(get_c
     return _me(updated)
 
 
+def _without_legacy(saved: dict[str, Any]) -> dict[str, Any]:
+    """Preferences saved before notifications kept ``activitySeenAt``; it means nothing now."""
+    return {k: v for k, v in saved.items() if k != "activitySeenAt"}
+
+
 @router.get("/me/preferences", response_model=Preferences, response_model_exclude_none=True,
             operation_id="me_preferencesGet", summary="Your saved interface preferences")
 async def get_preferences(request: Request, user: User = Depends(get_current_user)) -> Preferences:
     saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
-    return Preferences.model_validate(saved)
+    return Preferences.model_validate(_without_legacy(saved))
 
 
 @router.patch("/me/preferences", response_model=Preferences, response_model_exclude_none=True,
@@ -110,7 +110,7 @@ async def get_preferences(request: Request, user: User = Depends(get_current_use
 async def update_preferences(body: Preferences, request: Request,
                              user: User = Depends(get_current_user)) -> Preferences:
     service = request.app.state.container.services["user"]
-    merged = {**await service.get_preferences(user.user_id),
+    merged = {**_without_legacy(await service.get_preferences(user.user_id)),
               **body.model_dump(exclude_none=True, by_alias=True)}
     return Preferences.model_validate(await service.set_preferences(user.user_id, merged))
 
@@ -172,12 +172,6 @@ class Activity(CamelModel):
 
 class ActivityList(CamelModel):
     items: list[Activity]
-    # Only with ``?include=recent``: work that ended in the last 7 days, newest first, and when the person last looked.
-    recent: list[Activity] = Field(default_factory=list)
-    activity_seen_at: str | None = None
-
-
-RECENT_DAYS = 7
 
 
 def _entry(run: Any) -> dict[str, Any] | None:
@@ -221,55 +215,15 @@ async def _with_version(request: Request, entry: dict[str, Any]) -> dict[str, An
 
 @router.get("/me/activity", response_model=ActivityList, operation_id="me_activity",
             summary="Everything of yours that is running in the background")
-async def my_activity(
-    request: Request, include: str | None = Query(default=None, max_length=32), user: User = Depends(get_current_user),
-) -> ActivityList:
+async def my_activity(request: Request, user: User = Depends(get_current_user)) -> ActivityList:
     """One entry per waiting or running piece of work (tracking, training, quality check, re-anchor, export, publish), across all your jobs.
 
-    ``?include=recent`` adds the work that ended in the last 7 days and ``activitySeenAt``, the time you last opened the
-    Activity center: what ended after it is what happened while you were away."""
-    if include not in (None, "recent"):
-        raise HTTPException(status_code=400, detail="Unknown include value. Allowed: recent.")
+    Only what is running: what ended is a notification (``GET /me/notifications``). The web app reads this again when the live stream says
+    ``activity.changed``, not on a timer."""
     container = request.app.state.container
     runs = container.services.get("runs")
     active = await runs.list_active_runs(user.user_id) if runs is not None else []
     items = [await _with_version(request, e) for e in (_entry(r) for r in active) if e is not None]
-    # Publishes are background tasks of this API process (not dispatched runs), so the version service tracks them and they are
-    # merged in here: waiting and building ones join the running list, the last few that ended join the recent list.
-    publish = container.services["versions"].publish_activity(user.user_id)
-    items += [await _with_job_name(request, e) for e in publish if not e["ended"]]
-    if include != "recent":
-        return ActivityList(items=[Activity(**e) for e in items])
-
-    cutoff = datetime.now(timezone.utc) - timedelta(days=RECENT_DAYS)
-    recent: list[tuple[datetime, dict[str, Any]]] = []
-    if runs is not None:
-        for job_id in await job_ids_for_user(user, request):
-            for run in await runs.list_for_job(job_id):
-                if run.finished_at is None or run.finished_at < cutoff:
-                    continue
-                entry = _entry(run)
-                if entry is not None and entry["ended"]:
-                    recent.append((run.finished_at, await _with_version(request, entry)))
-    for e in publish:
-        if e["ended"] and e.get("finishedAt"):
-            try:
-                recent.append((datetime.fromisoformat(e["finishedAt"]), await _with_job_name(request, e)))
-            except ValueError:
-                continue
-    recent.sort(key=lambda pair: pair[0], reverse=True)
-    saved = await container.services["user"].get_preferences(user.user_id)
-    return ActivityList(
-        items=[Activity(**e) for e in items], recent=[Activity(**e) for _, e in recent[:100]],
-        activity_seen_at=saved.get("activitySeenAt"),
-    )
-
-
-@router.post("/me/activity/seen", response_model=ActivityList, operation_id="me_activitySeen",
-             summary="Record that you looked at your activity")
-async def activity_seen(request: Request, user: User = Depends(get_current_user)) -> ActivityList:
-    """Sets ``activitySeenAt`` to now. Safe to repeat; the response is the (running only) activity list."""
-    service = request.app.state.container.services["user"]
-    saved = await service.get_preferences(user.user_id)
-    await service.set_preferences(user.user_id, {**saved, "activitySeenAt": datetime.now(timezone.utc).isoformat()})
-    return await my_activity(request, None, user)
+    # Publishes are background tasks of this API process (not dispatched runs): the version service tracks the waiting and building ones.
+    items += [await _with_job_name(request, e) for e in container.services["versions"].publish_activity(user.user_id)]
+    return ActivityList(items=[Activity(**e) for e in items])

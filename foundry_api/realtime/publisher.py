@@ -176,6 +176,10 @@ class EventPublisher:
             user_updates_key(self._prefix, user_id), {"d": json.dumps(card)}, self._user_maxlen
         )
 
+    async def push_user(self, user_id: int | str, payload: dict[str, Any]) -> str:
+        """Append one event to the user's live stream (the one the job cards use). Raises when the stream is down; callers decide."""
+        return await self._backend.add(user_updates_key(self._prefix, user_id), {"d": json.dumps(payload)}, self._user_maxlen)
+
     # -- reads used by endpoints ---------------------------------------------------
 
     async def progress_snapshots(self, job_ids: list[str]) -> dict[str, dict[str, str]]:

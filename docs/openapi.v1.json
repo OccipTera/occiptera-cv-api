@@ -190,29 +190,11 @@
       },
       "ActivityList": {
         "properties": {
-          "activitySeenAt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Activityseenat"
-          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/Activity"
             },
             "title": "Items",
-            "type": "array"
-          },
-          "recent": {
-            "items": {
-              "$ref": "#/components/schemas/Activity"
-            },
-            "title": "Recent",
             "type": "array"
           }
         },
@@ -1510,6 +1492,26 @@
         "title": "LogPage",
         "type": "object"
       },
+      "MarkRead": {
+        "additionalProperties": false,
+        "properties": {
+          "all": {
+            "default": false,
+            "title": "All",
+            "type": "boolean"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "title": "MarkRead",
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "createdAt": {
@@ -1658,6 +1660,140 @@
         "title": "Model",
         "type": "object"
       },
+      "Notification": {
+        "properties": {
+          "body": {
+            "default": "",
+            "title": "Body",
+            "type": "string"
+          },
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "readAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readat"
+          },
+          "source": {
+            "$ref": "#/components/schemas/NotificationSource"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "level",
+          "title",
+          "createdAt"
+        ],
+        "title": "Notification",
+        "type": "object"
+      },
+      "NotificationList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Notification"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          },
+          "unreadCount": {
+            "title": "Unreadcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "unreadCount"
+        ],
+        "title": "NotificationList",
+        "type": "object"
+      },
+      "NotificationSource": {
+        "properties": {
+          "datasetId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasetid"
+          },
+          "jobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobid"
+          },
+          "runId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runid"
+          },
+          "versionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versionid"
+          }
+        },
+        "title": "NotificationSource",
+        "type": "object"
+      },
       "ObjectIn": {
         "additionalProperties": false,
         "properties": {
@@ -1792,17 +1928,6 @@
         "additionalProperties": false,
         "description": "Interface choices that follow you between browsers. Every field is optional;\n``PATCH`` changes only the fields you send.",
         "properties": {
-          "activitySeenAt": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Activityseenat"
-          },
           "classPalette": {
             "anyOf": [
               {
@@ -2867,6 +2992,19 @@
           "status"
         ],
         "title": "TrainingRunSummary",
+        "type": "object"
+      },
+      "UnreadCount": {
+        "properties": {
+          "unreadCount": {
+            "title": "Unreadcount",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "unreadCount"
+        ],
+        "title": "UnreadCount",
         "type": "object"
       },
       "UpdateMe": {
@@ -6469,27 +6607,8 @@
     },
     "/api/v1/me/activity": {
       "get": {
-        "description": "One entry per waiting or running piece of work (tracking, training, quality check, re-anchor, export, publish), across all your jobs.\n\n``?include=recent`` adds the work that ended in the last 7 days and ``activitySeenAt``, the time you last opened the\nActivity center: what ended after it is what happened while you were away.",
+        "description": "One entry per waiting or running piece of work (tracking, training, quality check, re-anchor, export, publish), across all your jobs.\n\nOnly what is running: what ended is a notification (``GET /me/notifications``). The web app reads this again when the live stream says\n``activity.changed``, not on a timer.",
         "operationId": "me_activity",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "include",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 32,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Include"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
@@ -6500,41 +6619,9 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "Everything of yours that is running in the background",
-        "tags": [
-          "Me"
-        ]
-      }
-    },
-    "/api/v1/me/activity/seen": {
-      "post": {
-        "description": "Sets ``activitySeenAt`` to now. Safe to repeat; the response is the (running only) activity list.",
-        "operationId": "me_activitySeen",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActivityList"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Record that you looked at your activity",
         "tags": [
           "Me"
         ]
@@ -6584,6 +6671,157 @@
         "summary": "Live card updates for my jobs (SSE)",
         "tags": [
           "Realtime"
+        ]
+      }
+    },
+    "/api/v1/me/notifications": {
+      "delete": {
+        "operationId": "notifications_clear",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Remove all your notifications",
+        "tags": [
+          "Notifications"
+        ]
+      },
+      "get": {
+        "operationId": "notifications_list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Your notifications, newest first",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/v1/me/notifications/read": {
+      "post": {
+        "description": "Marks the named ones (``ids``) or every one (``all``) read. Safe to repeat. Returns the unread count after.",
+        "operationId": "notifications_read",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkRead"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCount"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark notifications read",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/v1/me/notifications/{notification_id}": {
+      "delete": {
+        "operationId": "notifications_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "notification_id",
+            "required": true,
+            "schema": {
+              "title": "Notification Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove one notification",
+        "tags": [
+          "Notifications"
         ]
       }
     },

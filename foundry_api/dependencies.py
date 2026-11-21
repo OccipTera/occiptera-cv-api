@@ -54,6 +54,10 @@ def get_version_service(request: Request):
     return request.app.state.container.services["versions"]
 
 
+def get_notification_service(request: Request):
+    return request.app.state.container.services["notifications"]
+
+
 def get_quality_service(request: Request):
     return request.app.state.container.services["quality"]
 

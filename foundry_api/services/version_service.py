@@ -1,7 +1,7 @@
 """VersionService: publish the draft as a frozen dataset version, and list, read and delete versions.
 
 A version is immutable (design contract section 5): the files are written once under their own prefix in the version
-container, and the row only moves ``publishing`` to ``ready`` (or ``failed``). Training and export read versions, never the
+container, and the row only moves ``queued`` to ``publishing`` to ``ready`` (or ``failed``). Training and export read versions, never the
 draft, so editing or re-tracking afterwards cannot change what a model or an export came from.
 """
 
@@ -25,10 +25,6 @@ from foundry_api.storage import entities
 from foundry_api.version_build import NothingToPublish, build_version
 
 logger = logging.getLogger(__name__)
-
-# How many finished publishes the activity list keeps per user (the "recently finished" list on Home and in Activity).
-PUBLISH_RECENT_KEPT = 5
-
 
 class PublishBlocked(Exception):
     """Publishing is not possible yet; ``blockers`` says why and which step fixes it."""
@@ -219,10 +215,16 @@ class VersionService:
                 await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
         except JobBusy as exc:
             raise PublishBlocked([Blocker("job_busy", "Another change to this job is in progress. Try again.", "publish")]) from exc
+        await self._running_changed(user_id)
         spawn(self._run_publish(user_id, job_id, version, job.video_file, val_share, used_seed), name=f"publish-{version_id}")
         return version
 
     # -- the publish queue ----------------------------------------------------
+
+    async def _running_changed(self, user_id: int) -> None:
+        notifications = self._c.services.get("notifications")
+        if notifications is not None:
+            await notifications.activity_changed(user_id)
 
     def _must_wait(self, user_id: int) -> bool:
         """True when this user already has as many builds going or waiting as they may run at once."""
@@ -242,7 +244,7 @@ class VersionService:
         self._publishes[version["versionId"]] = {
             "versionId": version["versionId"], "userId": user_id, "jobId": version["jobId"],
             "datasetId": version.get("datasetId") or "", "datasetName": dataset_name, "versionName": version["name"],
-            "state": version["state"], "queuedAt": version["createdAt"], "startedAt": None, "finishedAt": None, "error": None,
+            "state": version["state"], "queuedAt": version["createdAt"], "startedAt": None,
         }
 
     async def _run_publish(self, user_id: int, job_id: str, version: dict[str, Any], video_file: str, val_share: float, seed: int) -> None:
@@ -257,7 +259,7 @@ class VersionService:
         except Exception:  # noqa: BLE001 - the build records its own failures; this is the queue itself breaking
             logger.exception("The publish %s of job %s could not run", version["versionId"], job_id)
             version.update(state="failed", error="The version could not be built. Try publishing again.")
-            self._finish(user_id, version)
+            await self._finish(user_id, version)
 
     async def _start_build(self, user_id: int, job_id: str, version: dict[str, Any], video_file: str, val_share: float, seed: int) -> None:
         version_id = version["versionId"]
@@ -306,6 +308,7 @@ class VersionService:
         entry = self._publishes.get(version_id)
         if entry is not None:
             entry.update(state="publishing", startedAt=_now().isoformat())
+            await self._running_changed(user_id)
         try:
             # The fingerprint of the draft this build is about to capture (a queued publish may start long after it was asked for).
             version["draftFingerprint"] = await self.fingerprint(job_id)
@@ -327,34 +330,48 @@ class VersionService:
             version.update(state="failed", error="The version could not be built. Try publishing again.")
             await self._discard_files(job_id, version_id)
         await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
-        self._finish(user_id, version)
+        await self._finish(user_id, version)
 
-    def _finish(self, user_id: int, version: dict[str, Any]) -> None:
-        """Mark a publish ended and keep only the user's last few ended ones."""
-        entry = self._publishes.get(version["versionId"])
+    async def _finish(self, user_id: int, version: dict[str, Any]) -> None:
+        """A publish ended: it leaves the registry (the row says how it went) and the user is told."""
+        entry = self._publishes.pop(version["versionId"], None)
         if entry is None:
             return
-        entry.update(state=version["state"], finishedAt=_now().isoformat(), error=version.get("error") or None)
-        ended = sorted((e for e in self._publishes.values() if e["userId"] == user_id and e["state"] in ("ready", "failed")), key=lambda e: e["finishedAt"], reverse=True)
-        for old in ended[PUBLISH_RECENT_KEPT:]:
-            self._publishes.pop(old["versionId"], None)
+        await self._tell(user_id, entry, version)
+
+    async def _tell(self, user_id: int, entry: dict[str, Any], version: dict[str, Any]) -> None:
+        """A publish ended: put it in the user's notifications and tell their browser what is running changed."""
+        notifications = self._c.services.get("notifications")
+        if notifications is None:
+            return
+        done = version["state"] == "ready"
+        what = " ".join(part for part in (entry["datasetName"], entry["versionName"]) if part)
+        try:
+            await notifications.notify(
+                user_id, type="publish.completed" if done else "publish.failed", level="success" if done else "error",
+                title=f"{what} is published" if done else f"Publishing {what} failed",
+                body="" if done else (version.get("error") or ""),
+                source={"jobId": entry["jobId"], "datasetId": entry["datasetId"], "versionId": entry["versionId"]},
+                dedupe_key=f"publish:{entry['versionId']}",
+            )
+            await notifications.activity_changed(user_id)
+        except Exception:  # noqa: BLE001 - telling the user must never undo a publish
+            logger.warning("Could not notify about publish %s", entry["versionId"], exc_info=True)
 
     def publish_activity(self, user_id: int) -> list[dict[str, Any]]:
-        """This user's waiting, building and recently ended publishes, in the shape ``/me/activity`` sends.
+        """This user's waiting and building publishes, in the shape ``/me/activity`` sends.
 
         No percent: a publish is a short background step, shown with a spinner, not a progress bar.
         """
-        states = {"queued": "QUEUED", "publishing": "RUNNING", "ready": "COMPLETED", "failed": "FAILED"}
+        states = {"queued": "QUEUED", "publishing": "RUNNING"}
         out: list[dict[str, Any]] = []
         for entry in self._publishes.values():
             if entry["userId"] != user_id:
                 continue
-            ended = entry["state"] in ("ready", "failed")
             out.append({
                 "runId": entry["versionId"], "jobId": entry["jobId"], "kind": "publish", "state": states[entry["state"]],
                 "stage": "queued" if entry["state"] == "queued" else None,
-                "queuedAt": entry["queuedAt"], "startedAt": entry["startedAt"], "finishedAt": entry["finishedAt"],
-                "error": entry["error"], "ended": ended, "cancellable": False,
+                "queuedAt": entry["queuedAt"], "startedAt": entry["startedAt"], "ended": False, "cancellable": False,
                 "datasetId": entry["datasetId"] or None, "versionId": entry["versionId"],
                 "datasetName": entry["datasetName"], "versionName": entry["versionName"],
             })
