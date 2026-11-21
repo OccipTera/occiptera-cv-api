@@ -221,6 +221,22 @@ def test_workspace_hands_out_the_annotations_etag_only_when_it_includes_both_par
     assert put_annotations(client, {"objects": [_obj(3)]}, etag=both["annotationsEtag"]).status_code == 200
 
 
+def test_workspace_etag_survives_a_save_with_objects_stored(env):
+    """The tag a workspace hands out stays usable after a save: a re-read after the save
+    must not 412 the next save (the false 412 when objects already existed)."""
+    client, _ = env
+    put_annotations(client, {"objects": [_obj(1), _obj(2)]})
+
+    first = client.get(f"/api/v1/jobs/{JOB}", params={"include": "classes,objects"}).json()
+    assert first["annotationsEtag"] == client.get(f"/api/v1/jobs/{JOB}/annotations").headers["etag"]
+    assert put_annotations(client, {"objects": [_obj(1), _obj(2), _obj(3)]}, etag=first["annotationsEtag"]).status_code == 200
+
+    # A fresh workspace read after the save hands out the new tag, and it saves too.
+    second = client.get(f"/api/v1/jobs/{JOB}", params={"include": "classes,objects"}).json()
+    assert second["annotationsEtag"] != first["annotationsEtag"]
+    assert put_annotations(client, {"objects": [_obj(3)]}, etag=second["annotationsEtag"]).status_code == 200
+
+
 def test_another_users_annotations_are_404(env):
     from foundry_api.auth.service import USER_ID_BASE
 
