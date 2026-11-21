@@ -128,41 +128,47 @@ def test_the_next_publish_is_version_two_and_the_list_is_newest_first(env):
     assert second["name"] == "v2"
 
 
-def test_a_publishing_version_with_no_live_build_fails_fast_and_one_that_is_building_does_not(env):
-    """A build that died (e.g. the API restarted) fails fast so the user can re-publish; a build that is
-    genuinely still running in this process is never mistaken for a dead one, however long it takes."""
-    from datetime import datetime, timedelta, timezone
+def test_a_queued_or_publishing_row_with_no_live_build_reads_as_failed(env):
+    """A queued or publishing row with no build in this process (e.g. the API restarted) reads as failed
+    at once, whatever its age; the same rows that this process is building read as they are."""
+    from datetime import datetime, timezone
 
     client, container = env
     service = container.services["versions"]
 
-    def seed(vid: str, created_ago: timedelta) -> None:
+    def seed(vid: str, state: str) -> None:
         version = {
             "versionId": vid, "jobId": JOB, "number": 1, "name": "v1", "notes": "",
-            "createdAt": (datetime.now(timezone.utc) - created_ago).isoformat(),
-            "createdBy": 1, "source": "draft", "state": "publishing",
+            "createdAt": datetime.now(timezone.utc).isoformat(),
+            "createdBy": 1, "source": "draft", "state": state,
             "split": {"seed": 42, "valShare": 0.2}, "videoEtag": "", "draftFingerprint": "x",
             "datasetId": "ds_1",
         }
         container.version_repo.upsert(entities.version_to_entity(JOB, version))
+        return version
 
-    # Older than the stale threshold with nothing building it: read as failed, ready to re-publish.
-    seed("dsv_dead", timedelta(minutes=5))
-    dead = client.get(f"/api/v1/jobs/{JOB}/versions/dsv_dead").json()
-    assert dead["state"] == "failed" and "interrupted" in dead["error"]
+    # Nothing in the service's registry: both rows read as failed, ready to re-publish.
+    seed("dsv_dead_pub", "publishing")
+    seed("dsv_dead_que", "queued")
+    for vid in ("dsv_dead_pub", "dsv_dead_que"):
+        body = client.get(f"/api/v1/jobs/{JOB}/versions/{vid}").json()
+        assert body["state"] == "failed" and body["error"] == "The publish was interrupted. Publish again."
 
-    # Same age but a build is running in this process: still publishing, never failed.
-    seed("dsv_live", timedelta(minutes=5))
-    service._building.add("dsv_live")
+    # The same rows with a live build in this process read as they are.
+    live_pub = seed("dsv_live_pub", "publishing")
+    live_que = seed("dsv_live_que", "queued")
+    service._register(1, live_pub, "ds")
+    service._register(1, live_que, "ds")
     try:
-        live = client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live").json()
-        assert live["state"] == "publishing" and live["error"] is None
+        assert client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live_pub").json()["state"] == "publishing"
+        assert client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live_que").json()["state"] == "queued"
     finally:
-        service._building.discard("dsv_live")
+        service._publishes.pop("dsv_live_pub", None)
+        service._publishes.pop("dsv_live_que", None)
 
-    # Once the build is gone, the same version is stale again.
-    gone = client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live").json()
-    assert gone["state"] == "failed"
+    # Once the build is gone, the same rows read as failed again.
+    assert client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live_pub").json()["state"] == "failed"
+    assert client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live_que").json()["state"] == "failed"
 
 
 def test_the_list_tells_whether_the_draft_changed_since_the_newest_version(env):
