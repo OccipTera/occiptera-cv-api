@@ -436,7 +436,7 @@ def test_a_publish_shows_in_the_activity_center_as_running_then_done(env, monkey
         release.set()
     _wait_ready(client, first["versionId"])
     _wait_ready(client, second["versionId"])
-    # Both settle: one is ready, the other (queued behind it) builds and becomes ready too.
-    recent = client.get("/api/v1/me/activity", params={"include": "recent"}).json()["recent"]
-    done = [e for e in recent if e["kind"] == "publish" and e["state"] == "COMPLETED"]
-    assert {e["runId"] for e in done} == {first["versionId"], second["versionId"]}
+    # Both settle: when done they are gone from the activity list, and the user is told instead.
+    assert [e for e in client.get("/api/v1/me/activity").json()["items"] if e["kind"] == "publish"] == []
+    told = {n["source"]["versionId"]: n["type"] for n in client.get("/api/v1/me/notifications").json()["items"]}
+    assert told == {first["versionId"]: "publish.completed", second["versionId"]: "publish.completed"}

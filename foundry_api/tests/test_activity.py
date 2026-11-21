@@ -34,7 +34,8 @@ def test_each_kind_of_work_is_named_and_internal_kinds_are_left_out():
 
 def test_my_activity_lists_only_my_active_runs_and_is_empty_when_idle(client):
     test_client, container = client
-    assert test_client.get("/api/v1/me/activity").json() == {"items": [], "recent": [], "activitySeenAt": None}
+    # What ended is a notification now, not part of the activity list: an idle user gets an empty list.
+    assert test_client.get("/api/v1/me/activity").json() == {"items": []}
     me = test_client.get("/api/v1/me").json()
     runs = container.services["runs"]
     mine = _run(JobKind.TRAINING_RUN)
@@ -46,3 +47,16 @@ def test_my_activity_lists_only_my_active_runs_and_is_empty_when_idle(client):
     items = test_client.get("/api/v1/me/activity").json()["items"]
     assert [(item["jobId"], item["kind"]) for item in items] == [("1001", "training")]  # not the other user's tracking run
     assert asyncio.run(runs.list_active_runs(int(me["userId"]))) != []
+
+
+def test_other_users_work_is_never_listed(client):
+    """A run that belongs to another user never appears in this user's activity, whatever its state."""
+    test_client, container = client
+    me = test_client.get("/api/v1/me").json()
+    other_uid = int(me["userId"]) + 5
+    for attempt, state in (("01HZZZZZZZZZZZZZZZZZZZZZAA", RunState.RUNNING), ("01HZZZZZZZZZZZZZZZZZZZZZAB", RunState.COMPLETED)):
+        record = _run(JobKind.TRACKING_RUN, job_id="2002", state=state)
+        record.attempt_id = attempt
+        record.user_id = other_uid
+        assert container.run_repo.create(record.to_entity())
+    assert test_client.get("/api/v1/me/activity").json()["items"] == []

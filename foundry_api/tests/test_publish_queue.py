@@ -72,17 +72,22 @@ def test_no_publish_is_queued_when_the_limit_is_zero(env, monkeypatch, publish_l
     _wait_ready(client, second.json()["versionId"])
 
 
-def test_seven_finished_publishes_keep_only_the_newest_five_in_the_activity(env):
+def test_finished_publishes_leave_the_activity_and_are_told_as_notifications(env):
+    """A publish that ended is gone from the activity list (nothing finished is kept); the user is told instead."""
     client, container = env
     service = container.services["versions"]
     ids = []
-    for i in range(7):
+    for i in range(3):
         body = _publish(client, name=f"v{i + 1}").json()
         _wait_ready(client, body["versionId"])
         ids.append(body["versionId"])
-    kept = [e["runId"] for e in service.publish_activity(USER) if e["ended"]]
-    assert kept == ids[-5:]
-    # The pruned ones are still versions of the job; only the activity list forgets them.
+    # Nothing finished is kept in the activity: every ended publish has left the list.
+    assert [e for e in service.publish_activity(USER) if e["ended"]] == []
+    # But each one was told: one publish.completed notification per finished publish, newest first.
+    body = client.get("/api/v1/me/notifications").json()
+    told = [n for n in body["items"] if n["type"] == "publish.completed"]
+    assert [n["source"]["versionId"] for n in told] == list(reversed(ids))
+    # The versions themselves are untouched; only the activity list forgot them.
     assert [v["versionId"] for v in client.get(f"/api/v1/jobs/{JOB}/versions").json()["items"]] == list(reversed(ids))
 
 
@@ -137,8 +142,12 @@ def test_a_failing_build_ends_failed_and_the_next_queued_publish_still_runs(env,
     failed = client.get(f"/api/v1/jobs/{JOB}/versions/{first['versionId']}").json()
     assert failed["error"] == "The version could not be built. Try publishing again."
     _wait_ready(client, second["versionId"])
-    done = [e for e in service.publish_activity(USER) if e["ended"]]
-    assert {e["runId"]: e["state"] for e in done} == {first["versionId"]: "FAILED", second["versionId"]: "COMPLETED"}
+    # Nothing finished is kept in the activity list; the user is told instead.
+    assert [e for e in service.publish_activity(USER) if e["ended"]] == []
+    told = {n["source"]["versionId"]: n["type"] for n in client.get("/api/v1/me/notifications").json()["items"]}
+    assert told == {first["versionId"]: "publish.failed", second["versionId"]: "publish.completed"}
+    failed_note = next(n for n in client.get("/api/v1/me/notifications").json()["items"] if n["type"] == "publish.failed")
+    assert failed_note["body"] == "The version could not be built. Try publishing again."
 
 
 def test_another_users_publishes_are_not_in_this_users_activity(env):
