@@ -163,6 +163,8 @@ class Activity(CamelModel):
     # For training and export: the dataset version the run works on, so "Open" can go to its page. None for other kinds.
     dataset_id: str | None = None
     version_id: str | None = None
+    # What people call the job this run belongs to.
+    job_name: str | None = None
 
 
 class ActivityList(CamelModel):
@@ -180,8 +182,18 @@ def _entry(run: Any) -> dict[str, Any] | None:
     return None if view is None else {**view, "run_id": run.attempt_id}
 
 
+async def _with_job_name(request: Request, entry: dict[str, Any]) -> dict[str, Any]:
+    jobs = request.app.state.container.services["job"]
+    job = await jobs.get_job(entry["jobId"])
+    if job is None:
+        return entry
+    await jobs.ensure_names([job])
+    return {**entry, "job_name": jobs.display_name(job)}
+
+
 async def _with_version(request: Request, entry: dict[str, Any]) -> dict[str, Any]:
-    """Add the dataset and version a training or export run works on."""
+    """Add the job's name, and the dataset and version a training or export run works on."""
+    entry = await _with_job_name(request, entry)
     if entry["kind"] not in ("training", "export"):
         return entry
     container = request.app.state.container

@@ -62,6 +62,17 @@
             "title": "Jobid",
             "type": "string"
           },
+          "jobName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobname"
+          },
           "kind": {
             "title": "Kind",
             "type": "string"
@@ -973,6 +984,11 @@
             ],
             "title": "Live"
           },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          },
           "objectsCount": {
             "default": 0,
             "title": "Objectscount",
@@ -1733,6 +1749,18 @@
               }
             ],
             "title": "Datasetpath"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "1 to 80 characters once trimmed.",
+            "title": "Name"
           }
         },
         "title": "PatchJob",

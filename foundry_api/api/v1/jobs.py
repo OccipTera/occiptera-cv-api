@@ -57,6 +57,7 @@ from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord, utcnow
 from foundry_api.errors import STORAGE_UNAVAILABLE
 from foundry_api.models import BoundingBox, ObjectTrack, Reanchor, TrackingJob, User
+from foundry_api.naming import clean_name
 from foundry_api.progress import eta_seconds, overall_percent
 from foundry_api.services import playback_ticket
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
@@ -157,6 +158,8 @@ LIST_STATUSES = frozenset({"all", "draft", "completed", "progress", "failed", "c
 
 class JobCard(CamelModel):
     job_id: str
+    # What people call the job (made from its video's file name, renamable).
+    name: str = ""
     video_file: str | None = None
     thumbnail_url: str | None = None
     status: str
@@ -207,6 +210,7 @@ async def list_jobs(
     jobs, total = await job_service.list_jobs_paged(
         page=page, limit=limit, status=status, search=search, user_id=user.user_id
     )
+    await job_service.ensure_names(jobs)
     active = [j.job_id for j in jobs if not j.draft and j.status in ACTIVE_JOB_STATUSES]
     container = request.app.state.container
     events = container.events
@@ -223,7 +227,7 @@ async def list_jobs(
             tracking_runs[run.job_id] = run
     items = []
     for job in jobs:
-        card = job.to_summary_dict()
+        card = {**job.to_summary_dict(), "name": job_service.display_name(job)}
         # Not a storage link: the picture is fetched with the user's sign-in from the thumbnail route below.
         card["thumbnail_url"] = f"/api/v1/jobs/{job.job_id}/thumbnail" if job.video_file else None
         if job.job_id in active:
@@ -500,6 +504,7 @@ class PatchJob(StrictRequest):
     """Fields that can change on an existing job. Omitted fields are left alone."""
 
     dataset_path: str | None = Field(default=None, max_length=500)
+    name: str | None = Field(default=None, description="1 to 80 characters once trimmed.")
 
 
 @router.patch(
@@ -524,11 +529,17 @@ async def update_job(
         raise HTTPException(status_code=428, detail="If-Match is required.")
     if not _etag_matches(if_match, job_etag(job, await service.get_dataset_path(job_id))):
         raise HTTPException(status_code=412, detail="The job changed. Reload it and try again.")
+    if "name" in body.model_fields_set:
+        cleaned = clean_name(body.name)
+        if not cleaned:
+            raise HTTPException(status_code=422, detail="Job name must be 1 to 80 characters.")
+        await service.rename(job_id, cleaned)
     if "dataset_path" in body.model_fields_set:
         await service.set_dataset_path(job_id, body.dataset_path)
     job = await service.get_job(job_id)
+    await service.ensure_names([job])
     response.headers["ETag"] = job_etag(job, await service.get_dataset_path(job_id))
-    return JobCard(**{to_camel(k): v for k, v in job.to_summary_dict().items()})
+    return JobCard(**{to_camel(k): v for k, v in {**job.to_summary_dict(), "name": service.display_name(job)}.items()})
 
 
 class DeleteResult(CamelModel):
@@ -592,6 +603,8 @@ async def get_job(
     """
     wanted = _parse_include(include)
     container = request.app.state.container
+    # The name is made before anything hashes the job, so the ETag the page reads is the one a later change compares against.
+    await get_job_service(request).ensure_names([job])
 
     # The objects list is read at most once per request, however many parts
     # (objects, workflow) ask for it.
@@ -696,7 +709,8 @@ async def get_job(
     response.headers["ETag"] = job_etag(job, dataset_path)
     if "classes" in results and "objects" in results:
         results["annotations_etag"] = annotations_etag(results["classes"], results["objects"])
-    return JobWorkspace(job={**job.to_dict(), "datasetPath": dataset_path}, **results)
+    job_service = get_job_service(request)
+    return JobWorkspace(job={**job.to_dict(), "name": job_service.display_name(job), "datasetPath": dataset_path}, **results)
 
 
 # --------------------------------------------------------------------------
