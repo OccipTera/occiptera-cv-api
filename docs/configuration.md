@@ -35,6 +35,7 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `DISPATCH_REQUEUE_AFTER_SECONDS` | int | `900` | ≥ 60 and ≤ 86400 | A QUEUED run unclaimed for this long gets its message sent again (lost enqueue recovery). |
 | `DISPATCH_MAX_ACTIVE_RUNS_PER_USER` | int | `3` | ≥ 0 and ≤ 1000 | Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit. |
 | `PUBLISH_MAX_CONCURRENT_PER_USER` | int | `1` | ≥ 0 and ≤ 1000 | Most dataset-version builds one user can have running at once; further publishes wait in a queue. Other users are not delayed by this limit. 0 means no limit. |
+| `PUBLISH_COPY_WORKERS` | int | `16` | ≥ 1 and ≤ 64 | Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). The build waits on storage, not the CPU, so more is faster until the storage account throttles. |
 | `DISPATCH_RECONCILE_INTERVAL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How often the reconciler repairs expired leases and lost messages. 0 disables it. |
 | `JOB_REQUESTS_CONTAINER` | str | `job-requests` | — | Blob container holding the full request document of each dispatched run. |
 | `DISPATCH_QUEUE_PREFIX` | str | `(empty)` | — | Prefix for storage queue names (separates environments sharing one account). |
