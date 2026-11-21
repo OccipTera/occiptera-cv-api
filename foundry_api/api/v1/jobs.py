@@ -708,7 +708,9 @@ async def get_job(
     dataset_path = await get_job_service(request).get_dataset_path(job_id)
     response.headers["ETag"] = job_etag(job, dataset_path)
     if "classes" in results and "objects" in results:
-        results["annotations_etag"] = annotations_etag(results["classes"], results["objects"])
+        # From the stored objects, the way the annotations endpoints do: the workspace shows them in the view shape, which hashes differently,
+        # and a save sent with that tag would be refused as "someone else changed this job".
+        results["annotations_etag"] = annotations_etag(results["classes"], await objects_list())
     job_service = get_job_service(request)
     return JobWorkspace(job={**job.to_dict(), "name": job_service.display_name(job), "datasetPath": dataset_path}, **results)
 
