@@ -128,6 +128,43 @@ def test_the_next_publish_is_version_two_and_the_list_is_newest_first(env):
     assert second["name"] == "v2"
 
 
+def test_a_publishing_version_with_no_live_build_fails_fast_and_one_that_is_building_does_not(env):
+    """A build that died (e.g. the API restarted) fails fast so the user can re-publish; a build that is
+    genuinely still running in this process is never mistaken for a dead one, however long it takes."""
+    from datetime import datetime, timedelta, timezone
+
+    client, container = env
+    service = container.services["versions"]
+
+    def seed(vid: str, created_ago: timedelta) -> None:
+        version = {
+            "versionId": vid, "jobId": JOB, "number": 1, "name": "v1", "notes": "",
+            "createdAt": (datetime.now(timezone.utc) - created_ago).isoformat(),
+            "createdBy": 1, "source": "draft", "state": "publishing",
+            "split": {"seed": 42, "valShare": 0.2}, "videoEtag": "", "draftFingerprint": "x",
+            "datasetId": "ds_1",
+        }
+        container.version_repo.upsert(entities.version_to_entity(JOB, version))
+
+    # Older than the stale threshold with nothing building it: read as failed, ready to re-publish.
+    seed("dsv_dead", timedelta(minutes=5))
+    dead = client.get(f"/api/v1/jobs/{JOB}/versions/dsv_dead").json()
+    assert dead["state"] == "failed" and "interrupted" in dead["error"]
+
+    # Same age but a build is running in this process: still publishing, never failed.
+    seed("dsv_live", timedelta(minutes=5))
+    service._building.add("dsv_live")
+    try:
+        live = client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live").json()
+        assert live["state"] == "publishing" and live["error"] is None
+    finally:
+        service._building.discard("dsv_live")
+
+    # Once the build is gone, the same version is stale again.
+    gone = client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live").json()
+    assert gone["state"] == "failed"
+
+
 def test_the_list_tells_whether_the_draft_changed_since_the_newest_version(env):
     client, container = env
     import asyncio
@@ -338,3 +375,62 @@ def test_publishing_ends_the_job_and_the_workflow_counts_versions(env):
     after = client.get(url, params={"include": "workflow"}).json()["workflow"]
     assert after["versions"] == 1 and after["steps"]["publish"] == "done"
     assert after["draftChangedSinceVersion"] is False and after["steps"]["publish"] == "done"
+
+
+# -- background queue: a user's publishes run one at a time, the rest wait ----------------------------------
+
+
+def _hold_build(monkeypatch, container):
+    """Make the next build block until released, so a second publish has time to queue behind it."""
+    import threading
+
+    from foundry_api.services import version_service
+
+    release = threading.Event()
+    original = version_service.build_version
+
+    def slow_build(blob, **kwargs):
+        release.wait(timeout=10)
+        return original(blob, **kwargs)
+
+    monkeypatch.setattr(version_service, "build_version", slow_build)
+    return release
+
+
+def test_a_second_publish_while_one_is_building_is_queued_not_refused(env, monkeypatch):
+    client, container = env
+    release = _hold_build(monkeypatch, container)
+    try:
+        first = _publish(client, name="first").json()
+        assert first["state"] == "publishing"
+        # The user's build slot is taken: the next publish waits its turn instead of being refused.
+        second = _publish(client, name="second")
+        assert second.status_code == 202
+        assert second.json()["state"] == "queued"
+    finally:
+        release.set()
+    _wait_ready(client, first["versionId"])
+    _wait_ready(client, second.json()["versionId"])
+    listing = client.get(f"/api/v1/jobs/{JOB}/versions").json()
+    assert [v["number"] for v in listing["items"]] == [2, 1]
+
+
+def test_a_publish_shows_in_the_activity_center_as_running_then_done(env, monkeypatch):
+    client, container = env
+    release = _hold_build(monkeypatch, container)
+    try:
+        first = _publish(client, name="first").json()
+        second = _publish(client, name="second").json()
+        activity = client.get("/api/v1/me/activity").json()["items"]
+        publishes = [e for e in activity if e["kind"] == "publish"]
+        by_state = {e["state"]: e for e in publishes}
+        assert by_state["RUNNING"]["runId"] == first["versionId"]
+        assert by_state["QUEUED"]["runId"] == second["versionId"]
+    finally:
+        release.set()
+    _wait_ready(client, first["versionId"])
+    _wait_ready(client, second["versionId"])
+    # Both settle: one is ready, the other (queued behind it) builds and becomes ready too.
+    recent = client.get("/api/v1/me/activity", params={"include": "recent"}).json()["recent"]
+    done = [e for e in recent if e["kind"] == "publish" and e["state"] == "COMPLETED"]
+    assert {e["runId"] for e in done} == {first["versionId"], second["versionId"]}

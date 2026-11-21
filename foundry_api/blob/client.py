@@ -478,7 +478,10 @@ class BlobClient:
         def _op() -> None:
             src = self._container(src_container).get_blob_client(src_key)
             dest = self._container(dest_container).get_blob_client(dest_key)
-            dest.start_copy_from_url(src.url)
+            started = dest.start_copy_from_url(src.url)
+            # A copy inside one account normally finishes at once and says so: no need to ask again.
+            if (started or {}).get("copy_status") == "success":
+                return
             import time as _time
 
             for _ in range(max(1, int(get_tunables().blob_copy_timeout_seconds / 0.5))):

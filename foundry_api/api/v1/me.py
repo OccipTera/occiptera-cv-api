@@ -163,6 +163,9 @@ class Activity(CamelModel):
     # For training and export: the dataset version the run works on, so "Open" can go to its page. None for other kinds.
     dataset_id: str | None = None
     version_id: str | None = None
+    # For a publish: the dataset it goes to and the name of the version it makes.
+    dataset_name: str | None = None
+    version_name: str | None = None
     # What people call the job this run belongs to.
     job_name: str | None = None
 
@@ -221,7 +224,7 @@ async def _with_version(request: Request, entry: dict[str, Any]) -> dict[str, An
 async def my_activity(
     request: Request, include: str | None = Query(default=None, max_length=32), user: User = Depends(get_current_user),
 ) -> ActivityList:
-    """One entry per waiting or running piece of work (tracking, training, quality check, re-anchor, export), across all your jobs.
+    """One entry per waiting or running piece of work (tracking, training, quality check, re-anchor, export, publish), across all your jobs.
 
     ``?include=recent`` adds the work that ended in the last 7 days and ``activitySeenAt``, the time you last opened the
     Activity center: what ended after it is what happened while you were away."""
@@ -231,6 +234,10 @@ async def my_activity(
     runs = container.services.get("runs")
     active = await runs.list_active_runs(user.user_id) if runs is not None else []
     items = [await _with_version(request, e) for e in (_entry(r) for r in active) if e is not None]
+    # Publishes are background tasks of this API process (not dispatched runs), so the version service tracks them and they are
+    # merged in here: waiting and building ones join the running list, the last few that ended join the recent list.
+    publish = container.services["versions"].publish_activity(user.user_id)
+    items += [await _with_job_name(request, e) for e in publish if not e["ended"]]
     if include != "recent":
         return ActivityList(items=[Activity(**e) for e in items])
 
@@ -244,6 +251,12 @@ async def my_activity(
                 entry = _entry(run)
                 if entry is not None and entry["ended"]:
                     recent.append((run.finished_at, await _with_version(request, entry)))
+    for e in publish:
+        if e["ended"] and e.get("finishedAt"):
+            try:
+                recent.append((datetime.fromisoformat(e["finishedAt"]), await _with_job_name(request, e)))
+            except ValueError:
+                continue
     recent.sort(key=lambda pair: pair[0], reverse=True)
     saved = await container.services["user"].get_preferences(user.user_id)
     return ActivityList(

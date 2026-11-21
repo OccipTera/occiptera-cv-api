@@ -12,7 +12,7 @@ import hashlib
 import json
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from foundry_api.application.job_lock import JobBusy, job_write_lock
@@ -26,8 +26,8 @@ from foundry_api.version_build import NothingToPublish, build_version
 
 logger = logging.getLogger(__name__)
 
-# A version stuck in "publishing" longer than this was interrupted (the API restarted mid-build).
-PUBLISH_STALE_AFTER = timedelta(minutes=30)
+# How many finished publishes the activity list keeps per user (the "recently finished" list on Home and in Activity).
+PUBLISH_RECENT_KEPT = 5
 
 
 class PublishBlocked(Exception):
@@ -60,6 +60,14 @@ class VersionService:
         self._jobs = container.services["job"]
         self._objects = container.services["objects"]
         self._quality = container.services["quality"]
+        # This process's publishes: the ones waiting or building, and the last few that ended per user. One registry answers
+        # two questions. "Is this queued or publishing row alive?" (a row with no entry here has no build behind it: the API
+        # restarted, so it reads as failed at once), and "what is running for this user?" (the Activity center and Home).
+        # In memory on purpose: one API replica owns the work, and the versions themselves are persisted.
+        self._publishes: dict[str, dict[str, Any]] = {}
+        # One waiting line per user (a semaphore hands the slots out in the order they were asked for), so one user's builds
+        # never delay another user's.
+        self._publish_slots: dict[int, asyncio.Semaphore] = {}
 
     # -- accessors ----------------------------------------------------------
 
@@ -105,13 +113,9 @@ class VersionService:
         return self._view(entities.version_from_entity(row)) if row else None
 
     def _view(self, version: dict[str, Any]) -> dict[str, Any]:
-        if version["state"] == "publishing":
-            try:
-                created = datetime.fromisoformat(version["createdAt"])
-            except ValueError:
-                created = _now()
-            if _now() - created > PUBLISH_STALE_AFTER:
-                version = {**version, "state": "failed", "error": "The publish was interrupted. Publish again."}
+        """A version as people see it: a queued or publishing row with no build in this process was interrupted."""
+        if version["state"] in ("queued", "publishing") and version["versionId"] not in self._publishes:
+            return {**version, "state": "failed", "error": "The publish was interrupted. Publish again."}
         return version
 
     async def fingerprint(self, job_id: str) -> str:
@@ -183,7 +187,11 @@ class VersionService:
         self, job_id: str, user_id: int, *, name: str | None = None, notes: str = "",
         val_share: float = 0.2, seed: int | None = None, target: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        """Check the publish rules, record the version as ``publishing`` and build it in the background."""
+        """Check the publish rules, record the version and build it in the background.
+
+        The caller never waits for the build: the version is recorded as ``publishing`` (or ``queued``, when the user already
+        has ``PUBLISH_MAX_CONCURRENT_PER_USER`` builds going) and the response returns at once.
+        """
         job = await self._jobs.get_job(job_id)
         if job is None:
             raise KeyError(job_id)
@@ -192,9 +200,6 @@ class VersionService:
                 blockers = await self.blockers(job_id)
                 if blockers:
                     raise PublishBlocked(blockers)
-                existing = await self.list(job_id)
-                if any(v["state"] == "publishing" for v in existing):
-                    raise PublishBlocked([Blocker("publish_running", "A version is still being published.", "publish")])
                 dataset = await self.resolve_dataset(job, target)
                 number = max((v["number"] for v in await self.list_for_dataset(dataset)), default=0) + 1
                 version_id = f"dsv_{uuid.uuid4().hex[:12]}"
@@ -203,16 +208,67 @@ class VersionService:
                     "versionId": version_id, "jobId": job_id, "number": number,
                     "name": (name or "").strip() or f"v{number}", "notes": notes or "",
                     "createdAt": _now().isoformat(), "createdBy": user_id, "source": "draft",
-                    "state": "publishing", "split": {"seed": used_seed, "valShare": val_share},
+                    "state": "queued" if self._must_wait(user_id) else "publishing",
+                    "split": {"seed": used_seed, "valShare": val_share},
                     "videoEtag": await self._video_etag(job.video_file),
-                    "draftFingerprint": await self.fingerprint(job_id),
+                    "draftFingerprint": "",  # taken when the build starts, so it matches what the build captured
                     "datasetId": dataset["datasetId"],
                 }
+                # Registered before the row is written, so no reader sees a live row that this process does not know.
+                self._register(user_id, version, dataset["name"])
                 await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
         except JobBusy as exc:
             raise PublishBlocked([Blocker("job_busy", "Another change to this job is in progress. Try again.", "publish")]) from exc
-        spawn(self._build(job_id, version, job.video_file, val_share, used_seed), name=f"publish-{version_id}")
+        spawn(self._run_publish(user_id, job_id, version, job.video_file, val_share, used_seed), name=f"publish-{version_id}")
         return version
+
+    # -- the publish queue ----------------------------------------------------
+
+    def _must_wait(self, user_id: int) -> bool:
+        """True when this user already has as many builds going or waiting as they may run at once."""
+        limit = get_tunables().publish_max_concurrent_per_user
+        if limit <= 0:
+            return False
+        return sum(1 for e in self._publishes.values() if e["userId"] == user_id and e["state"] in ("queued", "publishing")) >= limit
+
+    def _slots(self, user_id: int) -> asyncio.Semaphore | None:
+        limit = get_tunables().publish_max_concurrent_per_user
+        if limit <= 0:
+            return None
+        return self._publish_slots.setdefault(user_id, asyncio.Semaphore(limit))
+
+    def _register(self, user_id: int, version: dict[str, Any], dataset_name: str) -> None:
+        """Put a publish in the registry (queued or building) so the user can see it and the view knows it is alive."""
+        self._publishes[version["versionId"]] = {
+            "versionId": version["versionId"], "userId": user_id, "jobId": version["jobId"],
+            "datasetId": version.get("datasetId") or "", "datasetName": dataset_name, "versionName": version["name"],
+            "state": version["state"], "queuedAt": version["createdAt"], "startedAt": None, "finishedAt": None, "error": None,
+        }
+
+    async def _run_publish(self, user_id: int, job_id: str, version: dict[str, Any], video_file: str, val_share: float, seed: int) -> None:
+        """Wait the user's turn, then build the version. Whatever goes wrong ends the publish as failed, never leaves it waiting."""
+        slots = self._slots(user_id)
+        try:
+            if slots is None:
+                await self._start_build(user_id, job_id, version, video_file, val_share, seed)
+            else:
+                async with slots:
+                    await self._start_build(user_id, job_id, version, video_file, val_share, seed)
+        except Exception:  # noqa: BLE001 - the build records its own failures; this is the queue itself breaking
+            logger.exception("The publish %s of job %s could not run", version["versionId"], job_id)
+            version.update(state="failed", error="The version could not be built. Try publishing again.")
+            self._finish(user_id, version)
+
+    async def _start_build(self, user_id: int, job_id: str, version: dict[str, Any], video_file: str, val_share: float, seed: int) -> None:
+        version_id = version["versionId"]
+        # Deleted while it waited (the version, or its job): nothing to build.
+        if await asyncio.to_thread(self._repo.get, job_id, version_id) is None:
+            self._publishes.pop(version_id, None)
+            return
+        if version["state"] == "queued":
+            version["state"] = "publishing"
+            await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
+        await self._build(user_id, job_id, version, video_file, val_share, seed)
 
     async def import_version(self, job_id: str, *, source: str = "imported", val_share: float = 0.2) -> dict[str, Any]:
         """Freeze a job's current dataset as its next version without the publish checklist, and wait for it.
@@ -230,11 +286,12 @@ class VersionService:
             "versionId": f"dsv_{uuid.uuid4().hex[:12]}", "jobId": job_id, "number": number, "name": f"v{number}",
             "notes": "Imported from the dataset this job had before versions existed.", "createdAt": _now().isoformat(),
             "createdBy": job.user_id or 0, "source": source, "state": "publishing", "split": {"seed": seed, "valShare": val_share},
-            "videoEtag": await self._video_etag(job.video_file), "draftFingerprint": await self.fingerprint(job_id),
+            "videoEtag": await self._video_etag(job.video_file), "draftFingerprint": "",
             "datasetId": dataset["datasetId"],
         }
+        self._register(job.user_id or 0, version, dataset["name"])
         await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
-        await self._build(job_id, version, job.video_file, val_share, seed)
+        await self._build(job.user_id or 0, job_id, version, job.video_file, val_share, seed)
         return version
 
     async def _video_etag(self, video_file: str) -> str:
@@ -244,14 +301,19 @@ class VersionService:
             return ""
         return str((row or {}).get("blobEtag") or "")
 
-    async def _build(self, job_id: str, version: dict[str, Any], video_file: str, val_share: float, seed: int) -> None:
+    async def _build(self, user_id: int, job_id: str, version: dict[str, Any], video_file: str, val_share: float, seed: int) -> None:
         version_id = version["versionId"]
+        entry = self._publishes.get(version_id)
+        if entry is not None:
+            entry.update(state="publishing", startedAt=_now().isoformat())
         try:
+            # The fingerprint of the draft this build is about to capture (a queued publish may start long after it was asked for).
+            version["draftFingerprint"] = await self.fingerprint(job_id)
             manifest = await asyncio.to_thread(
                 build_version, self._blob,
                 dataset_container=self._dataset_container, version_container=self._version_container,
                 job_id=job_id, version_id=version_id, number=version["number"], val_share=val_share, seed=seed,
-                video_file=video_file, video_etag=version["videoEtag"],
+                video_file=video_file, video_etag=version["videoEtag"], workers=get_tunables().publish_copy_workers,
             )
             version.update(
                 state="ready", frameCount=manifest["frameCount"], classCounts=manifest["classCounts"],
@@ -265,6 +327,38 @@ class VersionService:
             version.update(state="failed", error="The version could not be built. Try publishing again.")
             await self._discard_files(job_id, version_id)
         await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
+        self._finish(user_id, version)
+
+    def _finish(self, user_id: int, version: dict[str, Any]) -> None:
+        """Mark a publish ended and keep only the user's last few ended ones."""
+        entry = self._publishes.get(version["versionId"])
+        if entry is None:
+            return
+        entry.update(state=version["state"], finishedAt=_now().isoformat(), error=version.get("error") or None)
+        ended = sorted((e for e in self._publishes.values() if e["userId"] == user_id and e["state"] in ("ready", "failed")), key=lambda e: e["finishedAt"], reverse=True)
+        for old in ended[PUBLISH_RECENT_KEPT:]:
+            self._publishes.pop(old["versionId"], None)
+
+    def publish_activity(self, user_id: int) -> list[dict[str, Any]]:
+        """This user's waiting, building and recently ended publishes, in the shape ``/me/activity`` sends.
+
+        No percent: a publish is a short background step, shown with a spinner, not a progress bar.
+        """
+        states = {"queued": "QUEUED", "publishing": "RUNNING", "ready": "COMPLETED", "failed": "FAILED"}
+        out: list[dict[str, Any]] = []
+        for entry in self._publishes.values():
+            if entry["userId"] != user_id:
+                continue
+            ended = entry["state"] in ("ready", "failed")
+            out.append({
+                "runId": entry["versionId"], "jobId": entry["jobId"], "kind": "publish", "state": states[entry["state"]],
+                "stage": "queued" if entry["state"] == "queued" else None,
+                "queuedAt": entry["queuedAt"], "startedAt": entry["startedAt"], "finishedAt": entry["finishedAt"],
+                "error": entry["error"], "ended": ended, "cancellable": False,
+                "datasetId": entry["datasetId"] or None, "versionId": entry["versionId"],
+                "datasetName": entry["datasetName"], "versionName": entry["versionName"],
+            })
+        return out
 
     async def _discard_files(self, job_id: str, version_id: str) -> None:
         try:

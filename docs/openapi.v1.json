@@ -31,6 +31,17 @@
             ],
             "title": "Datasetid"
           },
+          "datasetName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasetname"
+          },
           "ended": {
             "default": false,
             "title": "Ended",
@@ -156,6 +167,17 @@
               }
             ],
             "title": "Versionid"
+          },
+          "versionName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versionname"
           }
         },
         "required": [
@@ -6447,7 +6469,7 @@
     },
     "/api/v1/me/activity": {
       "get": {
-        "description": "One entry per waiting or running piece of work (tracking, training, quality check, re-anchor, export), across all your jobs.\n\n``?include=recent`` adds the work that ended in the last 7 days and ``activitySeenAt``, the time you last opened the\nActivity center: what ended after it is what happened while you were away.",
+        "description": "One entry per waiting or running piece of work (tracking, training, quality check, re-anchor, export, publish), across all your jobs.\n\n``?include=recent`` adds the work that ended in the last 7 days and ``activitySeenAt``, the time you last opened the\nActivity center: what ended after it is what happened while you were away.",
         "operationId": "me_activity",
         "parameters": [
           {

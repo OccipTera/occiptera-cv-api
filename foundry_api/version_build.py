@@ -28,7 +28,6 @@ from foundry_api.training_prep import effective_label_text
 
 _LABEL = re.compile(r"^labels/(\d{6})\.txt$")
 _MASK = re.compile(r"^masks/(\d{6})_obj(\d+)\.png$")
-COPY_WORKERS = 8
 
 
 class NothingToPublish(Exception):
@@ -68,6 +67,7 @@ def build_version(
     video_file: str = "",
     video_etag: str = "",
     source: str = "draft",
+    workers: int = 16,
 ) -> dict[str, Any]:
     """Write the version's files and return its manifest (also stored as ``manifest.json``)."""
     prefix = keys.dataset_prefix(job_id)
@@ -140,7 +140,7 @@ def build_version(
 
     kept: list[int] = []
     class_counts: Counter = Counter()
-    with ThreadPoolExecutor(max_workers=COPY_WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         for frame, was_kept, counts in pool.map(work, label_frames):
             if was_kept:
                 kept.append(frame)
