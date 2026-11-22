@@ -196,6 +196,9 @@ class Settings:
     # Live logs/progress over Redis Streams + SSE (plan 04). Uses the same
     # Redis as the cache (REDIS_HOST/PORT/DB). Off by default.
     realtime_enabled: bool = False
+    # Where the realtime streams live: "redis" (default, needed for more than one API replica and to survive a restart) or
+    # "memory" (this process only: one replica, events are lost on a restart; no Redis needed).
+    realtime_backend: str = "redis"
     # HMAC secret for short-lived video playback tickets (Q26). Empty means a
     # per-process random secret (local dev; tickets do not survive a restart).
     video_ticket_secret: str = ""
@@ -478,6 +481,7 @@ def load_settings(path: Path | None = None) -> Settings:
         queue_account_url=os.environ.get("AZURE_QUEUE_ACCOUNT_URL", ""),
         worker_shared_secret=os.environ.get("WORKER_SHARED_SECRET", ""),
         realtime_enabled=_env_bool("REALTIME_ENABLED", False),
+        realtime_backend="memory" if _env_str("REALTIME_BACKEND", "redis").strip().lower() == "memory" else "redis",
         video_ticket_secret=os.environ.get("VIDEO_TICKET_SECRET", ""),
     )
 

@@ -241,12 +241,19 @@ def build_container(
     # Realtime logs/progress (plan 04): wired only when enabled (or a backend
     # is injected by tests). Redis being down degrades live updates, not jobs.
     if stream_backend is None and settings.realtime_enabled:
-        from foundry_api.realtime.streams import RedisStreams
+        if settings.realtime_backend == "memory":
+            # No Redis: the streams live in this process, so run a single API replica (workers report through the API,
+            # which is the only publisher). Events are lost on a restart; clients fall back to reading the stored state.
+            from foundry_api.realtime.streams import InMemoryStreams
 
-        stream_backend = RedisStreams.from_settings(
-            settings.cache.host, settings.cache.port, settings.cache.db,
-            ssl=settings.cache.ssl, password=settings.cache.password,
-        )
+            stream_backend = InMemoryStreams()
+        else:
+            from foundry_api.realtime.streams import RedisStreams
+
+            stream_backend = RedisStreams.from_settings(
+                settings.cache.host, settings.cache.port, settings.cache.db,
+                ssl=settings.cache.ssl, password=settings.cache.password,
+            )
     if stream_backend is not None:
         from foundry_api.config.tunables import get_tunables
         from foundry_api.realtime.hub import RealtimeHub
