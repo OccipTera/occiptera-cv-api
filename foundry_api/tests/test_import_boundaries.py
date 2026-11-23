@@ -107,3 +107,16 @@ def test_the_rules_apply_to_real_modules():
     # A rule that matches nothing would pass vacuously.
     for who, _ in FORBIDDEN:
         assert any(_under(m, who) for m in modules), f"no module matches {who}"
+
+
+def test_the_api_and_its_tests_never_import_a_worker_service():
+    """The API repository has no worker code: its tests use stand-ins that follow the worker contract."""
+    offenders = []
+    for path in (BACKEND / "foundry_api").rglob("*.py"):
+        if "__pycache__" in path.parts:
+            continue
+        module = _module_name(path, "foundry_api", "foundry_api")
+        for name in _imports(path, module):
+            if _under(name, WORKER_SERVICES):
+                offenders.append(f"{module} imports {name}")
+    assert not offenders, "\n".join(sorted(set(offenders)))

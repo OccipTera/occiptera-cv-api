@@ -1,16 +1,21 @@
-"""An in-process media worker for tests.
+"""An in-process stand-in for the media worker, for API tests.
 
-Runs the real :class:`cvf_core.worker.runner.Runner` and the real quality-check handler on
-a background thread against the test's in-memory queue, talking to the run service
-directly instead of over HTTP. Tests that start a quality check get a finished
-run without a separate worker process.
+Runs the real :class:`cvf_core.worker.runner.Runner` on a background thread against the test's in-memory
+queue, talking to the run service directly instead of over HTTP. Its quality handler follows the contract the
+real media worker keeps (stage the dataset, run the shared checks, leave the result next to the dataset and
+return its key), so API tests get a finished quality run without importing a worker service.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+import tempfile
 import threading
+from pathlib import Path
 
+from cvf_core.blob import StagingArea, keys
+from cvf_core.domain.quality_check import perform_quality_check
 from cvf_core.queue.messages import JobKind
 from foundry_api.dispatch.service import RunConflict, RunNotFound
 
@@ -56,17 +61,36 @@ class DirectWorkerApi:
         return {}
 
 
+def _quality_handler(fake_blob, settings):
+    from cvf_core.worker.runner import NonRetryable
+
+    def run_quality(ctx) -> dict:
+        request = dict(ctx.request)
+        job_id = str(request["job_id"])
+        container = request.get("dataset_container") or settings.blob.dataset_container
+        with tempfile.TemporaryDirectory(prefix=f"qc-{job_id}-") as scratch:
+            dataset_dir = Path(scratch) / "dataset"
+            dataset_dir.mkdir()
+            staged = StagingArea(fake_blob, settings).stage_prefix(container, keys.dataset_prefix(job_id), dataset_dir)
+            if staged == 0:
+                raise NonRetryable("No annotated dataset found. Run tracking first.")
+            result = perform_quality_check(dataset_dir, request.get("objects") or [], lambda done, total: None)
+            key = keys.dataset_key(job_id, f"review/.quality-result-{ctx.attempt_id}.json")
+            fake_blob.upload_bytes(json.dumps(result).encode("utf-8"), container, key, "application/json")
+            return {"resultKey": key, "total": result.get("total", 0), "good": result.get("good", 0),
+                    "bad": result.get("bad", 0)}
+
+    return run_quality
+
+
 class InlineWorker:
     def __init__(self, container, fake_blob, monkeypatch) -> None:
-        from cvf_core.worker import job_io as legacy
         from cvf_core.worker.runner import Runner, RunnerConfig
-        from media_worker.handlers.quality import run_quality
 
-        monkeypatch.setattr(legacy, "_blob_client", lambda: fake_blob)
         config = RunnerConfig(heartbeat_seconds=1, poll_min_seconds=0.05, poll_max_seconds=0.05)
         self._runner = Runner(
             container.job_queue, DirectWorkerApi(container.services["runs"]),
-            {JobKind.QUALITY_RUN: run_quality}, ["jobs-media"], config,
+            {JobKind.QUALITY_RUN: _quality_handler(fake_blob, container.settings)}, ["jobs-media"], config,
         )
         self._thread = threading.Thread(target=self._runner.run_forever, daemon=True, name="inline-worker")
 
