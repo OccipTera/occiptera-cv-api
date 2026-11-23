@@ -173,7 +173,6 @@ def test_a_queued_or_publishing_row_with_no_live_build_reads_as_failed(env):
 
 def test_the_list_tells_whether_the_draft_changed_since_the_newest_version(env):
     client, container = env
-    import asyncio
 
     assert client.get(f"/api/v1/jobs/{JOB}/versions").json()["draftChangedSince"] is True  # nothing published yet
     version = _publish(client).json()
@@ -354,8 +353,8 @@ def test_a_finished_export_answers_with_a_short_link_as_json_when_asked(env):
     client, container = env
     import asyncio
 
-    from foundry_api.dispatch.state_machine import RunState
     from foundry_api import exports
+    from foundry_api.dispatch.state_machine import RunState
 
     version = _ready_version(client)
     body = client.post(f"/api/v1/jobs/{JOB}/versions/{version['versionId']}/exports", json={"format": "yolo"}).json()

@@ -43,7 +43,6 @@ from foundry_api.auth.access import require_job_access, require_video_access
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.tunables import get_tunables
-from foundry_api.draft_files import remove_object_masks
 from foundry_api.dependencies import (
     get_classes_service,
     get_current_user,
@@ -55,6 +54,7 @@ from foundry_api.dependencies import (
 )
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord, utcnow
+from foundry_api.draft_files import remove_object_masks
 from foundry_api.errors import STORAGE_UNAVAILABLE
 from foundry_api.models import BoundingBox, ObjectTrack, Reanchor, TrackingJob, User
 from foundry_api.naming import clean_name

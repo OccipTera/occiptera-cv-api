@@ -66,7 +66,9 @@ def apply_drop(
     *, lock_container: str | None = None,
 ) -> int:
     """Drop these objects' corrections (at ``from_frame`` and later) from storage. Returns how many were dropped."""
-    from foundry_api.services.review_service import _writer_lock  # the same one-writer lock the review edits use
+    from foundry_api.services.review_service import (
+        _writer_lock,  # the same one-writer lock the review edits use
+    )
 
     ids = list(object_ids)
     if not ids:

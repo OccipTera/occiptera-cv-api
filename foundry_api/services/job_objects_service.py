@@ -49,7 +49,7 @@ class JobObjectsService:
         await self._fill_legacy_state(job_id, [obj])
         return obj
 
-    async def _fill_legacy_state(self, job_id: str, objects: list[ObjectTrack]) -> None:
+    async def _fill_legacy_state(self, job_id: str, objects: List[ObjectTrack]) -> None:
         """Rows saved before per-object states have none: a job whose tracking finished has tracked objects, any other job new ones."""
         missing = [o for o in objects if not o.track_state]
         if not missing:
@@ -60,7 +60,7 @@ class JobObjectsService:
             obj.track_state = TrackState.TRACKED.value if tracked else TrackState.NEW.value
 
     async def set_states(
-        self, job_id: str, object_ids: list[int], state: TrackState, *, tracked_at: str | None = None
+        self, job_id: str, object_ids: List[int], state: TrackState, *, tracked_at: str | None = None
     ) -> int:
         """Set the tracking state of the given objects (absent ids are skipped). Returns how many rows changed."""
         changed = 0

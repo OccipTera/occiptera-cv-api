@@ -19,16 +19,16 @@ from foundry_api.config import Settings
 from foundry_api.storage.repositories import (
     ClassRepository,
     CounterRepository,
+    DatasetRepository,
+    DatasetVersionRepository,
     JobRepository,
     LogArchiveRepository,
+    NotificationRepository,
     ObjectRepository,
     ReannotationRepository,
     ReviewRepository,
     RunRepository,
     StepsRepository,
-    DatasetRepository,
-    DatasetVersionRepository,
-    NotificationRepository,
     TrainingRepository,
     UserIdentitiesRepository,
     UserRepository,
@@ -201,6 +201,7 @@ def build_container(
     # load time (services import the container type for typing only).
     from foundry_api.auth import UserService
     from foundry_api.services import (
+        DatasetRecordService,
         DatasetService,
         JobClassesService,
         JobObjectsService,
@@ -209,7 +210,6 @@ def build_container(
         ReviewService,
         TrackingService,
         TrainingService,
-        DatasetRecordService,
         VersionService,
         VideoService,
     )
