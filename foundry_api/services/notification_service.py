@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, List
@@ -36,9 +37,20 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+_id_lock = threading.Lock()
+_last_millis = 0
+
+
 def _new_id() -> str:
-    """Sorts newest first as a table row key (a later time is a smaller number), and is unique."""
-    millis = int(_now().timestamp() * 1000)
+    """Sorts newest first as a table row key (a later time is a smaller number), and is unique.
+
+    The time never repeats within this process: two notifications made in the same millisecond still sort in the order they
+    were made, instead of by their random suffix.
+    """
+    global _last_millis
+    with _id_lock:
+        _last_millis = max(int(_now().timestamp() * 1000), _last_millis + 1)
+        millis = _last_millis
     return f"{10**13 - millis:013d}_{uuid.uuid4().hex[:8]}"
 
 
