@@ -448,3 +448,14 @@ def test_saving_preferences_with_a_legacy_activity_seen_at_still_works(client):
     patched = test_client.patch("/api/v1/me/preferences", json={"theme": "light"})
     assert patched.status_code == 200
     assert patched.json() == {"theme": "light"}  # the legacy key is dropped, not returned
+
+
+def test_ids_made_in_the_same_millisecond_still_sort_newest_first(monkeypatch):
+    from datetime import datetime, timezone
+
+    from foundry_api.services import notification_service as service
+
+    monkeypatch.setattr(service, "_now", lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+    ids = [service._new_id() for _ in range(50)]
+    assert ids == sorted(ids, reverse=True)  # each later one is a smaller number, so it sorts first as a row key
+    assert len(set(ids)) == 50
