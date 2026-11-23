@@ -46,7 +46,7 @@ def test_mistakes_in_the_file_are_reported_with_where_they_are(mutate, needle):
 
 def test_workers_and_api_read_the_same_list():
     from foundry_api.services.training_service import ALLOWED_MODELS
-    from workers.common import MODEL_CONFIGS
+    from tracking_worker.common import MODEL_CONFIGS
 
     assert set(MODEL_CONFIGS) == {m.id for m in load_catalog().tracking_models}
     assert MODEL_CONFIGS["base_plus"]["checkpoint"].endswith("/checkpoints/sam2.1_hiera_base_plus.pt")

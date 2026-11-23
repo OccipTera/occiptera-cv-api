@@ -16,26 +16,34 @@ BACKEND = Path(__file__).resolve().parents[2]
 # (folder under backend/, dotted package name it is imported as)
 PRODUCTION_ROOTS = (
     ("foundry_api", "foundry_api"),
-    ("workers", "workers"),
+    ("services/media_worker/media_worker", "media_worker"),
+    ("services/tracking_worker/tracking_worker", "tracking_worker"),
+    ("services/training_worker/training_worker", "training_worker"),
     ("packages/cvf_core/cvf_core", "cvf_core"),
 )
+
+WORKER_SERVICES = ("media_worker", "tracking_worker", "training_worker")
 
 # (who, may not import). Prefixes of dotted module names.
 FORBIDDEN = [
     # Nothing in production depends on tests.
-    (("foundry_api", "workers", "cvf_core"), ("foundry_api.tests", "tests")),
+    (("foundry_api", *WORKER_SERVICES, "cvf_core"), ("foundry_api.tests", "tests")),
     # Lower layers never reach up into the web layer or the app entry point.
     (("foundry_api.storage", "cvf_core.blob", "foundry_api.cache", "foundry_api.dispatch",
       "foundry_api.realtime", "foundry_api.services"),
      ("foundry_api.routes", "foundry_api.api", "foundry_api.main")),
     # Storage, blob and queue plumbing know nothing about application services.
     (("foundry_api.storage", "cvf_core.blob", "foundry_api.cache"), ("foundry_api.services",)),
-    # Workers are separate programs: they use shared libraries, never the API's web layer or services.
-    (("workers",), ("foundry_api.routes", "foundry_api.api", "foundry_api.main", "foundry_api.services")),
+    # Workers are separate programs: they use the shared core package and never import the API at all.
+    (WORKER_SERVICES, ("foundry_api",)),
+    # Worker services do not import each other (the tracking image has no Ultralytics, the training image no SAM 2).
+    (("media_worker",), ("tracking_worker", "training_worker")),
+    (("tracking_worker",), ("media_worker", "training_worker")),
+    (("training_worker",), ("media_worker", "tracking_worker")),
     # The application layer (commands) knows nothing about HTTP.
     (("foundry_api.application",), ("foundry_api.api", "foundry_api.routes", "foundry_api.main", "fastapi", "starlette")),
     # The shared core package stands alone: it never imports the API or a worker.
-    (("cvf_core",), ("foundry_api", "workers")),
+    (("cvf_core",), ("foundry_api", *WORKER_SERVICES)),
 ]
 
 # (importing module, imported prefix): temporary, each with a reason.
@@ -94,7 +102,8 @@ def test_no_module_crosses_a_forbidden_boundary():
 
 def test_the_rules_apply_to_real_modules():
     modules = {m for _, m in _production_modules()}
-    assert "cvf_core.blob.client" in modules and "workers.runner" in modules
+    assert "cvf_core.blob.client" in modules and "cvf_core.worker.runner" in modules
+    assert "tracking_worker.handlers.tracking" in modules
     # A rule that matches nothing would pass vacuously.
     for who, _ in FORBIDDEN:
         assert any(_under(m, who) for m in modules), f"no module matches {who}"

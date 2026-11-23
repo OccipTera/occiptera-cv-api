@@ -1,6 +1,6 @@
 """An in-process media worker for tests.
 
-Runs the real :class:`workers.runner.Runner` and the real quality-check handler on
+Runs the real :class:`cvf_core.worker.runner.Runner` and the real quality-check handler on
 a background thread against the test's in-memory queue, talking to the run service
 directly instead of over HTTP. Tests that start a quality check get a finished
 run without a separate worker process.
@@ -21,7 +21,7 @@ class DirectWorkerApi:
 
     @staticmethod
     def _call(coro):
-        from workers.runner import ApiConflict
+        from cvf_core.worker.runner import ApiConflict
 
         try:
             return asyncio.run(coro)
@@ -58,9 +58,9 @@ class DirectWorkerApi:
 
 class InlineWorker:
     def __init__(self, container, fake_blob, monkeypatch) -> None:
-        from workers.handlers.quality import run_quality
-        from workers.runner import Runner, RunnerConfig
-        from workers.services import tracking_service as legacy
+        from cvf_core.worker import job_io as legacy
+        from cvf_core.worker.runner import Runner, RunnerConfig
+        from media_worker.handlers.quality import run_quality
 
         monkeypatch.setattr(legacy, "_blob_client", lambda: fake_blob)
         config = RunnerConfig(heartbeat_seconds=1, poll_min_seconds=0.05, poll_max_seconds=0.05)

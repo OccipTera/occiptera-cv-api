@@ -42,7 +42,7 @@ def test_tracking_routes_publish_live_speed_and_eta():
     live stream as framesPerSecond / etaSeconds.
     """
     from cvf_core.logging.worker_log import WorkerEventMapper
-    from workers.events import legacy_sink
+    from cvf_core.worker.events import legacy_sink
 
     mapper = WorkerEventMapper()
     mapper.process("Video: 100 frames, 640x360 at 30 FPS")

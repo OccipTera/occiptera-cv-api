@@ -10,7 +10,7 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[2]
 ALLOWED = {
     "foundry_api/config/__init__.py",   # the API's settings
-    "workers/envconfig.py",             # the workers' settings
+    "packages/cvf_core/cvf_core/worker/envconfig.py",  # the workers' settings
     "packages/cvf_core/cvf_core/settings/env.py",      # shared environment helpers
     "packages/cvf_core/cvf_core/settings/storage.py",  # shared storage connections
     "packages/cvf_core/cvf_core/settings/tunables.py", # validated tunables
@@ -32,11 +32,11 @@ def test_only_the_settings_modules_read_the_environment():
 
 
 def test_worker_environment_variables_are_documented():
-    source = (BACKEND / "workers" / "envconfig.py").read_text(encoding="utf-8")
+    source = (BACKEND / "packages" / "cvf_core" / "cvf_core" / "worker" / "envconfig.py").read_text(encoding="utf-8")
     text = (BACKEND / ".env.example").read_text(encoding="utf-8")
     documented = set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]+)=", text, flags=re.M))
     used = set()
-    for path in (BACKEND / "workers").rglob("*.py"):
+    for path in [*(BACKEND / "services").rglob("*.py"), *(BACKEND / "packages" / "cvf_core" / "cvf_core" / "worker").rglob("*.py")]:
         if "tests" in path.parts or "__pycache__" in path.parts:
             continue
         used |= set(re.findall(r'env_(?:str|int|float|list|flag)\(\s*"([A-Z][A-Z0-9_]+)"', path.read_text(encoding="utf-8")))
