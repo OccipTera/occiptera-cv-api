@@ -263,6 +263,16 @@ def test_job_logs_and_stream(fake_container):
     _check("job-events-stream.json", json.loads(stable(json.dumps(asyncio.run(frames())))))
 
 
+def _without_sizes(body):
+    """Byte sizes of the dataset files depend on the platform (line endings in text files, the zlib and Pillow
+    build that compresses the PNG masks), so they are set to 0 before the comparison."""
+    if isinstance(body, dict):
+        return {k: 0 if k in ("sizeBytes", "totalBytes") else _without_sizes(v) for k, v in body.items()}
+    if isinstance(body, list):
+        return [_without_sizes(v) for v in body]
+    return body
+
+
 def test_dataset_browser(api, fake_container):
     from foundry_api.tests.test_training_routes import _make_dataset
 
@@ -270,18 +280,13 @@ def test_dataset_browser(api, fake_container):
     _make_dataset(fake_container, Path(fake_container.settings.upload_dir), "1001")
     summary = api.get("/api/v1/jobs/1001/dataset")
     assert summary.status_code == 200, summary.text
-    body = summary.json()
-    # The masks are PNGs, whose compressed size differs by a few bytes between zlib/Pillow builds, so the
-    # total is pinned to the recorded value here instead of compared.
-    assert body["totalBytes"] > 0
-    body["totalBytes"] = 4727
-    _check("dataset-summary.json", body)
+    _check("dataset-summary.json", _without_sizes(summary.json()))
     top = api.get("/api/v1/jobs/1001/dataset/files")
     assert top.status_code == 200
-    _check("dataset-files-top.json", top.json())
+    _check("dataset-files-top.json", _without_sizes(top.json()))
     folder = api.get("/api/v1/jobs/1001/dataset/files", params={"path": "previews", "limit": 2})
     assert folder.status_code == 200, folder.text
-    _check("dataset-files-folder.json", folder.json())
+    _check("dataset-files-folder.json", _without_sizes(folder.json()))
 
 
 def test_training_runs(api, fake_container, monkeypatch):
