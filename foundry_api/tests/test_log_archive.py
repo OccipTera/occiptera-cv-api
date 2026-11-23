@@ -7,7 +7,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.models import TrackingJob, TrackingJobStatus
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from foundry_api.realtime.archive import LogArchive, archive_blob_key
 from foundry_api.realtime.hub import RealtimeHub
 from foundry_api.realtime.publisher import EventPublisher, job_events_key

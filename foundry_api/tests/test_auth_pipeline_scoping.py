@@ -14,8 +14,8 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from foundry_api.config.container import build_container as _real_build_container
-from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 # ---------------------------------------------------------------------------

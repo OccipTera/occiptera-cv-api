@@ -29,7 +29,7 @@ def _allocate_job(test_client) -> str:
 
 def _give_job_a_video(container, job_id: str, video_file: str, with_thumbnail: bool = True) -> None:
     """Put a video (and optionally its thumbnail) in blob storage and attach it to the job."""
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     bucket = container.settings.blob.video_container
     container.blob_client.upload_bytes(b"video-bytes", bucket, keys.video_key(job_id, video_file))
@@ -43,7 +43,7 @@ def _give_job_a_video(container, job_id: str, video_file: str, with_thumbnail: b
 
 
 def test_thumbnail_key_layout():
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     assert keys.thumbnail_key("1001", "abc.mp4") == "1001/abc.mp4.jpg"
     # Mirrors video_key: trivially derivable from the job's video_file.
@@ -78,8 +78,8 @@ def test_the_workspace_carries_an_api_path_to_the_video_only(client):
 
 
 def test_media_links_are_missing_for_a_job_without_a_video_and_refused_for_someone_elses(client):
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.auth.service import USER_ID_BASE
-    from foundry_api.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     test_client, container = client

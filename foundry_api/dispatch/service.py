@@ -14,19 +14,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from foundry_api.config.tunables import get_tunables
-from foundry_api.dispatch.job_queue import JobQueue
-from foundry_api.dispatch.messages import (
-    QUEUE_FOR_KIND,
-    JobKind,
-    JobMessage,
-    new_attempt_id,
-    poison_queue_for,
-    request_blob_key,
-)
-from foundry_api.dispatch.reconciler import Action, ActionKind, RunSnapshot, plan
-from foundry_api.dispatch.runs import RunRecord, utcnow
-from foundry_api.dispatch.state_machine import (
+from cvf_core.domain.state_machine import (
     ACTIVE,
     TERMINAL,
     Event,
@@ -34,6 +22,18 @@ from foundry_api.dispatch.state_machine import (
     RunState,
     apply,
 )
+from cvf_core.queue.job_queue import JobQueue
+from cvf_core.queue.messages import (
+    QUEUE_FOR_KIND,
+    JobKind,
+    JobMessage,
+    new_attempt_id,
+    poison_queue_for,
+    request_blob_key,
+)
+from cvf_core.settings.tunables import get_tunables
+from foundry_api.dispatch.reconciler import Action, ActionKind, RunSnapshot, plan
+from foundry_api.dispatch.runs import RunRecord, utcnow
 
 logger = logging.getLogger(__name__)
 

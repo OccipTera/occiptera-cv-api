@@ -1,6 +1,6 @@
 """Job-ownership guard — foundry_api adapter.
 
-The pure :func:`user_owns_job` predicate moved to :mod:`auth_core.ownership`
+The pure :func:`user_owns_job` predicate moved to :mod:`cvf_core.auth.ownership`
 (plan CENTRALIZED-LOGGING-PLAN.md — service split) so the Log Gateway
 authorizes subscriptions with the same rule. This module keeps the
 request-scoped helpers (``ensure_job_owner`` / ``job_ids_for_user``), which
@@ -11,9 +11,9 @@ from __future__ import annotations
 
 from fastapi import HTTPException, Request
 
-from auth_core.ownership import user_owns_job  # noqa: F401  (re-export)
+from cvf_core.auth.ownership import user_owns_job  # noqa: F401  (re-export)
+from cvf_core.domain.models import User
 from foundry_api.audit import audit
-from foundry_api.models import User
 
 
 def _disabled_mode(request: Request) -> bool:

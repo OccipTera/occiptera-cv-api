@@ -6,8 +6,8 @@ import uuid
 
 import pytest
 
-from foundry_api.dispatch.job_queue import AzureJobQueue
-from foundry_api.dispatch.messages import JobKind, JobMessage, new_attempt_id, poison_queue_for
+from cvf_core.queue.job_queue import AzureJobQueue
+from cvf_core.queue.messages import JobKind, JobMessage, new_attempt_id, poison_queue_for
 
 HOST, PORT = "127.0.0.1", 10001
 CONNECTION = (

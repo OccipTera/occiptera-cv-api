@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from foundry_api.blob import keys
+from cvf_core.blob import keys
 from foundry_api.tests.test_versions_api import (  # noqa: F401  (env is a fixture)
     JOB,
     _publish,

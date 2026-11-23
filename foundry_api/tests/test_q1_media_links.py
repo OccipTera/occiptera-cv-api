@@ -9,7 +9,7 @@ any credential material.
 import asyncio
 import types
 
-from foundry_api.blob.client import BlobStorageError
+from cvf_core.blob.client import BlobStorageError
 from foundry_api.media_links import media_links
 
 
@@ -39,7 +39,7 @@ def test_video_links_use_the_video_key_and_the_video_container():
     blob = _FakeBlob()
     container = _Container(blob)
     result = asyncio.run(media_links(container, [("1001", "abc.mp4")], "video"))
-    assert result == {"1001": f"fake://blob/source-videos/1001/abc.mp4?sig=opaque"}
+    assert result == {"1001": "fake://blob/source-videos/1001/abc.mp4?sig=opaque"}
     assert blob.signed == [("source-videos", "1001/abc.mp4")]
 
 
@@ -47,7 +47,7 @@ def test_thumbnail_links_use_the_thumbnail_key():
     blob = _FakeBlob()
     container = _Container(blob)
     result = asyncio.run(media_links(container, [("1001", "abc.mp4")], "thumbnail"))
-    assert result == {"1001": f"fake://blob/source-videos/1001/abc.mp4.jpg?sig=opaque"}
+    assert result == {"1001": "fake://blob/source-videos/1001/abc.mp4.jpg?sig=opaque"}
     assert blob.signed == [("source-videos", "1001/abc.mp4.jpg")]
 
 

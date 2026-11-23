@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import Enum
 
-from foundry_api.dispatch.state_machine import Event, InvalidTransition, RunState, apply
+from cvf_core.domain.state_machine import Event, InvalidTransition, RunState, apply
 
 
 @dataclass(frozen=True)

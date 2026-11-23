@@ -19,9 +19,9 @@ COPY requirements_api.lock /tmp/requirements_api.lock
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --require-hashes --no-deps -r /tmp/requirements_api.lock
 
-# Shared packages the API imports. Tests are excluded by .dockerignore.
-COPY common_logging/ /opt/common_logging/
-COPY auth_core/ /opt/auth_core/
+# Tests are excluded by .dockerignore.
+# The shared core package (queue, blob, settings, domain, auth, logging).
+COPY packages/cvf_core/cvf_core/ /opt/cvf_core/
 COPY foundry_api/ /opt/foundry_api/
 
 LABEL org.opencontainers.image.title="cv-foundry-api"

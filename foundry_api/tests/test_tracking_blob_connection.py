@@ -32,7 +32,7 @@ def test_blank_connection_string_is_treated_as_missing(monkeypatch):
 
 
 def test_blob_worker_can_load_settings_without_table_credentials(monkeypatch):
-    from foundry_api.blob.client import BlobClient
+    from cvf_core.blob.client import BlobClient
 
     monkeypatch.delenv("AZURE_STORAGE_CONNECTION_STRING", raising=False)
     monkeypatch.setenv("AZURE_TABLE_AUTH_MODE", "disabled")

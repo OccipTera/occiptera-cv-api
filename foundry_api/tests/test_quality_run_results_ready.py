@@ -9,8 +9,8 @@ import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
 
+from cvf_core.queue.messages import JobKind
 from foundry_api.api.v1 import quality
-from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunState, utcnow
 
 ATTEMPT = "q-123"

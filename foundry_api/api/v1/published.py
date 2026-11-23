@@ -12,12 +12,13 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import Field, StringConstraints
 
+from cvf_core.domain.models import User
+from cvf_core.settings.tunables import get_tunables
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.api.v1 import outputs as outputs_api
 from foundry_api.api.v1.training import StartTrainingRun, TrainingRunSummary, dispatch_training
 from foundry_api.api.v1.versions import DatasetVersion
 from foundry_api.auth.access import require_dataset_access, require_run_access
-from foundry_api.config.tunables import get_tunables
 from foundry_api.dependencies import (
     get_current_user,
     get_job_service,
@@ -25,7 +26,6 @@ from foundry_api.dependencies import (
     get_version_service,
 )
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
-from foundry_api.models import User
 from foundry_api.services.version_service import VersionInUse
 
 router = APIRouter(tags=["Datasets"])

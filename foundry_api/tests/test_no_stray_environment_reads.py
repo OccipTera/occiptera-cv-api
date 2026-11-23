@@ -10,8 +10,10 @@ from pathlib import Path
 BACKEND = Path(__file__).resolve().parents[2]
 ALLOWED = {
     "foundry_api/config/__init__.py",   # the API's settings
-    "foundry_api/config/tunables.py",   # validated tunables
     "workers/envconfig.py",             # the workers' settings
+    "packages/cvf_core/cvf_core/settings/env.py",      # shared environment helpers
+    "packages/cvf_core/cvf_core/settings/storage.py",  # shared storage connections
+    "packages/cvf_core/cvf_core/settings/tunables.py", # validated tunables
     "foundry_api/export_openapi.py",    # tooling: placeholder values so the app can be imported
 }
 PATTERN = re.compile(r"\bos\.environ\b|\bos\.getenv\b|\benviron\.get\(")

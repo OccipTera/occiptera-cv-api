@@ -4,7 +4,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
+from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 JOB = "1001"

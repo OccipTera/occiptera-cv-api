@@ -9,9 +9,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
+from cvf_core.domain.models import User
 from foundry_api.audit import AUDIT_EVENTS, audit
 from foundry_api.auth.ownership import ensure_job_owner
-from foundry_api.models import User
 
 
 def _events(caplog) -> list[logging.LogRecord]:

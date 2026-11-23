@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from auth_core.ownership import user_owns_job
+from cvf_core.auth.ownership import user_owns_job
 from foundry_api.config.container import Container
 from foundry_api.storage import entities
 

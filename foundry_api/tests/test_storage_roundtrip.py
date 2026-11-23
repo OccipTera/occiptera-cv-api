@@ -229,7 +229,7 @@ def test_counter_roundtrip_missing_value_defaults_to_zero():
 # ---------------------------------------------------------------------------
 
 def test_object_roundtrip_preserves_all_fields():
-    from foundry_api.models import BoundingBox, ObjectTrack, Reanchor
+    from cvf_core.domain.models import BoundingBox, ObjectTrack, Reanchor
     from foundry_api.storage import entities
 
     obj = ObjectTrack(
@@ -274,7 +274,7 @@ def test_object_roundtrip_preserves_all_fields():
 
 
 def test_object_roundtrip_handles_optional_fields_absent():
-    from foundry_api.models import BoundingBox, ObjectTrack
+    from cvf_core.domain.models import BoundingBox, ObjectTrack
     from foundry_api.storage import entities
 
     obj = ObjectTrack(
@@ -359,7 +359,7 @@ def test_steps_roundtrip_handles_none_and_missing_maps():
 # ---------------------------------------------------------------------------
 
 def test_job_entity_no_longer_carries_objects_classes_steps():
-    from foundry_api.models import BoundingBox, ObjectTrack, TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import BoundingBox, ObjectTrack, TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     job = TrackingJob(
@@ -399,7 +399,7 @@ def test_job_entity_no_longer_carries_objects_classes_steps():
 
 def test_job_from_entity_ignores_legacy_json_columns():
     """Pre-cutover rows still carry the dead JSON columns; they are ignored."""
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     job = TrackingJob(

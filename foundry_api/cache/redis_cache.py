@@ -24,8 +24,8 @@ import logging
 import time
 from typing import Any
 
+from cvf_core.settings.tunables import get_tunables
 from foundry_api.config import CacheSettings
-from foundry_api.config.tunables import get_tunables
 
 logger = logging.getLogger(__name__)
 

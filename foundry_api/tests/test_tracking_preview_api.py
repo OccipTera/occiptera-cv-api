@@ -14,9 +14,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+from cvf_core.blob import keys
+from cvf_core.domain.models import BoundingBox, ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.auth.service import USER_ID_BASE
-from foundry_api.blob import keys
-from foundry_api.models import BoundingBox, ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 JOB = "job-preview"

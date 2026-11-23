@@ -11,10 +11,10 @@ import asyncio
 
 import pytest
 
-from foundry_api.dispatch.job_queue import InMemoryJobQueue
-from foundry_api.dispatch.messages import JobKind
+from cvf_core.domain.state_machine import RunState
+from cvf_core.queue.job_queue import InMemoryJobQueue
+from cvf_core.queue.messages import JobKind
 from foundry_api.dispatch.service import RunConflict, RunService
-from foundry_api.dispatch.state_machine import RunState
 from foundry_api.tests.fakes.blob import FakeBlobClient
 from foundry_api.tests.fakes.tables import FakeRunRepository
 

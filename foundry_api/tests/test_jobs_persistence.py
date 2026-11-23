@@ -12,7 +12,7 @@ Covers:
 def test_legacy_removed_field_is_ignored_on_load():
     """A legacy payload with a removed external-export field loads fine —
     unknown fields are ignored by ``from_dict``."""
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 
     payload = {
         "job_id": "job-x",
@@ -37,7 +37,7 @@ def test_entity_roundtrip_preserves_all_fields():
     tables and round-trip via their own entity helpers (covered in
     test_storage_roundtrip.py).
     """
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     job = TrackingJob(
@@ -75,7 +75,7 @@ def test_entity_roundtrip_preserves_all_fields():
 
 
 def test_roundtrip_to_dict_from_dict_preserves_review():
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 
     review = {"completed": True, "framesReviewed": 10, "totalFrames": 10,
               "updatedAt": "2026-10-29T00:00:00+00:00"}

@@ -5,10 +5,10 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.blob import keys
-from foundry_api.dispatch.job_queue import InMemoryJobQueue
+from cvf_core.blob import keys
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
+from cvf_core.queue.job_queue import InMemoryJobQueue
 from foundry_api.dispatch.service import RunService
-from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 JOB = "1001"
@@ -45,7 +45,7 @@ def create(client, name="clip.mp4", size=SIZE, job=JOB):
 
 def put_blocks(client, upload_id, data=b"x" * SIZE, job=JOB):
     """Send the file's blocks through the API the way the browser does (one PUT per block)."""
-    from foundry_api.config.tunables import get_tunables
+    from cvf_core.settings.tunables import get_tunables
 
     block_size = get_tunables().upload_block_size_bytes
     for index in range(-(-len(data) // block_size)):
@@ -196,7 +196,7 @@ def test_without_the_queue_the_start_is_refused_up_front(env):
 
 
 def test_a_user_cannot_hold_more_than_the_pending_quota(env, monkeypatch):
-    from foundry_api.config import tunables
+    from cvf_core.settings import tunables
 
     client, _ = env
     monkeypatch.setenv("UPLOAD_MAX_PENDING_BYTES", str(2 * SIZE))

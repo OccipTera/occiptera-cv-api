@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 def _seed_job(container, job_id, **kwargs):
     """Seed a job row directly into the fake job repository."""
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     defaults = dict(
@@ -66,7 +66,7 @@ def client_and_jobs(fake_container, tmp_path):
     # A folder that is NOT a dataset (no masks) must be ignored.
     (tracking / "not-a-dataset").mkdir()
 
-    from foundry_api.models import TrackingJobStatus
+    from cvf_core.domain.models import TrackingJobStatus
 
     # Seed jobs into the fake repository.
     _seed_job(
@@ -173,7 +173,7 @@ def test_v1_file_content_has_a_type_a_safe_name_and_limits(client_and_jobs):
     assert client.get("/api/v1/jobs/job-a/dataset/files/content", params={"path": "masks/none.png"}).status_code == 404
     assert client.get("/api/v1/jobs/job-a/dataset/files/content", params={"path": "/etc/passwd"}).status_code == 404
     # Too large to preview.
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     container.blob_client.upload_bytes(
         b"x" * (11 * 1024 * 1024), container.settings.blob.dataset_container, keys.dataset_key("job-a", "labels/huge.txt"),
@@ -189,7 +189,7 @@ def test_v1_dataset_routes_are_owner_only_and_404_without_a_dataset(client_and_j
 
 def test_v1_deleting_the_video_clears_it_from_the_job(client_and_jobs):
     client, container = client_and_jobs
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     bucket = container.settings.blob.video_container
     container.blob_client.upload_bytes(b"v", bucket, keys.video_key("job-b", "video-b.mp4"))

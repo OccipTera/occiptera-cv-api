@@ -9,9 +9,9 @@ import json
 import numpy as np
 from PIL import Image
 
-from foundry_api.blob import keys
+from cvf_core.blob import keys
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from foundry_api.migrate_core_flow import migrate_all, migrate_job
-from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 
@@ -30,7 +30,7 @@ def _old_job(container, job_id, *, status=TrackingJobStatus.COMPLETED, with_data
         created_at="2026-11-01T00:00:00+00:00", updated_at="2026-11-01T00:00:00+00:00", user_id=1,
     )
     container.job_repo.upsert(entities.job_to_entity(job))
-    row = entities.object_to_entity(job_id, __import__("foundry_api.models", fromlist=["ObjectTrack"]).ObjectTrack.from_dict({
+    row = entities.object_to_entity(job_id, __import__("cvf_core.domain.models", fromlist=["ObjectTrack"]).ObjectTrack.from_dict({
         "object_id": 1, "class_id": 0, "class_name": "car", "start_frame": 0, "initial_bbox": {"x1": 5, "y1": 4, "x2": 15, "y2": 10},
     }))
     row.pop("trackState")  # rows written before states existed have no such column

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from foundry_api.blob import keys
+from cvf_core.blob import keys
 from foundry_api.version_build import NothingToPublish, build_version, split_frames
 
 JOB = "job-v"

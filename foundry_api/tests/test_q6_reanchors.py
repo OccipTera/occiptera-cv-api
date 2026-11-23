@@ -8,7 +8,7 @@ wrong-state refusal when the job has no finished tracking to re-anchor from.
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
+from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 PROBLEM = "application/problem+json"
@@ -107,7 +107,7 @@ def test_bad_bbox_shape_is_422(env):
 
 def test_reanchoring_an_unknown_object_is_404(env):
     """With a dataset present, an object id that is not part of the job is a 404."""
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     client, c = env
     c.blob_client.upload_bytes(b"[]", c.settings.blob.dataset_container, keys.dataset_key("1001", "objects.json"))

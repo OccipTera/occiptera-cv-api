@@ -40,7 +40,7 @@ def fake_container(tmp_path, monkeypatch):
     (upload_root / "tracking").mkdir(parents=True)
     monkeypatch.setenv("UPLOAD_DIR", str(upload_root))
 
-    from foundry_api.blob.staging import StagingArea
+    from cvf_core.blob.staging import StagingArea
     from foundry_api.config import load_settings
     from foundry_api.tests.fakes.blob import FakeBlobClient
     from foundry_api.tests.fakes.tables import build_fake_container
@@ -59,7 +59,7 @@ def fake_container(tmp_path, monkeypatch):
     container = build_fake_container(settings, blob_client=fake_blob, staging=staging)
 
     # Work is always dispatched through the durable queue; tests use an in-memory one.
-    from foundry_api.dispatch.job_queue import InMemoryJobQueue
+    from cvf_core.queue.job_queue import InMemoryJobQueue
     from foundry_api.dispatch.service import RunService
 
     fake_blob.ensure_containers(["job-requests"])

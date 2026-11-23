@@ -11,12 +11,12 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from cvf_core.blob import keys as blob_keys
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
+from cvf_core.domain.state_machine import RunState
+from cvf_core.queue.messages import JobKind
 from foundry_api.auth.service import USER_ID_BASE
-from foundry_api.blob import keys as blob_keys
-from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord, utcnow
-from foundry_api.dispatch.state_machine import RunState
-from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 

@@ -12,9 +12,9 @@ from __future__ import annotations
 import copy
 import json
 
+from cvf_core.blob import keys
+from cvf_core.domain.exclusions import Exclusions, parse_exclusions
 from foundry_api import corrections
-from foundry_api.blob import keys
-from foundry_api.exclusions import Exclusions, parse_exclusions
 from foundry_api.tests.fakes.blob import FakeBlobClient
 
 JOB = "job-drop"

@@ -13,7 +13,7 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
+from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.services.tracking_service import ReanchorRefused
 from foundry_api.storage import entities
 
@@ -40,7 +40,7 @@ def seed(c, job_id, user_id=None, with_object=True, video_file="v.mp4"):
 
 
 def seed_dataset(c, job_id):
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     c.blob_client.upload_bytes(b"[]", c.settings.blob.dataset_container, keys.dataset_key(job_id, "objects.json"))
 

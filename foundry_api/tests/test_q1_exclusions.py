@@ -1,4 +1,4 @@
-"""Q1: unit tests for foundry_api.exclusions (reviewer exclusions).
+"""Q1: unit tests for cvf_core.domain.exclusions (reviewer exclusions).
 
 Covers parsing, the on-disk loader (missing / empty / malformed documents) and
 the apply helpers. Uses ``tmp_path`` for the on-disk shape.
@@ -6,7 +6,7 @@ the apply helpers. Uses ``tmp_path`` for the on-disk shape.
 
 import json
 
-from foundry_api.exclusions import Exclusions, load_exclusions, parse_exclusions
+from cvf_core.domain.exclusions import Exclusions, load_exclusions, parse_exclusions
 
 
 def _write(dataset_dir, payload) -> None:

@@ -2,7 +2,7 @@
 
 from azure.core.exceptions import HttpResponseError, ResourceExistsError, ResourceNotFoundError
 
-from foundry_api.dispatch.job_queue import AzureJobQueue
+from cvf_core.queue.job_queue import AzureJobQueue
 
 
 class FakeQueueClient:

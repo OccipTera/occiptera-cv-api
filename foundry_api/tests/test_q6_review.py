@@ -8,7 +8,7 @@ tracking dataset to review, and bad input (422/400, no leak).
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.models import TrackingJob, TrackingJobStatus
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 PROBLEM = "application/problem+json"
@@ -97,8 +97,8 @@ def _publish_index(c, job_id, frame_count=2, objects=None):
     """A minimal review index so the review reads answer from Blob (no staging)."""
     import json
 
-    from foundry_api.blob import keys
-    from foundry_api.review_index import INDEX_KEY
+    from cvf_core.blob import keys
+    from cvf_core.domain.review_index import INDEX_KEY
 
     index = {
         "version": 1, "frameCount": frame_count, "width": 320, "height": 240,

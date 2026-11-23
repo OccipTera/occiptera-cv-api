@@ -7,8 +7,8 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from foundry_api.draft_state import TrackState
-from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 JOB = "job-states"

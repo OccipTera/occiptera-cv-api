@@ -4,10 +4,10 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from foundry_api.dispatch.job_queue import InMemoryJobQueue
-from foundry_api.dispatch.messages import JobKind, JobMessage, new_attempt_id, poison_queue_for
+from cvf_core.domain.state_machine import Event, InvalidTransition, RunState, apply
+from cvf_core.queue.job_queue import InMemoryJobQueue
+from cvf_core.queue.messages import JobKind, JobMessage, new_attempt_id, poison_queue_for
 from foundry_api.dispatch.reconciler import ActionKind, RunSnapshot, plan
-from foundry_api.dispatch.state_machine import Event, InvalidTransition, RunState, apply
 
 
 def _msg(job="1001", kind=JobKind.TRACKING_RUN) -> JobMessage:

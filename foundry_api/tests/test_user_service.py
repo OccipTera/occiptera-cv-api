@@ -9,12 +9,12 @@ import asyncio
 
 import pytest
 
+from cvf_core.domain.models import ExternalIdentity
 from foundry_api.auth import (
     USER_ID_BASE,
     UserNotFoundError,
     UserSuspendedError,
 )
-from foundry_api.models import ExternalIdentity
 
 
 def _service(fake_container):

@@ -65,7 +65,7 @@ def table_factory():
 # ---------------------------------------------------------------------------
 
 def test_job_roundtrip_through_real_table(table_factory):
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
     from foundry_api.storage.repositories.job_repository import JobRepository
 
@@ -110,7 +110,7 @@ def test_object_class_steps_upsert_create_then_update(table_factory):
     for an Unconditional operation``. The in-memory fakes never surface this
     (they are plain dicts), so only a live-Azurite test catches it.
     """
-    from foundry_api.models import BoundingBox, ObjectTrack
+    from cvf_core.domain.models import BoundingBox, ObjectTrack
     from foundry_api.storage import entities
     from foundry_api.storage.repositories.class_repository import ClassRepository
     from foundry_api.storage.repositories.object_repository import ObjectRepository
@@ -189,7 +189,7 @@ def test_concurrent_job_upserts_do_not_lose_data(table_factory):
     one of the two writes — never a torn/missing row."""
     import threading
 
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
     from foundry_api.storage.repositories.job_repository import JobRepository
 
@@ -303,7 +303,7 @@ def _blob_reachable() -> bool:
 @pytest.fixture()
 def blob_client():
     """A real BlobClient pointed at Azurite, with the video container created."""
-    from foundry_api.blob import BlobClient
+    from cvf_core.blob import BlobClient
     from foundry_api.config import BlobSettings
 
     settings = BlobSettings(
@@ -358,7 +358,7 @@ class TestBlobUploads:
             blob_client.delete(container, key)
 
     def test_upload_list_range_delete_roundtrip(self, blob_client, tmp_path):
-        from foundry_api.blob import keys
+        from cvf_core.blob import keys
 
         container = "videos"
         video_id = f"it-{uuid.uuid4().hex[:8]}.mp4"
@@ -404,7 +404,7 @@ class TestBlobUploads:
             assert blob_client.exists(container, key) is False
 
     def test_download_missing_blob_raises_file_not_found(self, blob_client):
-        from foundry_api.blob import keys
+        from cvf_core.blob import keys
 
         key = keys.legacy_video_key(f"missing-{uuid.uuid4().hex[:8]}.mp4")
         with pytest.raises(FileNotFoundError):
@@ -413,7 +413,7 @@ class TestBlobUploads:
             blob_client.download_range("videos", key, 0, 10)
 
     def test_delete_prefix_removes_all(self, blob_client):
-        from foundry_api.blob import keys
+        from cvf_core.blob import keys
 
         job_id = f"it-{uuid.uuid4().hex[:8]}"
         prefix = keys.dataset_prefix(job_id)
@@ -436,7 +436,7 @@ class TestBlobUploads:
         """
         import urllib.request
 
-        from foundry_api.blob import keys
+        from cvf_core.blob import keys
 
         container = "videos"
         video_id = f"it-{uuid.uuid4().hex[:8]}.mp4"
@@ -458,9 +458,9 @@ class TestBlobUploads:
 
 def test_run_repository_etag_guard_against_real_table(table_factory):
     """Plan 03: the conditional update must really lose when the row moved on."""
-    from foundry_api.dispatch.messages import JobKind
+    from cvf_core.domain.state_machine import RunState
+    from cvf_core.queue.messages import JobKind
     from foundry_api.dispatch.runs import RunRecord, utcnow
-    from foundry_api.dispatch.state_machine import RunState
     from foundry_api.storage.repositories.run_repository import RunRepository
 
     repo = RunRepository(table_factory)
@@ -495,7 +495,7 @@ def test_run_repository_etag_guard_against_real_table(table_factory):
 @pytest.mark.skipif(not _blob_reachable(), reason="Azurite blob endpoint is not reachable on 127.0.0.1:10000")
 def test_pinned_download_against_real_blob_storage(blob_client, tmp_path):
     """If-Match on the real service: a changed blob fails with BlobModifiedError."""
-    from foundry_api.blob.client import BlobModifiedError
+    from cvf_core.blob.client import BlobModifiedError
 
     key = f"it-{uuid.uuid4().hex[:8]}/pinned.bin"
     try:

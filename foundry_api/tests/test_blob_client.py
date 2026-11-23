@@ -7,7 +7,7 @@ browser-reachable public host, leaving the account-name path and the SAS query
 (which the signature depends on) untouched.
 """
 
-from foundry_api.blob.client import BlobClient
+from cvf_core.blob.client import BlobClient
 from foundry_api.config import BlobSettings
 
 
@@ -68,7 +68,7 @@ def test_pinned_download_refuses_a_changed_file(tmp_path):
     """Plan 07 section 4.3: a worker downloading with the validated ETag must not get swapped bytes."""
     import pytest
 
-    from foundry_api.blob.client import BlobModifiedError
+    from cvf_core.blob.client import BlobModifiedError
     from foundry_api.tests.fakes.blob import FakeBlobClient
 
     blob = FakeBlobClient(tmp_path / "blob")
@@ -99,7 +99,7 @@ def test_user_delegation_key_is_reused_until_it_cannot_cover_the_link():
     """A job list mints a link per card; the key is fetched once, not once per link."""
     from datetime import datetime, timedelta, timezone
 
-    from foundry_api.blob.client import BlobClient
+    from cvf_core.blob.client import BlobClient
 
     calls = []
 

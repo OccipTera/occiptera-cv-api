@@ -5,10 +5,10 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
+from cvf_core.domain.state_machine import RunState
+from cvf_core.queue.messages import JobKind
 from foundry_api.activity import activity_for
-from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord
-from foundry_api.dispatch.state_machine import RunState
 
 
 @pytest.fixture()

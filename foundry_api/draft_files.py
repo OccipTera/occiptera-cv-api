@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 
-from foundry_api.blob import keys
+from cvf_core.blob import keys
 
 logger = logging.getLogger(__name__)
 

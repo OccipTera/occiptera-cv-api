@@ -1,14 +1,14 @@
-"""Identity-claim validation — re-exported from the shared ``auth_core``.
+"""Identity-claim validation — re-exported from the shared ``cvf_core.auth``.
 
-The implementation moved to :mod:`auth_core.claims` (plan
+The implementation moved to :mod:`cvf_core.auth.claims` (plan
 CENTRALIZED-LOGGING-PLAN.md — service split) so the Log Gateway validates
 tokens with the same code. This module stays as a compatibility shim:
 
 - Every public symbol is re-exported unchanged.
-- The public functions accept EITHER an ``auth_core.AuthConfig`` OR the
+- The public functions accept EITHER an ``cvf_core.auth.AuthConfig`` OR the
   legacy ``foundry_api.config.AuthSettings`` (mapped automatically), so
   existing call sites and tests keep working untouched.
-- The module is re-exported wholesale (``from auth_core.claims import *``)
+- The module is re-exported wholesale (``from cvf_core.auth.claims import *``)
   so private helpers (``_fetch_jwks`` / ``_JWKS_CACHE`` / ...) and
   monkeypatching in tests resolve to the real implementation.
 """
@@ -17,8 +17,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from auth_core.claims import (
-    _JWKS_CACHE,  # noqa: F401  (shared JWKS cache — same object as auth_core)
+from cvf_core.auth.claims import (
+    _JWKS_CACHE,  # noqa: F401  (shared JWKS cache — same object as cvf_core.auth)
     AuthConfig,
     IdentityValidationError,
     InsufficientScopeError,  # noqa: F401
@@ -27,16 +27,16 @@ from auth_core.claims import (
     _fetch_jwks_sync,  # noqa: F401  (test hook)
     end_session_url,  # noqa: F401  (no settings arg; re-export as-is)
 )
-from auth_core.claims import (
+from cvf_core.auth.claims import (
     bearer_token_exp_seconds as _bearer_token_exp_seconds,
 )
-from auth_core.claims import (
+from cvf_core.auth.claims import (
     extract_identity as _extract_identity,
 )
-from auth_core.claims import (
+from cvf_core.auth.claims import (
     validate_bearer as _validate_bearer,
 )
-from auth_core.claims import (
+from cvf_core.auth.claims import (
     validate_worker_bearer as _validate_worker_bearer,
 )
 

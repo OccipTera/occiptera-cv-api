@@ -152,8 +152,8 @@ class NotificationService:
 
         A cancelled run tells nobody (the person asked for it). Called by ``RunService`` for every run that ends, with the run record.
         """
-        from foundry_api.dispatch.messages import JobKind
-        from foundry_api.dispatch.state_machine import RunState
+        from cvf_core.domain.state_machine import RunState
+        from cvf_core.queue.messages import JobKind
 
         words = {
             JobKind.TRACKING_RUN: ("tracking", "Tracking"),
@@ -184,7 +184,7 @@ class NotificationService:
 
     async def _version_of(self, run: Any) -> dict[str, str]:
         """The dataset and version a training or export run worked on, so its notification can open them."""
-        from foundry_api.dispatch.messages import JobKind
+        from cvf_core.queue.messages import JobKind
 
         version_id: str | None = None
         try:

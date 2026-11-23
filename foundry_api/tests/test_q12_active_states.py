@@ -6,7 +6,7 @@ non-terminal states. This proves it is derived from the state machine and stays
 in lockstep: a new state added to the state machine is picked up automatically.
 """
 
-from foundry_api.dispatch.state_machine import TERMINAL, RunState
+from cvf_core.domain.state_machine import TERMINAL, RunState
 from foundry_api.storage.repositories.run_repository import ACTIVE_STATES
 
 

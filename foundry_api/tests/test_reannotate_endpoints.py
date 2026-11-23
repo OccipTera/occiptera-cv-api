@@ -193,7 +193,7 @@ def _build_dataset(dataset_dir, objects, frames, size=(64, 64)):
 
 def _seed_completed_job(container, job_id, upload_root, objects):
 
-    from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
 
@@ -333,7 +333,7 @@ def _flag_frame(client, job_id, dataset_dir, frame=0):
 
 
 def _blob_has(container, job_id, relative):
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     return (
         container.blob_client.get_size(
@@ -505,7 +505,7 @@ def _item(object_id, frame=5):
 def test_v1_reanchoring_several_objects_is_one_queued_operation(env):
     import asyncio
 
-    from foundry_api.dispatch.messages import JobKind
+    from cvf_core.queue.messages import JobKind
 
     client, container, upload_root, runs = env
     _seed_completed_job(container, "job-b1", upload_root, TWO_OBJECTS)
@@ -686,7 +686,7 @@ def test_v1_resetting_clears_every_exclusion_and_returns_issues_to_pending(env):
 
 
 def test_the_quality_check_is_refused_until_tracking_has_finished(env):
-    from foundry_api.models import TrackingJobStatus
+    from cvf_core.domain.models import TrackingJobStatus
 
     client, container, upload_root, _ = env
     _seed_completed_job(container, "job-half", upload_root, OBJECTS)
@@ -716,7 +716,7 @@ def test_a_failed_run_leaves_the_other_objects_checkable(env):
     """A run that failed for some objects does not stop the check of the objects that still have results."""
     import asyncio
 
-    from foundry_api.models import TrackingJobStatus
+    from cvf_core.domain.models import TrackingJobStatus
 
     client, container, upload_root, _ = env
     _seed_completed_job(container, "job-fail", upload_root, OBJECTS)

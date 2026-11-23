@@ -11,9 +11,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import Field
 
+from cvf_core.domain.models import User
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.dependencies import get_current_user, get_notification_service
-from foundry_api.models import User
 from foundry_api.services.notification_service import NotificationService
 
 router = APIRouter(prefix="/api/v1/me/notifications", tags=["Notifications"])

@@ -16,10 +16,10 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.dispatch.messages import JobKind
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
+from cvf_core.domain.state_machine import RunState
+from cvf_core.queue.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord
-from foundry_api.dispatch.state_machine import RunState
-from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.realtime.publisher import EventPublisher, user_updates_key
 from foundry_api.realtime.streams import InMemoryStreams
 from foundry_api.storage import entities

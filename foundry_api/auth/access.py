@@ -10,10 +10,10 @@ from __future__ import annotations
 
 from fastapi import Depends, HTTPException, Request
 
+from cvf_core.domain.models import User
 from foundry_api.audit import audit
 from foundry_api.auth.ownership import ensure_job_owner, ensure_run_owner
 from foundry_api.dependencies import get_current_user
-from foundry_api.models import User
 
 
 async def require_job_access(job_id: str, request: Request, user: User = Depends(get_current_user)):

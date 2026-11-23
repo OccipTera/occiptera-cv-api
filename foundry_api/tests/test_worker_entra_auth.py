@@ -10,7 +10,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
 
-from auth_core import claims as claims_module
+from cvf_core.auth import claims as claims_module
 from foundry_api.api.internal.worker import require_worker
 from foundry_api.config import AuthSettings
 

@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from foundry_api.blob.client import BlobStorageError
+from cvf_core.blob.client import BlobStorageError
 
 
 class FakeBlobClient:
@@ -96,7 +96,7 @@ class FakeBlobClient:
         if etag:
             current = self.get_properties(container, key)
             if current is None or current["etag"] != etag.strip('"'):
-                from foundry_api.blob.client import BlobModifiedError
+                from cvf_core.blob.client import BlobModifiedError
 
                 raise BlobModifiedError(f"blob changed since it was checked: {container}/{key}")
         dest.parent.mkdir(parents=True, exist_ok=True)

@@ -8,8 +8,8 @@ wrong-state refusals (deleting a missing video, deleting a running job's video).
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.blob import keys
-from foundry_api.models import TrackingJob, TrackingJobStatus
+from cvf_core.blob import keys
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 PROBLEM = "application/problem+json"

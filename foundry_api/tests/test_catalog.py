@@ -2,7 +2,7 @@
 
 import pytest
 
-from foundry_api.catalog import load_catalog, parse_catalog
+from cvf_core.domain.catalog import load_catalog, parse_catalog
 
 GOOD = """
 version: 1

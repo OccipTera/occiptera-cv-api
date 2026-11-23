@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Iterable, Literal
 
-from foundry_api.exclusions import Exclusions
-from foundry_api.models import ObjectTrack
+from cvf_core.domain.exclusions import Exclusions
+from cvf_core.domain.models import ObjectTrack
 
 
 class TrackState(str, Enum):

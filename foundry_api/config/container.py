@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from foundry_api.blob import BlobClient, StagingArea
+from cvf_core.blob import BlobClient, StagingArea
 from foundry_api.cache import Cache, NullCache
 from foundry_api.config import Settings
 from foundry_api.storage.repositories import (
@@ -167,7 +167,7 @@ def build_container(
     # otherwise build the real client from settings. Construction is lazy —
     # no network I/O until the first operation — so this is safe in tests.
     if blob_client is None:
-        from foundry_api.blob import build_blob_client
+        from cvf_core.blob import build_blob_client
 
         blob_client = build_blob_client(settings)
     if staging is None:
@@ -255,7 +255,7 @@ def build_container(
                 ssl=settings.cache.ssl, password=settings.cache.password,
             )
     if stream_backend is not None:
-        from foundry_api.config.tunables import get_tunables
+        from cvf_core.settings.tunables import get_tunables
         from foundry_api.realtime.hub import RealtimeHub
         from foundry_api.realtime.publisher import EventPublisher
 
@@ -280,7 +280,7 @@ def build_container(
     if job_queue is None:
         job_queue = _build_job_queue(settings)
     if run_repo is not None and job_queue is not None and blob_client is not None:
-        from foundry_api.config.tunables import get_tunables
+        from cvf_core.settings.tunables import get_tunables
         from foundry_api.dispatch.service import RunService
 
         container.services["runs"] = RunService(
@@ -297,11 +297,11 @@ def build_container(
 
 
 def _build_job_queue(settings: Settings):
-    from foundry_api.config.tunables import get_tunables
+    from cvf_core.settings.tunables import get_tunables
 
     if not (settings.queue_connection_string or settings.queue_account_url):
         return None
-    from foundry_api.dispatch.job_queue import AzureJobQueue
+    from cvf_core.queue.job_queue import AzureJobQueue
 
     credential = None
     if not settings.queue_connection_string:

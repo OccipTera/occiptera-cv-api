@@ -35,7 +35,7 @@ def env(fake_container):
 
 
 def _seed_job(container, job_id, **kwargs):
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     defaults = dict(
@@ -61,7 +61,7 @@ def _seed_class(container, job_id, class_def):
 
 
 def _seed_object(container, job_id, obj_dict):
-    from foundry_api.models import ObjectTrack
+    from cvf_core.domain.models import ObjectTrack
     from foundry_api.storage import entities
 
     obj = ObjectTrack.from_dict(obj_dict)

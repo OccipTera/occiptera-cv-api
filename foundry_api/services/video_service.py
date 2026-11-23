@@ -14,8 +14,8 @@ import logging
 import re
 from typing import Any
 
-from foundry_api.blob import keys
-from foundry_api.blob.client import BlobStorageError
+from cvf_core.blob import keys
+from cvf_core.blob.client import BlobStorageError
 from foundry_api.config.container import Container
 from foundry_api.storage import entities
 

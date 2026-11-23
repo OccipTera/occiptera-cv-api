@@ -11,8 +11,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from cvf_core.queue.messages import JobKind
 from foundry_api import corrections
-from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.dispatch.service import RunLimitReached
 from foundry_api.draft_state import Scope, TrackState, objects_to_track, parse_state

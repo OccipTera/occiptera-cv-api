@@ -22,9 +22,9 @@ from typing import Any
 
 from PIL import Image
 
+from cvf_core.blob import keys
+from cvf_core.domain.training_prep import effective_label_text
 from foundry_api import corrections
-from foundry_api.blob import keys
-from foundry_api.training_prep import effective_label_text
 
 _LABEL = re.compile(r"^labels/(\d{6})\.txt$")
 _MASK = re.compile(r"^masks/(\d{6})_obj(\d+)\.png$")

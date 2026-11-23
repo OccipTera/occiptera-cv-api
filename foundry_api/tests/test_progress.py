@@ -7,7 +7,7 @@ surface (card, tracking-runs, /me/activity, live events) shows the same bar.
 
 from __future__ import annotations
 
-from foundry_api.dispatch.state_machine import RunState
+from cvf_core.domain.state_machine import RunState
 from foundry_api.progress import overall_percent
 
 

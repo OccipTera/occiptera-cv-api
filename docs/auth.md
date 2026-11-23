@@ -90,7 +90,7 @@ https. Inline styles are allowed because React sets style attributes.
 
 - Entra app registrations: `infra/entra/entra_setup.py` creates them (API app with `access_as_user` and the `Worker` role, SPA app)
   through Microsoft Graph; it has not been run against a real tenant, so read its `--dry-run` output first.
-- One shared auth package for all services (the API now uses `auth_core` for
+- One shared auth package for all services (the API now uses `cvf_core.auth` for
   token checks and `foundry_api/auth` for the rest; merging them is cosmetic).
 - The CSP has not been checked in a browser against the deployed site, and the Observatory
   scan from the plan's acceptance list has not been run.

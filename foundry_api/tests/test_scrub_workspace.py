@@ -18,7 +18,7 @@ def client(fake_container):
 
 
 def _job_with_video(test_client, container, scrub: dict | None) -> str:
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
     from foundry_api.storage import entities
 
     job_id = test_client.post("/api/v1/jobs", json={"classes": []}).json()["jobId"]
@@ -68,6 +68,6 @@ def test_a_damaged_layout_in_the_row_is_ignored_instead_of_breaking_the_page(cli
 
 
 def test_the_sprite_key_sits_beside_the_thumbnail():
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     assert keys.scrub_key("1001", "abc.mp4") == "1001/abc.mp4.sprite.jpg"

@@ -3,7 +3,7 @@ copy that reports pending is polled until it settles (``BlobClient.copy``)."""
 
 from __future__ import annotations
 
-from foundry_api.blob.client import BlobClient
+from cvf_core.blob.client import BlobClient
 from foundry_api.config import BlobSettings
 
 
@@ -31,7 +31,7 @@ def _client(monkeypatch) -> BlobClient:
     client._settings = settings
     client._retry_max, client._retry_backoff = 1, 0.0
     # The poll loop sleeps 0.5 s between asks; the test must not wait that long.
-    monkeypatch.setattr("foundry_api.blob.client.time.sleep", lambda seconds: None)
+    monkeypatch.setattr("cvf_core.blob.client.time.sleep", lambda seconds: None)
     return client
 
 

@@ -173,7 +173,7 @@ def env(fake_container, monkeypatch):
     training_service = container.services["training"]
     upload_root = Path(container.settings.upload_dir)
 
-    from foundry_api import training_prep
+    from cvf_core.domain import training_prep
 
     calls: dict = {
         "real_materialize_training_images": training_prep.materialize_training_images,
@@ -213,8 +213,8 @@ def env(fake_container, monkeypatch):
 
 
 def _seed_job(container, upload_root: Path, job_id: str, video: Path):
-    from foundry_api.blob import keys
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.blob import keys
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     video_file = video.name
@@ -239,7 +239,7 @@ def _seed_job(container, upload_root: Path, job_id: str, video: Path):
 
 
 def _stage_training_input(container, run_id: str, destination: Path) -> Path:
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     prefix = keys.training_key(run_id, "input/")
     count = container.staging.stage_prefix(
@@ -449,7 +449,7 @@ def test_start_dispatches_and_completes(env, model_id, tmp_path):
     assert payload["source_video"]["key"].endswith("v.mp4")
     assert payload["source_video"]["etag"]
     # The API prepares and uploads nothing.
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     assert not container.blob_client.list_blobs(
         container.settings.blob.training_container, keys.training_key(run_id, "input/")
@@ -595,7 +595,7 @@ def test_download_training_model_serves_weights(env, tmp_path):
     client, container, runs = _seed(env, tmp_path)
     run_id = _start_run_and_wait_for_request(client, runs)
 
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     model_key = keys.training_key(run_id, "models/best.pt")
     container.blob_client.upload_bytes(b"FAKE_WEIGHTS", container.settings.blob.training_container, model_key)
@@ -680,7 +680,7 @@ def test_materialize_training_images_from_source_video(env, tmp_path, monkeypatc
 
 
 def test_ensure_train_val_split_adds_required_validation_split(env, tmp_path):
-    from foundry_api import training_prep
+    from cvf_core.domain import training_prep
 
     data_dir = tmp_path / "dataset"
     labels_dir = data_dir / "labels" / "train"
@@ -815,7 +815,7 @@ def test_noncontiguous_class_ids_are_remapped(env, tmp_path):
     """A dataset whose class ids skip 0 (e.g. {1,2,3}) must be remapped to
     contiguous 0..nc-1 in BOTH the copied labels and data.yaml, or the GPU
     worker rejects the dataset."""
-    from foundry_api import training_prep
+    from cvf_core.domain import training_prep
 
     _, _, training_service, upload_root, _ = env
     dataset_dir = upload_root / "tracking" / "job-remap"
@@ -876,8 +876,8 @@ def test_the_api_hands_the_video_and_dataset_to_the_worker_instead_of_preparing_
     worker downloads, prepares and trains."""
     import asyncio
 
-    from foundry_api import training_prep
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
+    from cvf_core.domain import training_prep
 
     client, calls, training_service, upload_root, runs = env
     container = client.app.state.container
@@ -914,7 +914,7 @@ def test_the_api_hands_the_video_and_dataset_to_the_worker_instead_of_preparing_
 
 def test_a_job_whose_source_video_is_gone_is_refused_up_front(env, tmp_path):
     client, container, runs = _seed(env, tmp_path)
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     container.blob_client.delete_prefix(container.settings.blob.video_container, keys.video_key("job-1", "v.mp4"))
     res = client.post("/training/start", json={"jobId": "job-1", "modelId": "yolov8n"})

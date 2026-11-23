@@ -12,7 +12,7 @@ from azure.core import MatchConditions
 from azure.core.exceptions import HttpResponseError, ResourceExistsError
 from azure.data.tables import TableClient, UpdateMode
 
-from foundry_api.dispatch.state_machine import TERMINAL, RunState
+from cvf_core.domain.state_machine import TERMINAL, RunState
 from foundry_api.storage.table_client import TABLE_JOB_RUNS, TableClientFactory, entity_etag
 
 # Every state that is not terminal (DRAFT and the COMPLETED/FAILED/CANCELLED

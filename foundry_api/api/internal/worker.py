@@ -15,11 +15,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 
+from cvf_core.domain.state_machine import RunState
+from cvf_core.settings.tunables import get_tunables
 from foundry_api.api.schemas import CamelModel, StrictRequest
-from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.dispatch.service import LeaseLost, RunConflict, RunNotFound, RunService
-from foundry_api.dispatch.state_machine import RunState
 from foundry_api.progress import overall_percent
 
 logger = logging.getLogger(__name__)

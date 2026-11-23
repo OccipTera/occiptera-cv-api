@@ -22,16 +22,16 @@ from typing import Any
 
 from azure.core.exceptions import HttpResponseError, ResourceExistsError
 
-from auth_core.pipeline import UserSuspendedError as _SharedUserSuspendedError
-from foundry_api.audit import audit
-from foundry_api.config.tunables import get_tunables
-from foundry_api.models import (
+from cvf_core.auth.pipeline import UserSuspendedError as _SharedUserSuspendedError
+from cvf_core.domain.models import (
     USER_STATUS_ACTIVE,
     USER_STATUS_SUSPENDED,
     ExternalIdentity,
     User,
     _now_iso,
 )
+from cvf_core.settings.tunables import get_tunables
+from foundry_api.audit import audit
 from foundry_api.storage import entities
 
 logger = logging.getLogger(__name__)
@@ -49,7 +49,7 @@ class UserNotFoundError(LookupError):
 class UserSuspendedError(_SharedUserSuspendedError):
     """The resolved user is suspended and may not access protected features.
 
-    Subclasses the shared ``auth_core`` exception so the shared auth
+    Subclasses the shared ``cvf_core.auth`` exception so the shared auth
     pipeline's 403 path (and the Log Gateway's) recognize it.
     """
 

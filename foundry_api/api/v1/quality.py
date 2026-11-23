@@ -14,13 +14,13 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import Field
 
+from cvf_core.domain.models import User
 from foundry_api.api.pagination import decode_cursor, encode_cursor
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user, get_quality_service
 from foundry_api.dispatch.runs import utcnow
 from foundry_api.errors import QUALITY_CHECK_FAILED
-from foundry_api.models import User
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/jobs/{job_id}", tags=["Quality"], dependencies=[Depends(require_job_access)])
@@ -109,7 +109,7 @@ async def start_quality_check(
 @router.get("/quality-checks/{check_id}", response_model=QualityCheckRun, response_model_exclude_none=True,
             operation_id="qualityChecks_get", summary="Follow a quality check")
 async def get_quality_check(job_id: str, check_id: str, request: Request, user: User = Depends(get_current_user)):
-    from foundry_api.dispatch.messages import JobKind
+    from cvf_core.queue.messages import JobKind
     from foundry_api.dispatch.service import RunNotFound
 
     runs = request.app.state.container.services.get("runs")

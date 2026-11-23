@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
+from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 FIXTURES = Path(__file__).resolve().parents[3] / "web" / "src" / "test" / "fixtures"

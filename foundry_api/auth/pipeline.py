@@ -1,6 +1,6 @@
 """Authentication pipeline (mediator) — foundry_api adapter.
 
-The pipeline implementation moved to :mod:`auth_core.pipeline` (plan
+The pipeline implementation moved to :mod:`cvf_core.auth.pipeline` (plan
 CENTRALIZED-LOGGING-PLAN.md — service split) so the Log Gateway runs the
 exact same identity resolution. This module adapts the shared primitives to
 the Tracking API's container:
@@ -12,10 +12,10 @@ the Tracking API's container:
 
 The user resolver is the container's ``UserService.resolve_or_create``; its
 ``UserSuspendedError`` subclasses the shared
-``auth_core.pipeline.UserSuspendedError`` so the 403 path works unchanged.
+``cvf_core.auth.pipeline.UserSuspendedError`` so the 403 path works unchanged.
 
 The WS log endpoints moved to the independent Log Gateway (which authenticates
-via ``auth_core.pipeline.authenticate_websocket`` directly), so this module no
+via ``cvf_core.auth.pipeline.authenticate_websocket`` directly), so this module no
 longer exposes a WebSocket resolver.
 """
 
@@ -28,17 +28,17 @@ from typing import Any
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
-from auth_core.claims import InsufficientScopeError
-from auth_core.pipeline import (
+from cvf_core.auth.claims import InsufficientScopeError
+from cvf_core.auth.pipeline import (
     UserSuspendedError,
 )
-from auth_core.pipeline import (
+from cvf_core.auth.pipeline import (
     resolve_headers_user as _shared_resolve_headers_user,
 )
+from cvf_core.domain.models import User
 from foundry_api.auth.service import (
     UserSuspendedError as _ServiceUserSuspendedError,  # noqa: F401  (re-export)
 )
-from foundry_api.models import User
 
 logger = logging.getLogger(__name__)
 

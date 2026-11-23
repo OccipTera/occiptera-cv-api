@@ -20,7 +20,7 @@ from typing import Any
 
 import yaml
 
-from foundry_api.training_prep import class_id_remap, dataset_class_names
+from cvf_core.domain.training_prep import class_id_remap, dataset_class_names
 
 SPLITS = ("train", "val")
 

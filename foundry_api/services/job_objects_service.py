@@ -14,9 +14,9 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Any, List
 
+from cvf_core.domain.models import BoundingBox, ObjectTrack, TrackingJobStatus
 from foundry_api.config.container import Container
 from foundry_api.draft_state import TrackState
-from foundry_api.models import BoundingBox, ObjectTrack, TrackingJobStatus
 from foundry_api.storage import entities
 
 

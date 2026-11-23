@@ -1,4 +1,4 @@
-from .models import (
+from cvf_core.domain.models import (
     BoundingBox,
     ObjectTrack,
     Reanchor,

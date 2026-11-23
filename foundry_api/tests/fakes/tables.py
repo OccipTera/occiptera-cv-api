@@ -431,8 +431,8 @@ def build_fake_container(settings, blob_client=None, staging=None) -> "Container
     exercise the blob-backed video flow pass a :class:`FakeBlobClient` so no
     Azurite is required.
     """
+    from cvf_core.queue.job_queue import InMemoryJobQueue
     from foundry_api.config.container import build_container
-    from foundry_api.dispatch.job_queue import InMemoryJobQueue
 
     container = build_container(
         settings,

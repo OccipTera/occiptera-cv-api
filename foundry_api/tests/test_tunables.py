@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from foundry_api.config.tunables import TUNABLES, load_tunables, render_reference
+from cvf_core.settings.tunables import TUNABLES, load_tunables, render_reference
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -50,14 +50,14 @@ def test_every_tunable_is_in_env_example():
 def test_generated_reference_is_up_to_date():
     doc = (REPO / "docs" / "configuration.md").read_text(encoding="utf-8")
     assert doc == render_reference(), (
-        "docs/configuration.md is stale — run: python -m foundry_api.config.tunables"
+        "docs/configuration.md is stale — run: python -m cvf_core.settings.tunables"
     )
 
 
 def test_the_split_uses_the_configured_fraction_and_seed(tmp_path, monkeypatch):
     """Plan 09: the train/validation split is a setting, not a number buried in the code."""
-    from foundry_api.config import tunables
-    from foundry_api.training_images import ensure_train_val_split
+    from cvf_core.domain.training_images import ensure_train_val_split
+    from cvf_core.settings import tunables
 
     def build(n):
         data = tmp_path / f"d{n}"

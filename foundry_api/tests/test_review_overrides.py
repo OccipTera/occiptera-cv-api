@@ -1,7 +1,7 @@
 """Tests for the in-app Review step.
 
 Covers:
-- the pure helpers in ``foundry_api.overrides`` (load/save box overrides, the
+- the pure helpers in ``cvf_core.domain.overrides`` (load/save box overrides, the
   mask-anchored ``apply_frame_overrides`` with its byte-identical guarantee);
 - the ``/review`` routes (box-override write + validation, hydration,
   review-complete step recording).
@@ -18,13 +18,13 @@ from PIL import Image
 # ---------------------------------------------------------------------------
 
 def test_load_box_overrides_missing_file_returns_empty(tmp_path):
-    from foundry_api.overrides import load_box_overrides
+    from cvf_core.domain.overrides import load_box_overrides
 
     assert load_box_overrides(tmp_path) == {}
 
 
 def test_load_box_overrides_malformed_returns_empty(tmp_path):
-    from foundry_api.overrides import load_box_overrides
+    from cvf_core.domain.overrides import load_box_overrides
 
     (tmp_path / "review").mkdir()
     (tmp_path / "review" / "box_overrides.json").write_text("{not json", encoding="utf-8")
@@ -32,7 +32,7 @@ def test_load_box_overrides_malformed_returns_empty(tmp_path):
 
 
 def test_load_box_overrides_non_dict_returns_empty(tmp_path):
-    from foundry_api.overrides import load_box_overrides
+    from cvf_core.domain.overrides import load_box_overrides
 
     (tmp_path / "review").mkdir()
     (tmp_path / "review" / "box_overrides.json").write_text("[1, 2]", encoding="utf-8")
@@ -40,7 +40,7 @@ def test_load_box_overrides_non_dict_returns_empty(tmp_path):
 
 
 def test_save_box_override_writes_and_round_trips(tmp_path):
-    from foundry_api.overrides import load_box_overrides, save_box_override
+    from cvf_core.domain.overrides import load_box_overrides, save_box_override
 
     save_box_override(tmp_path, 7, 1, [10.0, 20.0, 30.0, 40.0])
     data = load_box_overrides(tmp_path)
@@ -48,7 +48,7 @@ def test_save_box_override_writes_and_round_trips(tmp_path):
 
 
 def test_save_box_override_merges_frames_and_objects(tmp_path):
-    from foundry_api.overrides import load_box_overrides, save_box_override
+    from cvf_core.domain.overrides import load_box_overrides, save_box_override
 
     save_box_override(tmp_path, 1, 1, [0, 0, 5, 5])
     save_box_override(tmp_path, 1, 2, [6, 6, 7, 7])
@@ -61,7 +61,7 @@ def test_save_box_override_merges_frames_and_objects(tmp_path):
 
 
 def test_save_box_override_null_deletes_and_drops_empty_frame(tmp_path):
-    from foundry_api.overrides import load_box_overrides, save_box_override
+    from cvf_core.domain.overrides import load_box_overrides, save_box_override
 
     save_box_override(tmp_path, 3, 1, [0, 0, 5, 5])
     save_box_override(tmp_path, 3, 2, [1, 1, 2, 2])
@@ -76,7 +76,7 @@ def test_save_box_override_null_deletes_and_drops_empty_frame(tmp_path):
 def test_save_box_override_is_atomic(tmp_path, monkeypatch):
     """A crash mid-write must leave the previous file intact (no temp file
     left behind, no partial JSON)."""
-    from foundry_api.overrides import load_box_overrides, save_box_override
+    from cvf_core.domain.overrides import load_box_overrides, save_box_override
 
     save_box_override(tmp_path, 1, 1, [0, 0, 5, 5])
     before = load_box_overrides(tmp_path)
@@ -156,7 +156,7 @@ def dataset_dir(tmp_path):
 
 
 def test_apply_frame_overrides_empty_is_byte_identical(dataset_dir):
-    from foundry_api.overrides import apply_frame_overrides
+    from cvf_core.domain.overrides import apply_frame_overrides
 
     for frame in (0, 1):
         original = (dataset_dir / "labels" / f"{frame:06d}.txt").read_text(encoding="utf-8")
@@ -165,7 +165,7 @@ def test_apply_frame_overrides_empty_is_byte_identical(dataset_dir):
 
 
 def test_apply_frame_overrides_move(dataset_dir):
-    from foundry_api.overrides import apply_frame_overrides
+    from cvf_core.domain.overrides import apply_frame_overrides
 
     # Move obj1's box on frame 0.
     rebuilt = apply_frame_overrides(dataset_dir, 0, {"1": [50, 60, 30, 40]}, VIDEO_W, VIDEO_H)
@@ -176,7 +176,7 @@ def test_apply_frame_overrides_move(dataset_dir):
 
 
 def test_apply_frame_overrides_resize(dataset_dir):
-    from foundry_api.overrides import apply_frame_overrides
+    from cvf_core.domain.overrides import apply_frame_overrides
 
     # Resize obj1 on frame 1 (same origin, bigger box).
     rebuilt = apply_frame_overrides(dataset_dir, 1, {"1": [10, 20, 60, 80]}, VIDEO_W, VIDEO_H)
@@ -184,7 +184,7 @@ def test_apply_frame_overrides_resize(dataset_dir):
 
 
 def test_apply_frame_overrides_delete(dataset_dir):
-    from foundry_api.overrides import apply_frame_overrides
+    from cvf_core.domain.overrides import apply_frame_overrides
 
     # Delete obj2 on frame 0: its line disappears, obj1's remains.
     rebuilt = apply_frame_overrides(dataset_dir, 0, {"2": None}, VIDEO_W, VIDEO_H)
@@ -198,7 +198,7 @@ def test_apply_frame_overrides_delete(dataset_dir):
 
 
 def test_apply_frame_overrides_missing_label_returns_empty(dataset_dir):
-    from foundry_api.overrides import apply_frame_overrides
+    from cvf_core.domain.overrides import apply_frame_overrides
 
     assert apply_frame_overrides(dataset_dir, 99, {}, VIDEO_W, VIDEO_H) == ""
 
@@ -206,7 +206,7 @@ def test_apply_frame_overrides_missing_label_returns_empty(dataset_dir):
 def test_apply_frame_overrides_preserves_trailing_newline(tmp_path):
     """Quality-check rebuilds end with a trailing newline; the helper must
     preserve the file's exact line endings."""
-    from foundry_api.overrides import apply_frame_overrides
+    from cvf_core.domain.overrides import apply_frame_overrides
 
     root = tmp_path / "ds2"
     (root / "masks").mkdir(parents=True)
@@ -239,7 +239,7 @@ def review_client(dataset_dir, fake_container, tmp_path):
         fake_container.settings.blob.dataset_container, "job-a/", source_dir
     )
 
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     job = TrackingJob(

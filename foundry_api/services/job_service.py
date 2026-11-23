@@ -16,13 +16,13 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
-from foundry_api.blob import keys as blob_keys
-from foundry_api.config.container import Container
-from foundry_api.models import (
+from cvf_core.blob import keys as blob_keys
+from cvf_core.domain.models import (
     ObjectTrack,
     TrackingJob,
     TrackingJobStatus,
 )
+from foundry_api.config.container import Container
 from foundry_api.naming import clean_name, name_from_file
 from foundry_api.storage import entities
 

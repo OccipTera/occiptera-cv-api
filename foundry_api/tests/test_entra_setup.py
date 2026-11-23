@@ -46,7 +46,7 @@ def test_the_api_app_issues_v2_tokens_and_exposes_the_scope_and_the_worker_role(
 
 
 def test_the_scope_and_role_names_are_the_ones_the_api_checks():
-    from auth_core import claims
+    from cvf_core.auth import claims
 
     assert entra.SCOPE_NAME == "access_as_user"  # AUTH_REQUIRED_SCOPE's default
     assert entra.ROLE_NAME == claims.WORKER_ROLE

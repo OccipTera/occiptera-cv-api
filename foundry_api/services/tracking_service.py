@@ -22,20 +22,20 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from cvf_core.blob import keys as blob_keys
+from cvf_core.blob.client import BlobStorageError
+from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
+from cvf_core.domain.state_machine import TERMINAL, RunState
+from cvf_core.queue.messages import JobKind
+from cvf_core.settings.tunables import get_tunables
 from foundry_api import corrections
 from foundry_api.activity import publish_run_end
 from foundry_api.background import spawn
-from foundry_api.blob import keys as blob_keys
-from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.container import Container
-from foundry_api.config.tunables import get_tunables
-from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord
-from foundry_api.dispatch.state_machine import TERMINAL, RunState
 from foundry_api.draft_files import remove_object_masks
 from foundry_api.draft_state import TrackState, parse_state
 from foundry_api.errors import QUALITY_CHECK_FAILED, REANCHOR_FAILED, TRACKING_FAILED
-from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.progress import overall_percent
 from foundry_api.services.training_service import TRAINING_TERMINAL_STATUSES
 
@@ -869,8 +869,8 @@ class TrackingService:
         runs = self._c.services.get("runs")
         if runs is None:
             return None
+        from cvf_core.domain.state_machine import RunState
         from foundry_api.dispatch.service import RunNotFound
-        from foundry_api.dispatch.state_machine import RunState
 
         try:
             run = await runs.get(queued.group(2), queued.group(1))

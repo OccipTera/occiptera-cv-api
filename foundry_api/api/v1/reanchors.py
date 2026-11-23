@@ -13,11 +13,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
 
+from cvf_core.domain.models import User
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user, get_tracking_service
 from foundry_api.dispatch.service import RunConflict, RunLimitReached
-from foundry_api.models import User
 from foundry_api.services.tracking_service import ReanchorRefused
 
 MAX_ITEMS = 50

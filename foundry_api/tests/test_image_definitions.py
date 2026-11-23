@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from foundry_api.catalog import load_catalog, parse_catalog
+from cvf_core.domain.catalog import load_catalog, parse_catalog
 
 BACKEND = Path(__file__).resolve().parents[2]
 

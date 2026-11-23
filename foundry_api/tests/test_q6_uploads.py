@@ -8,9 +8,9 @@ wrong-state refusals (renewing or completing a cancelled upload).
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.dispatch.job_queue import InMemoryJobQueue
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
+from cvf_core.queue.job_queue import InMemoryJobQueue
 from foundry_api.dispatch.service import RunService
-from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 PROBLEM = "application/problem+json"

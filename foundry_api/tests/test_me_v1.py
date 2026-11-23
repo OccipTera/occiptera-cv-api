@@ -5,8 +5,8 @@ import dataclasses
 import pytest
 from fastapi.testclient import TestClient
 
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from foundry_api.config import AuthSettings
-from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 

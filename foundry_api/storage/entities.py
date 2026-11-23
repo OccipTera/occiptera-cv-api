@@ -18,8 +18,8 @@ import hashlib
 import json
 from typing import Any
 
-from foundry_api.blob import keys as blob_keys
-from foundry_api.models import (
+from cvf_core.blob import keys as blob_keys
+from cvf_core.domain.models import (
     BoundingBox,
     ExternalIdentity,
     ObjectTrack,

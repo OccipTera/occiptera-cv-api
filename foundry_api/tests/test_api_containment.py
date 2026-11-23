@@ -39,6 +39,8 @@ def test_the_app_starts_without_opencv_installed():
     import os
 
     env = {**os.environ, **env}
+    # cvf_core is a sibling package in the monorepo; once it is installed from its own repository this goes away.
+    env["PYTHONPATH"] = os.pathsep.join([str(API_ROOT.parent / "packages" / "cvf_core"), env.get("PYTHONPATH", "")])
     result = subprocess.run([sys.executable, "-c", code], cwd=API_ROOT.parent, env=env,
                             capture_output=True, text=True, timeout=120)
     assert result.returncode == 0 and "ok" in result.stdout, result.stderr[-2000:]

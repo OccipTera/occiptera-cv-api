@@ -13,12 +13,12 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import Field
 
+from cvf_core.blob.client import BlobStorageError
+from cvf_core.domain.models import User
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
-from foundry_api.blob.client import BlobStorageError
 from foundry_api.dependencies import get_current_user, get_dataset_service, get_review_service
 from foundry_api.errors import STORAGE_UNAVAILABLE
-from foundry_api.models import User
 
 router = APIRouter(prefix="/api/v1/jobs/{job_id}/review", tags=["Review"], dependencies=[Depends(require_job_access)])
 

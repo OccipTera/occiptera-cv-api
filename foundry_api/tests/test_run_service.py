@@ -5,11 +5,11 @@ from datetime import timedelta
 
 import pytest
 
-from foundry_api.dispatch.job_queue import InMemoryJobQueue
-from foundry_api.dispatch.messages import JobKind
+from cvf_core.domain.state_machine import RunState
+from cvf_core.queue.job_queue import InMemoryJobQueue
+from cvf_core.queue.messages import JobKind
 from foundry_api.dispatch.runs import utcnow
 from foundry_api.dispatch.service import LeaseLost, RunConflict, RunService
-from foundry_api.dispatch.state_machine import RunState
 from foundry_api.tests.fakes.blob import FakeBlobClient
 from foundry_api.tests.fakes.tables import FakeRunRepository
 
@@ -169,7 +169,7 @@ def test_conditional_write_loses_when_the_row_changed_underneath(env):
 
 
 def test_a_user_at_their_active_run_limit_cannot_start_another(env, monkeypatch):
-    from foundry_api.config import tunables
+    from cvf_core.settings import tunables
     from foundry_api.dispatch.service import RunLimitReached
 
     service, *_ = env

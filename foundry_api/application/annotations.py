@@ -11,8 +11,8 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
+from cvf_core.domain.models import ObjectTrack
 from foundry_api.draft_state import ObjectBusy, TrackState, check_can_delete, next_state_on_edit, parse_state
-from foundry_api.models import ObjectTrack
 from foundry_api.services.job_classes_service import ClassInUseError
 
 

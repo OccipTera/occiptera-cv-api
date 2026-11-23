@@ -2,7 +2,7 @@
 
 Box overrides are dataset-dir artifacts (``review/box_overrides.json``) applied
 at training time — they stay on disk (plan §2.8), accessed through the
-``foundry_api.overrides`` helpers. The review *state* (completed / framesReviewed)
+``cvf_core.domain.overrides`` helpers. The review *state* (completed / framesReviewed)
 lives in the ``jobreview`` table (one row per job), replacing the
 ``job.review`` field on the job row.
 """
@@ -19,10 +19,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from foundry_api.blob import keys
-from foundry_api.config.container import Container
-from foundry_api.config.tunables import get_tunables
-from foundry_api.overrides import (
+from cvf_core.blob import keys
+from cvf_core.domain.overrides import (
     OVERRIDES_FILENAME,
     frame_boxes,
     load_box_overrides,
@@ -30,8 +28,10 @@ from foundry_api.overrides import (
     save_box_override,
     save_box_overrides_bulk,
 )
-from foundry_api.review_index import INDEX_KEY
-from foundry_api.review_index import VERSION as INDEX_VERSION
+from cvf_core.domain.review_index import INDEX_KEY
+from cvf_core.domain.review_index import VERSION as INDEX_VERSION
+from cvf_core.settings.tunables import get_tunables
+from foundry_api.config.container import Container
 
 OVERRIDES_KEY = f"review/{OVERRIDES_FILENAME}"
 

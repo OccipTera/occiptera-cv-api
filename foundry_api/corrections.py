@@ -12,9 +12,9 @@ from __future__ import annotations
 import json
 from typing import Any, Iterable
 
-from foundry_api.blob import keys
+from cvf_core.blob import keys
+from cvf_core.domain.exclusions import Exclusions, parse_exclusions
 from foundry_api.draft_state import drop_object_corrections
-from foundry_api.exclusions import Exclusions, parse_exclusions
 
 OVERRIDES_KEY = "review/box_overrides.json"
 EXCLUSIONS_KEY = "review/exclusions.json"

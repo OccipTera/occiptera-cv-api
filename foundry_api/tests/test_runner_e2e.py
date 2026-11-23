@@ -12,10 +12,10 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.dispatch.job_queue import InMemoryJobQueue
-from foundry_api.dispatch.messages import JobKind
+from cvf_core.domain.state_machine import RunState
+from cvf_core.queue.job_queue import InMemoryJobQueue
+from cvf_core.queue.messages import JobKind
 from foundry_api.dispatch.service import RunService
-from foundry_api.dispatch.state_machine import RunState
 from workers.runner import HttpWorkerApi, NonRetryable, Runner, RunnerConfig
 
 SECRET = "s" * 40

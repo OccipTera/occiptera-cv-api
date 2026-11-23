@@ -11,9 +11,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from foundry_api.blob import keys
+from cvf_core.blob import keys
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from foundry_api.draft_state import TrackState
-from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 JOB = "job-pub"
@@ -40,7 +40,7 @@ def env(fake_container):
     )
     c.job_repo.upsert(entities.job_to_entity(job))
     c.class_repo.upsert(entities.class_to_entity(JOB, {"id": "0", "name": "car", "color": "#111111"}))
-    from foundry_api.models import ObjectTrack
+    from cvf_core.domain.models import ObjectTrack
 
     obj = ObjectTrack.from_dict({
         "object_id": 1, "class_id": 0, "class_name": "car", "start_frame": 0,
@@ -353,8 +353,8 @@ def test_a_finished_export_answers_with_a_short_link_as_json_when_asked(env):
     client, container = env
     import asyncio
 
+    from cvf_core.domain.state_machine import RunState
     from foundry_api import exports
-    from foundry_api.dispatch.state_machine import RunState
 
     version = _ready_version(client)
     body = client.post(f"/api/v1/jobs/{JOB}/versions/{version['versionId']}/exports", json={"format": "yolo"}).json()

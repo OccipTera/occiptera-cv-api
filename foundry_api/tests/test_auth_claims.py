@@ -316,7 +316,7 @@ def test_bearer_token_exp_seconds_none_on_malformed_or_missing():
 # --- plan 08: access tokens, id-token policy, JWKS refetch limits ------------
 
 def _config(**kw):
-    from auth_core.claims import AuthConfig
+    from cvf_core.auth.claims import AuthConfig
 
     base = dict(mode="oidc", issuers=(ISSUER,), client_id=CLIENT_ID, api_audience="api://cvf-api")
     base.update(kw)
@@ -330,7 +330,7 @@ def test_access_token_with_scope_is_accepted(rsa_keypair):
 
 
 def test_access_token_without_required_scope_is_forbidden(rsa_keypair):
-    from auth_core.claims import InsufficientScopeError
+    from cvf_core.auth.claims import InsufficientScopeError
 
     token = _make_token(rsa_keypair, aud="api://cvf-api", scp="something_else")
     with pytest.raises(InsufficientScopeError):
@@ -365,7 +365,7 @@ def test_unknown_kid_causes_at_most_one_jwks_fetch(rsa_keypair, monkeypatch):
         calls["n"] += 1
         return dict(claims_module._JWKS_CACHE._keys[issuer])
 
-    import auth_core.claims as core
+    import cvf_core.auth.claims as core
 
     monkeypatch.setattr(core, "_fetch_jwks", fake_fetch)
 

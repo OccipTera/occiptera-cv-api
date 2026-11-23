@@ -9,7 +9,7 @@ on update and delete.
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.models import TrackingJob, TrackingJobStatus
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 PROBLEM = "application/problem+json"

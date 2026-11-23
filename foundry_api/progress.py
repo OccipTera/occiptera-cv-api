@@ -25,7 +25,7 @@ A run that has not started (DRAFT/QUEUED/RETRYING) is 0; a finished run is
 
 from __future__ import annotations
 
-from foundry_api.dispatch.state_machine import RunState
+from cvf_core.domain.state_machine import RunState
 
 # Overall bands, one per stage. Ordered so the bar is monotonic.
 _PREPARING = (0.0, 5.0)

@@ -14,8 +14,8 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from foundry_api.blob import keys
-from foundry_api.models import TrackingJob, TrackingJobStatus
+from cvf_core.blob import keys
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 FOREIGN_JOB = "job-victim"
@@ -339,9 +339,9 @@ def test_deleting_a_running_job_cancels_its_run(fake_container):
     """A deleted job must not keep a GPU: its active run is asked to stop."""
     import asyncio
 
-    from foundry_api.dispatch.messages import JobKind
-    from foundry_api.dispatch.state_machine import RunState
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.state_machine import RunState
+    from cvf_core.queue.messages import JobKind
     from foundry_api.storage import entities
 
     c = fake_container
@@ -363,7 +363,7 @@ def test_sas_has_start_time_and_https_only_on_tls_stores():
     """S10 (partial): SAS tokens carry a start time; https-only when the store is https."""
     from urllib.parse import parse_qs
 
-    from foundry_api.blob.client import BlobClient
+    from cvf_core.blob.client import BlobClient
 
     def make(url):
         client = BlobClient.__new__(BlobClient)

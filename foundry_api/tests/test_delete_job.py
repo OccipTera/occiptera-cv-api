@@ -13,8 +13,8 @@ from fastapi.testclient import TestClient
 
 def _seed_job(container, upload_root, job_id="1001", **kwargs):
     """Seed a job row + a video blob + on-disk dataset for a delete test."""
-    from foundry_api.blob import keys
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.blob import keys
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     video_file = f"{job_id}.mp4"
@@ -69,7 +69,7 @@ def test_delete_job_removes_record_video_and_dataset(env):
     assert container.job_repo.get("1001") is None
 
     # Video blob was removed (the whole job video folder is deleted).
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     assert container.blob_client.get_size(
         container.settings.blob.video_container, keys.video_key("1001", video_name)
@@ -88,8 +88,8 @@ def test_delete_job_removes_active_and_removed_videos(env):
     ``videos/{job_id}/`` prefix), not just the active one.
     """
     client, container, upload_root = env
-    from foundry_api.blob import keys
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.blob import keys
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     job_id = "1002"
@@ -136,12 +136,12 @@ def test_delete_missing_job_raises_404(env):
 def test_delete_job_cascades_object_class_and_steps_rows(env):
     """Deleting a job removes its JobObjects / JobClasses / JobSteps rows."""
     client, container, _ = env
-    from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     job_id = "1003"
     video_file = f"{job_id}.mp4"
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     container.blob_client.upload_bytes(
         b"fake-video-bytes",
@@ -198,7 +198,7 @@ def test_delete_job_cascades_object_class_and_steps_rows(env):
 # ---------------------------------------------------------------------------
 
 def test_normalize_video_id_maps_http_url_to_basename(env):
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     assert keys.normalize_video_id("http://localhost:8000/uploads/1001.mp4") == "1001.mp4"
     # https and a nested path both reduce to the basename.
@@ -206,7 +206,7 @@ def test_normalize_video_id_maps_http_url_to_basename(env):
 
 
 def test_normalize_video_id_handles_local_paths(env):
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     # Local filesystem paths (the legacy stored form) reduce to the basename.
     assert keys.normalize_video_id("/opt/uploads/1001.mp4") == "1001.mp4"
@@ -216,7 +216,7 @@ def test_normalize_video_id_handles_local_paths(env):
 
 
 def test_video_key_layout(env):
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
 
     # Keys are container-relative (the container name is not part of the key).
     # Job-anchored: {job_id}/{video_file} inside the videos container.

@@ -9,8 +9,8 @@ import time
 
 import pytest
 
+from cvf_core.settings import tunables
 from foundry_api.auth.service import USER_ID_BASE
-from foundry_api.config import tunables
 from foundry_api.services import version_service as vs
 from foundry_api.tests.test_versions_api import JOB, _hold_build, _publish, _wait_ready, env  # noqa: F401
 
@@ -151,7 +151,7 @@ def test_a_failing_build_ends_failed_and_the_next_queued_publish_still_runs(env,
 
 
 def test_another_users_publishes_are_not_in_this_users_activity(env):
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     client, container = env
@@ -194,7 +194,7 @@ def test_a_ready_version_records_the_draft_fingerprint_it_was_built_from(env):
 
 def test_one_worker_builds_the_same_files_as_the_default(env):
     """The build is storage-bound, not CPU-bound: fewer workers change the speed, not the output."""
-    from foundry_api.blob import keys
+    from cvf_core.blob import keys
     from foundry_api.version_build import build_version
 
     client, container = env

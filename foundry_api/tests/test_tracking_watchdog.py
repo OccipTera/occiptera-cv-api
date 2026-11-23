@@ -41,7 +41,7 @@ def test_tracking_routes_publish_live_speed_and_eta():
     frames_per_second and eta_seconds, and the event sink forwards them to the
     live stream as framesPerSecond / etaSeconds.
     """
-    from common_logging.worker_log import WorkerEventMapper
+    from cvf_core.logging.worker_log import WorkerEventMapper
     from workers.events import legacy_sink
 
     mapper = WorkerEventMapper()
@@ -66,7 +66,7 @@ def test_tracking_job_model_carries_transient_fps():
     be persisted — to_dict/from_dict must not reference it, so a restart
     never restores a stale rate.
     """
-    models_file = API_DIR / "models.py"
+    models_file = API_DIR.parents[0] / "packages" / "cvf_core" / "cvf_core" / "domain" / "models.py"
     source = models_file.read_text(encoding="utf-8")
     assert "frames_per_second" in source, (
         "models.py TrackingJob must declare a frames_per_second field"

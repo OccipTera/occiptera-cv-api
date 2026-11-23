@@ -7,7 +7,7 @@ cap, the oldest) so the size stays bounded and a recent entry survives.
 
 import time
 
-from auth_core.models import User
+from cvf_core.auth.models import User
 from foundry_api.auth.service import USER_CACHE_MAX_ENTRIES
 
 

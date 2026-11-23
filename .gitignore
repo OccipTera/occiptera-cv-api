@@ -23,3 +23,4 @@ venv/
 
 # Ignore local environment files
 .env 
+*.egg-info/

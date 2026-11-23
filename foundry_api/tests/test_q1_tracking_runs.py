@@ -9,11 +9,11 @@ import asyncio
 
 import pytest
 
+from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
+from cvf_core.queue.messages import JobKind
 from foundry_api.application.tracking_runs import StartRefused, start_tracking_run
-from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.dispatch.service import RunLimitReached
-from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
 
 JOB = "1001"
 USER = 7

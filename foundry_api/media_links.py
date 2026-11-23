@@ -11,8 +11,8 @@ import asyncio
 import logging
 from typing import Iterable
 
-from foundry_api.blob import keys as blob_keys
-from foundry_api.blob.client import BlobStorageError
+from cvf_core.blob import keys as blob_keys
+from cvf_core.blob.client import BlobStorageError
 
 logger = logging.getLogger(__name__)
 

@@ -13,9 +13,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from foundry_api.dispatch.messages import JobKind
+from cvf_core.domain.state_machine import TERMINAL, RunState
+from cvf_core.queue.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord
-from foundry_api.dispatch.state_machine import TERMINAL, RunState
 from foundry_api.progress import overall_percent
 
 KIND_NAMES: dict[JobKind, str] = {

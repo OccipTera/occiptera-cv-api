@@ -27,9 +27,9 @@ import json
 import sys
 from typing import Any
 
-from foundry_api.blob import keys
+from cvf_core.blob import keys
+from cvf_core.domain.models import TrackingJobStatus
 from foundry_api.draft_state import TrackState
-from foundry_api.models import TrackingJobStatus
 
 
 async def _dataset_exists(container, job_id: str) -> bool:

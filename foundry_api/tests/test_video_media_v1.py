@@ -11,9 +11,9 @@ import asyncio
 import pytest
 from fastapi.testclient import TestClient
 
+from cvf_core.blob import keys
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from foundry_api.auth.service import USER_ID_BASE
-from foundry_api.blob import keys
-from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 VIDEO = b"0123456789" * 100  # 1000 bytes
@@ -190,8 +190,8 @@ def test_the_scrub_route_serves_the_sprite_to_the_owner_only(client):
 
 
 def test_the_block_route_caps_the_block_size(client, monkeypatch):
-    from foundry_api.config import tunables
-    from foundry_api.dispatch.job_queue import InMemoryJobQueue
+    from cvf_core.queue.job_queue import InMemoryJobQueue
+    from cvf_core.settings import tunables
     from foundry_api.dispatch.service import RunService
 
     test_client, container = client

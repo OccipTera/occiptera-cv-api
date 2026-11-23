@@ -13,35 +13,40 @@ import ast
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[2]
-PRODUCTION_ROOTS = ("foundry_api", "workers", "auth_core", "common_logging")
+# (folder under backend/, dotted package name it is imported as)
+PRODUCTION_ROOTS = (
+    ("foundry_api", "foundry_api"),
+    ("workers", "workers"),
+    ("packages/cvf_core/cvf_core", "cvf_core"),
+)
 
 # (who, may not import). Prefixes of dotted module names.
 FORBIDDEN = [
     # Nothing in production depends on tests.
-    (("foundry_api", "workers", "auth_core", "common_logging"), ("foundry_api.tests", "tests")),
+    (("foundry_api", "workers", "cvf_core"), ("foundry_api.tests", "tests")),
     # Lower layers never reach up into the web layer or the app entry point.
-    (("foundry_api.storage", "foundry_api.blob", "foundry_api.cache", "foundry_api.dispatch",
+    (("foundry_api.storage", "cvf_core.blob", "foundry_api.cache", "foundry_api.dispatch",
       "foundry_api.realtime", "foundry_api.services"),
      ("foundry_api.routes", "foundry_api.api", "foundry_api.main")),
     # Storage, blob and queue plumbing know nothing about application services.
-    (("foundry_api.storage", "foundry_api.blob", "foundry_api.cache"), ("foundry_api.services",)),
+    (("foundry_api.storage", "cvf_core.blob", "foundry_api.cache"), ("foundry_api.services",)),
     # Workers are separate programs: they use shared libraries, never the API's web layer or services.
     (("workers",), ("foundry_api.routes", "foundry_api.api", "foundry_api.main", "foundry_api.services")),
     # The application layer (commands) knows nothing about HTTP.
     (("foundry_api.application",), ("foundry_api.api", "foundry_api.routes", "foundry_api.main", "fastapi", "starlette")),
-    # The shared auth and logging libraries stand alone.
-    (("auth_core", "common_logging"), ("foundry_api", "workers")),
+    # The shared core package stands alone: it never imports the API or a worker.
+    (("cvf_core",), ("foundry_api", "workers")),
 ]
 
 # (importing module, imported prefix): temporary, each with a reason.
 ALLOWED_EXCEPTIONS: set[tuple[str, str]] = set()
 
 
-def _module_name(path: Path) -> str:
-    parts = list(path.relative_to(BACKEND).with_suffix("").parts)
-    if parts[-1] == "__init__":
+def _module_name(path: Path, folder: str, package: str) -> str:
+    parts = list(path.relative_to(BACKEND / folder).with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
         parts.pop()
-    return ".".join(parts)
+    return ".".join([package, *parts])
 
 
 def _imports(path: Path, module: str) -> set[str]:
@@ -67,11 +72,11 @@ def _under(name: str, prefixes: tuple[str, ...]) -> bool:
 
 
 def _production_modules():
-    for root in PRODUCTION_ROOTS:
-        for path in (BACKEND / root).rglob("*.py"):
+    for folder, package in PRODUCTION_ROOTS:
+        for path in (BACKEND / folder).rglob("*.py"):
             if "tests" in path.parts or "__pycache__" in path.parts:
                 continue
-            yield path, _module_name(path)
+            yield path, _module_name(path, folder, package)
 
 
 def test_no_module_crosses_a_forbidden_boundary():
@@ -89,7 +94,7 @@ def test_no_module_crosses_a_forbidden_boundary():
 
 def test_the_rules_apply_to_real_modules():
     modules = {m for _, m in _production_modules()}
-    assert "foundry_api.blob.client" in modules and "workers.runner" in modules
+    assert "cvf_core.blob.client" in modules and "workers.runner" in modules
     # A rule that matches nothing would pass vacuously.
     for who, _ in FORBIDDEN:
         assert any(_under(m, who) for m in modules), f"no module matches {who}"

@@ -43,7 +43,7 @@ def env(fake_container):
 
 def _seed_job(container, job_id, **kwargs):
     """Seed a job row directly into the fake job repository (sync, no loop)."""
-    from foundry_api.models import TrackingJob, TrackingJobStatus
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from foundry_api.storage import entities
 
     defaults = dict(
@@ -62,7 +62,7 @@ def _seed_job(container, job_id, **kwargs):
 
 
 def _seed_object(container, job_id, obj_dict):
-    from foundry_api.models import ObjectTrack
+    from cvf_core.domain.models import ObjectTrack
     from foundry_api.storage import entities
 
     obj = ObjectTrack.from_dict(obj_dict)
@@ -147,7 +147,7 @@ def test_sync_unknown_job_404(env):
 
 def test_worker_objects_payload_normalizes_reanchor_boxes():
     """R3: inverted reanchor boxes must be min/max-normalized like the initial box."""
-    from foundry_api.models import BoundingBox, ObjectTrack, Reanchor
+    from cvf_core.domain.models import BoundingBox, ObjectTrack, Reanchor
     from foundry_api.services.tracking_service import _worker_objects_payload
 
     obj = ObjectTrack(
@@ -167,7 +167,7 @@ def test_worker_objects_payload_normalizes_reanchor_boxes():
 
 def test_worker_objects_payload_includes_reanchors():
     """R1: objects.json (via _worker_objects_payload) carries reanchor provenance."""
-    from foundry_api.models import BoundingBox, ObjectTrack, Reanchor
+    from cvf_core.domain.models import BoundingBox, ObjectTrack, Reanchor
     from foundry_api.services.tracking_service import _worker_objects_payload
 
     obj = ObjectTrack(

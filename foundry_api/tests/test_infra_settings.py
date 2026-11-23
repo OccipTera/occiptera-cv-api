@@ -66,12 +66,12 @@ def _job_modules() -> dict[str, list[str]]:
 
 
 def test_all_three_workers_have_a_job_on_the_queues_the_dispatcher_uses():
-    from foundry_api.dispatch.messages import QUEUE_FOR_KIND
+    from cvf_core.queue.messages import QUEUE_FOR_KIND
 
     def queues_of(*kinds):
         return {QUEUE_FOR_KIND[kind] for kind in kinds}
 
-    from foundry_api.dispatch.messages import JobKind
+    from cvf_core.queue.messages import JobKind
 
     jobs = _job_modules()
     assert set(jobs) == {"mediaJob", "trackingJob", "trainingJob"}

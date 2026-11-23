@@ -14,15 +14,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from cvf_core.domain.models import User
+from cvf_core.domain.state_machine import TERMINAL
+from cvf_core.queue.messages import JobKind
 from foundry_api.activity import KIND_NAMES, run_view
 from foundry_api.api.schemas import CamelModel
 from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user
-from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord, utcnow
 from foundry_api.dispatch.service import RunService
-from foundry_api.dispatch.state_machine import TERMINAL
-from foundry_api.models import User
 from foundry_api.progress import eta_seconds
 
 router = APIRouter(prefix="/api/v1/jobs/{job_id}/runs", tags=["Job runs"],

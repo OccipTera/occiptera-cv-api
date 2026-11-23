@@ -3,7 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.models import ObjectTrack, TrackingJob, TrackingJobStatus
+from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
 VALID_OBJECT = {
@@ -152,10 +152,10 @@ def test_the_card_live_percent_comes_from_the_run_record(env):
     """Q27: the card's live bar is the run's overall weighted percent, not the
     worker's stage-local number. A tracking run at stage-local 50% (band 5-90)
     is 47.5% overall, whatever the job row's own progress says."""
+    from cvf_core.domain.state_machine import RunState
+    from cvf_core.queue.messages import JobKind
     from foundry_api.auth.service import USER_ID_BASE
-    from foundry_api.dispatch.messages import JobKind
     from foundry_api.dispatch.runs import RunRecord
-    from foundry_api.dispatch.state_machine import RunState
 
     client, container = env
     seed(container, "job-live", status=TrackingJobStatus.TRACKING, progress=50.0)

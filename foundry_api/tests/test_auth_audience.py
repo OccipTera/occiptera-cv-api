@@ -13,7 +13,7 @@ import jwt as pyjwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from auth_core import claims as claims_module
+from cvf_core.auth import claims as claims_module
 from foundry_api.auth.claims import IdentityValidationError, validate_bearer
 from foundry_api.config import AuthSettings
 

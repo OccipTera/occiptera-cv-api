@@ -13,11 +13,11 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import Field, field_validator
 
+from cvf_core.domain.models import User
 from foundry_api.activity import run_view
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user, get_job_service
-from foundry_api.models import User
 
 router = APIRouter(prefix="/api/v1", tags=["Me"])
 

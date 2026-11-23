@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import threading
 
-from foundry_api.dispatch.messages import JobKind
+from cvf_core.queue.messages import JobKind
 from foundry_api.dispatch.service import RunConflict, RunNotFound
 
 

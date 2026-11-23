@@ -10,11 +10,11 @@ from typing import Any
 
 from PIL import Image
 
-from foundry_api.blob import keys
-from foundry_api.blob.client import BlobStorageError
+from cvf_core.blob import keys
+from cvf_core.blob.client import BlobStorageError
+from cvf_core.domain.models import TrackingJobStatus
+from cvf_core.settings.tunables import get_tunables
 from foundry_api.config.container import Container
-from foundry_api.config.tunables import get_tunables
-from foundry_api.models import TrackingJobStatus
 
 logger = logging.getLogger(__name__)
 

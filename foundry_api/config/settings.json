@@ -1,23 +1,4 @@
 {
-  "storage": {
-    "accountUrl": "http://127.0.0.1:10002/devstoreaccount1",
-    "accountKeyEnv": "AZURE_STORAGE_CONNECTION_STRING",
-    "retryMaxAttempts": 3,
-    "retryBackoffSeconds": 0.5
-  },
-  "blob": {
-    "accountUrl": "http://127.0.0.1:10000/devstoreaccount1",
-    "accountKeyEnv": "AZURE_BLOB_CONNECTION_STRING",
-    "videoContainer": "source-videos",
-    "datasetContainer": "tracking-datasets",
-    "trainingContainer": "training-artifacts",
-    "datasetVersionContainer": "dataset-versions",
-    "logsContainer": "job-logs",
-    "signedUrlTtlSeconds": 900,
-    "stagingMaxAgeHours": 24,
-    "retryMaxAttempts": 3,
-    "retryBackoffSeconds": 0.5
-  },
   "cache": {
     "enabled": false,
     "host": "127.0.0.1",

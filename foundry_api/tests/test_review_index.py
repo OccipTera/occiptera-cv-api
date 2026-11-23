@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from foundry_api.blob import keys
-from foundry_api.review_index import INDEX_KEY, build_review_index, write_review_index
+from cvf_core.blob import keys
+from cvf_core.domain.review_index import INDEX_KEY, build_review_index, write_review_index
 from foundry_api.tests.test_training_routes import _make_dataset
 
 JOB = "job-r"
@@ -113,7 +113,7 @@ def test_updating_the_index_for_a_range_leaves_other_frames_alone(fake_container
     import numpy as np
     from PIL import Image
 
-    from foundry_api.review_index import update_review_index
+    from cvf_core.domain.review_index import update_review_index
 
     c = fake_container
     dataset_dir = _make_dataset(c, Path(c.settings.upload_dir), JOB)

@@ -7,10 +7,10 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from foundry_api.dispatch.job_queue import InMemoryJobQueue
-from foundry_api.dispatch.messages import JobKind
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
+from cvf_core.queue.job_queue import InMemoryJobQueue
+from cvf_core.queue.messages import JobKind
 from foundry_api.dispatch.service import RunService
-from foundry_api.models import TrackingJob, TrackingJobStatus
 from foundry_api.realtime.hub import RealtimeHub
 from foundry_api.realtime.publisher import EventPublisher
 from foundry_api.realtime.streams import InMemoryStreams
@@ -108,10 +108,10 @@ def test_sse_resumes_after_last_event_id_with_only_missed_events(env):
     """Call the endpoint directly: TestClient cannot read an endless stream."""
     from starlette.requests import Request
 
+    from cvf_core.domain.models import User
     from foundry_api.api.v1.realtime import job_events
     from foundry_api.auth.service import USER_ID_BASE
     from foundry_api.main import app
-    from foundry_api.models import User
 
     client, container = env
     ids = [publish(container, f"m{i}") for i in range(6)]

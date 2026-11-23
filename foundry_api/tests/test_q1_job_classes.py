@@ -97,7 +97,7 @@ def test_an_empty_name_is_stored_as_an_empty_string():
 
 
 def test_deleting_a_class_referenced_by_an_object_is_refused():
-    from foundry_api.models import ObjectTrack
+    from cvf_core.domain.models import ObjectTrack
 
     svc = _service()
     _seed(svc, "j", [{"name": "a"}])

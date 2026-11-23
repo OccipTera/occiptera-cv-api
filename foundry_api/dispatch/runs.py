@@ -2,7 +2,7 @@
 
 Stored in its own ``JobRuns`` table (PartitionKey=jobId, RowKey=attemptId), so
 the legacy job row is untouched and a job keeps its run history. All state
-transitions go through :func:`foundry_api.dispatch.state_machine.apply` and are
+transitions go through :func:`cvf_core.domain.state_machine.apply` and are
 persisted with an ETag-guarded update.
 """
 
@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from foundry_api.dispatch.messages import JobKind
-from foundry_api.dispatch.state_machine import RunState
+from cvf_core.domain.state_machine import RunState
+from cvf_core.queue.messages import JobKind
 
 
 def utcnow() -> datetime:
