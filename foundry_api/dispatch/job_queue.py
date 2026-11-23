@@ -153,11 +153,19 @@ class AzureJobQueue:
         return client
 
     def ensure_queues(self, names: list[str]) -> None:
-        from azure.core.exceptions import ResourceExistsError
+        from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
 
         for name in names:
+            client = self._client(name)
+            # Look first: the queues are created by the infrastructure templates, and the workers' identity may
+            # read a queue but not create one (create_queue is refused for it even when the queue exists).
             try:
-                self._client(name).create_queue()
+                client.get_queue_properties()
+                continue
+            except ResourceNotFoundError:
+                pass
+            try:
+                client.create_queue()
             except ResourceExistsError:
                 pass
 
