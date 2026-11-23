@@ -1,4 +1,21 @@
 # syntax=docker/dockerfile:1.7
+
+# The shared core package (occiptera-cv-core), built into /core. With a build context named core-src (the monorepo and
+# local builds: --build-context core-src=<core checkout>) it is installed from that folder; without one it is installed from
+# the release tag pinned in requirements_core.txt, using a read token passed as the BuildKit secret "core_token".
+FROM scratch AS core-src
+FROM python:3.12-slim AS core
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY requirements_core.txt /tmp/requirements_core.txt
+RUN --mount=type=secret,id=core_token --mount=type=bind,from=core-src,target=/src/core,rw \
+    set -eu; \
+    if [ -f /src/core/pyproject.toml ]; then \
+        pip install --no-cache-dir --no-deps --target /core /src/core; \
+    else \
+        git config --global url."https://x-access-token:$(cat /run/secrets/core_token)@github.com/".insteadOf "https://github.com/"; \
+        pip install --no-cache-dir --no-deps --target /core -r /tmp/requirements_core.txt; \
+    fi
+
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -20,8 +37,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip install --require-hashes --no-deps -r /tmp/requirements_api.lock
 
 # Tests are excluded by .dockerignore.
-# The shared core package (queue, blob, settings, domain, auth, logging).
-COPY packages/cvf_core/cvf_core/ /opt/cvf_core/
+# The shared core package (queue, blob, settings, domain, auth, logging), built in the "core" stage above.
+COPY --from=core /core/ /opt/
 COPY foundry_api/ /opt/foundry_api/
 
 LABEL org.opencontainers.image.title="cv-foundry-api"
