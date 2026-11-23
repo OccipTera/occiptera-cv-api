@@ -11,8 +11,14 @@ WORKFLOW = yaml.safe_load(TEXT)
 TRIGGERS = WORKFLOW.get("on") or WORKFLOW.get(True)  # YAML reads a bare `on` as the boolean True
 
 
-def test_it_runs_only_when_started_by_hand():
-    assert set(TRIGGERS) == {"workflow_dispatch"}
+def test_it_runs_on_a_push_to_development_or_when_started_by_hand_and_never_on_other_branches():
+    assert set(TRIGGERS) == {"push", "workflow_dispatch"}
+    assert TRIGGERS["push"]["branches"] == ["development"]
+
+
+def test_it_runs_the_same_checks_as_a_pull_request_before_deploying():
+    assert WORKFLOW["jobs"]["ci"]["uses"] == "./.github/workflows/ci.yml"
+    assert WORKFLOW["jobs"]["infra"]["needs"] == "ci"
 
 
 def test_it_signs_in_with_a_short_lived_token_not_a_stored_secret():
@@ -25,7 +31,10 @@ def test_it_signs_in_with_a_short_lived_token_not_a_stored_secret():
 
 def test_every_job_belongs_to_the_chosen_environment_so_prod_can_require_approval():
     for name, job in WORKFLOW["jobs"].items():
-        assert job.get("environment") == "${{ inputs.environment }}", name
+        if "uses" in job:  # the CI call deploys nothing, so it needs no environment
+            continue
+        # A push to development has no input, so it means dev.
+        assert job.get("environment") == "${{ inputs.environment || 'dev' }}", name
 
 
 def test_the_files_it_builds_and_runs_exist():

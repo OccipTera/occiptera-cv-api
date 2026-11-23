@@ -227,6 +227,9 @@ class TrackingJob:
     # reached through the job (partition key or jobId reference). Legacy rows
     # (field absent) load as 0 and are invisible to every user.
     user_id: int = 0
+    # What people call the job: made from the uploaded video's file name, and renamable. Empty until it is made (the
+    # services fill it on read); legacy rows load as empty with no data migration.
+    name: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """Slim job payload (jobs-endpoint decomposition).
@@ -243,6 +246,7 @@ class TrackingJob:
         return {
             "job_id": self.job_id,
             "user_id": self.user_id,
+            "name": self.name,
             "video_file": self.video_file,
             "thumbnail_url": None,  # filled in by list endpoints with a signed link
             "output_dir": self.output_dir,
@@ -272,6 +276,7 @@ class TrackingJob:
         """
         return {
             "job_id": self.job_id,
+            "name": self.name,
             "video_file": self.video_file,
             "thumbnail_url": None,  # filled in by list endpoints with a signed link
             "status": self.status.value,
@@ -308,6 +313,7 @@ class TrackingJob:
         return cls(
             job_id=str(payload.get("job_id", "")),
             user_id=int(payload.get("user_id", 0) or 0),
+            name=str(payload.get("name", "") or ""),
             video_file=video_file,
             output_dir=str(payload.get("output_dir", "")),
             objects=[ObjectTrack.from_dict(item) for item in payload.get("objects", [])],

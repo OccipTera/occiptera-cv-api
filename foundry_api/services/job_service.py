@@ -22,6 +22,8 @@ from foundry_api.models import (
     TrackingJob,
     TrackingJobStatus,
 )
+from foundry_api.blob import keys as blob_keys
+from foundry_api.naming import clean_name, name_from_file
 from foundry_api.storage import entities
 
 
@@ -63,6 +65,8 @@ class JobService:
         # the lifetime of the process; the table is authoritative on reads.
         self._jobs: dict[str, TrackingJob] = {}
         self._dataset_paths: dict[str, str | None] = {}
+        # (job id, video file) pairs already looked at for a name, so a video with no readable name is not read again.
+        self._name_checked: set[tuple[str, str]] = set()
         self._loaded = False
 
     # -- accessors ----------------------------------------------------------
@@ -104,6 +108,40 @@ class JobService:
         if job.user_id == 0:
             return self._c.settings.auth.mode == "disabled"
         return False
+
+    # -- names --------------------------------------------------------------
+
+    @staticmethod
+    def display_name(job: TrackingJob) -> str:
+        """What people call the job: its name, else a stand-in (not stored, so it updates once a video arrives)."""
+        if job.name:
+            return job.name
+        return f"Video {job.job_id}" if job.video_file else "Untitled job"
+
+    async def ensure_names(self, jobs: list[TrackingJob]) -> None:
+        """Give each unnamed job the name its uploaded video's file name makes.
+
+        This runs on reads, which never write: the name is made in memory (it is saved with the job's next write) and a job
+        whose video has no readable name (only a generated id) is not looked up again. Such a job shows the stand-in.
+        """
+        for job in jobs:
+            key = (job.job_id, job.video_file)
+            if job.name or not job.video_file or key in self._name_checked:
+                continue
+            self._name_checked.add(key)
+            row = await asyncio.to_thread(self._c.video_repo.get, blob_keys.normalize_video_id(job.video_file))
+            made = name_from_file((row or {}).get("displayName")) or name_from_file(job.video_file)
+            if made:
+                job.name = made
+
+    async def rename(self, job_id: str, name: str) -> TrackingJob:
+        """Set the job's name (already validated: 1 to 80 characters once cleaned)."""
+        job = await self.get_job(job_id)
+        if job is None:
+            raise KeyError(job_id)
+        job.name = clean_name(name)
+        await self.persist(job)
+        return job
 
     # -- queries ------------------------------------------------------------
 
@@ -153,6 +191,7 @@ class JobService:
                 if query in (job.video_file or "").lower()
                 or query in (job.job_id or "").lower()
                 or query in _display_name(job.job_id).lower()
+                or query in self.display_name(job).lower()
             ]
 
         if status == "draft":

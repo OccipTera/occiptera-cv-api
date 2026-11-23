@@ -21,8 +21,8 @@ def _documented() -> set[str]:
 def _api_env_names() -> list[str]:
     bicep = (REPO / "infra" / "main.bicep").read_text(encoding="utf-8")
     block = bicep[bicep.index("module api"):]
-    block = block[block.index("env: ["):]
-    block = block[: block.index("\n    ]")]
+    block = block[block.index("env: "):]
+    block = block[: block.index("\n}\n")]  # the whole module: both the Redis and the no-Redis settings count
     return re.findall(r"\{ name: '([A-Z][A-Z0-9_]+)'", block)
 
 
@@ -173,3 +173,21 @@ def test_browser_uploads_do_not_depend_on_the_api_setting_cors_at_runtime():
 def test_a_slow_first_start_is_not_killed_by_the_liveness_probe():
     app = (REPO / "infra" / "modules" / "api-app.bicep").read_text(encoding="utf-8")
     assert "type: 'Startup'" in app and "type: 'Liveness'" in app
+
+
+# -- Redis can be left out ------------------------------------------------------------------------------------------------
+
+
+def test_redis_is_a_switch_and_dev_runs_without_it():
+    assert "param enableRedis bool = true" in MAIN
+    assert "module redis 'modules/redis.bicep' = if (enableRedis)" in MAIN
+    dev = (REPO / "infra" / "parameters" / "dev.bicepparam").read_text(encoding="utf-8")
+    prod = (REPO / "infra" / "parameters" / "prod.bicepparam").read_text(encoding="utf-8")
+    assert "param enableRedis = false" in dev and "param enableRedis = true" in prod
+
+
+def test_without_redis_the_api_has_no_cache_keeps_streams_in_memory_and_runs_one_replica():
+    assert "{ name: 'CACHE_ENABLED', value: 'false' }" in MAIN
+    assert "{ name: 'REALTIME_BACKEND', value: 'memory' }" in MAIN
+    assert "maxReplicas: enableRedis ? 3 : 1" in MAIN
+    assert "secrets: enableRedis ?" in MAIN  # no Key Vault secret reference without Redis

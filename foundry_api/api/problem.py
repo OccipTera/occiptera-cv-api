@@ -45,6 +45,7 @@ CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
     (404, "no video", "video.not_found", "The job has no video."),
     (404, "object", "object.not_found", "An object in the request is not part of the job."),
     (404, "issue", "quality.issue_not_found", "A flagged frame in the request does not exist."),
+    (422, "job name must be", "job.bad_name", "A job's name must be 1 to 80 characters."),
     (400, "publish to", "version.bad_target", "That dataset cannot be published to."),
     (409, "publishing is blocked", "version.blocked", "Something has to be fixed before this job can be published."),
     (409, "this version is used by", "version.in_use", "A model or another output uses this version."),

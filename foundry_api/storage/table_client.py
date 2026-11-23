@@ -91,6 +91,8 @@ TABLE_USER_IDENTITIES = "UserIdentities"
 TABLE_LOG_ARCHIVES = "LogArchives"
 # Durable dispatch (plan 03): one row per dispatched attempt of a job.
 TABLE_JOB_RUNS = "JobRuns"
+# What happened, per user (plan 20): the notification panel. PartitionKey = user id, RowKey = newest first.
+TABLE_NOTIFICATIONS = "Notifications"
 
 ALL_TABLES = (
     TABLE_TRACKING_JOBS,
@@ -109,6 +111,7 @@ ALL_TABLES = (
     TABLE_USER_IDENTITIES,
     TABLE_LOG_ARCHIVES,
     TABLE_JOB_RUNS,
+    TABLE_NOTIFICATIONS,
 )
 
 
@@ -246,5 +249,6 @@ __all__ = [
     "TABLE_USER_IDENTITIES",
     "TABLE_LOG_ARCHIVES",
     "TABLE_JOB_RUNS",
+    "TABLE_NOTIFICATIONS",
     "ALL_TABLES",
 ]

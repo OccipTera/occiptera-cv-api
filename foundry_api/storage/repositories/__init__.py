@@ -11,6 +11,7 @@ from foundry_api.storage.repositories.job_repository import JobRepository
 from foundry_api.storage.repositories.log_archive_repository import (
     LogArchiveRepository,
 )
+from foundry_api.storage.repositories.notification_repository import NotificationRepository
 from foundry_api.storage.repositories.object_repository import ObjectRepository
 from foundry_api.storage.repositories.reannotation_repository import ReannotationRepository
 from foundry_api.storage.repositories.review_repository import ReviewRepository
@@ -25,6 +26,7 @@ from foundry_api.storage.repositories.version_repository import DatasetVersionRe
 from foundry_api.storage.repositories.video_repository import VideoRepository
 
 __all__ = [
+    "NotificationRepository",
     "RunRepository",
     "JobRepository",
     "ReannotationRepository",

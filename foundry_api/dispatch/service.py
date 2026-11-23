@@ -75,9 +75,14 @@ class RunService:
         # service (e.g. tracking) react to run lifecycle without the worker
         # API knowing about it.
         self._listeners: dict[JobKind, Any] = {}
+        # Called with the run record for every run that ends, whatever its kind (the notification service).
+        self._observers: list[Any] = []
 
     def add_listener(self, kind: JobKind, listener: Any) -> None:
         self._listeners[kind] = listener
+
+    def add_observer(self, observer: Any) -> None:
+        self._observers.append(observer)
 
     async def _notify(self, hook: str, run: RunRecord) -> None:
         listener = self._listeners.get(run.kind)
@@ -96,6 +101,11 @@ class RunService:
             await self._notify("on_failed", run)
         elif run.state is RunState.CANCELLED:
             await self._notify("on_cancelled", run)
+        for observer in self._observers:
+            try:
+                await observer(run)
+            except Exception:  # noqa: BLE001 - an observer bug must not break dispatch
+                logger.exception("Run observer failed for %s/%s", run.job_id, run.attempt_id)
 
     # -- queries ------------------------------------------------------------
 

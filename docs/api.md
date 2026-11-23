@@ -99,10 +99,18 @@
 | GET | `/api/v1/me` | The signed-in user | `me_get` |
 | PATCH | `/api/v1/me` | Change your display name | `me_update` |
 | GET | `/api/v1/me/activity` | Everything of yours that is running in the background | `me_activity` |
-| POST | `/api/v1/me/activity/seen` | Record that you looked at your activity | `me_activitySeen` |
 | GET | `/api/v1/me/preferences` | Your saved interface preferences | `me_preferencesGet` |
 | PATCH | `/api/v1/me/preferences` | Change some of your interface preferences | `me_preferencesUpdate` |
 | PUT | `/api/v1/me/recent-jobs/{job_id}` | Record that you opened a job | `me_openJob` |
+
+## Notifications
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/me/notifications` | Your notifications, newest first | `notifications_list` |
+| DELETE | `/api/v1/me/notifications` | Remove all your notifications | `notifications_clear` |
+| POST | `/api/v1/me/notifications/read` | Mark notifications read | `notifications_read` |
+| DELETE | `/api/v1/me/notifications/{notification_id}` | Remove one notification | `notifications_delete` |
 
 ## Quality
 
@@ -182,6 +190,7 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `dispatch.unavailable` | 503 | Work queues are not configured. |
 | `file.too_large` | 413 | The file is too large to preview. |
 | `file.unsupported_type` | 415 | That kind of file cannot be previewed. |
+| `job.bad_name` | 422 | A job's name must be 1 to 80 characters. |
 | `job.not_found` | 404 | The job does not exist or is not yours. |
 | `job.running` | 409 | The job is running; stop it first. |
 | `job.training_active` | 409 | A training run is still using the job. |

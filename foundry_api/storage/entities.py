@@ -101,6 +101,7 @@ def job_to_entity(
         # The single ownership column (plan AUTH-FULL-PIPELINE-AND-USER-SCOPING-PLAN.md):
         # every other table resolves its owner through this job row.
         "userId": int(job.user_id),
+        "name": job.name or "",
         "videoFile": job.video_file,
         "outputDir": job.output_dir,
         "status": job.status.value,
@@ -138,6 +139,7 @@ def job_from_entity(entity: dict[str, Any]) -> TrackingJob:
         # Legacy rows (pre user-scoping) have no userId column — they load as
         # 0 and are invisible to every user (no data migration).
         user_id=int(entity.get("userId", 0) or 0),
+        name=str(entity.get("name", "") or ""),
         video_file=video_file,
         output_dir=str(entity.get("outputDir", "") or ""),
         status=TrackingJobStatus(str(entity.get("status", TrackingJobStatus.QUEUED.value))),
@@ -289,6 +291,40 @@ def version_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
         "draftFingerprint": str(entity.get("draftFingerprint", "") or ""),
         "datasetId": str(entity.get("datasetId", "") or ""),
         "videoKey": str(entity.get("videoKey", "") or ""),
+    }
+
+
+# ---------------------------------------------------------------------------
+# notifications  (PartitionKey=user id, RowKey=newest-first id)
+# ---------------------------------------------------------------------------
+
+def notification_to_entity(user_id: int, notification: dict[str, Any]) -> dict[str, Any]:
+    """Serialize a notification (see ``NotificationService``) to a ``Notifications`` row."""
+    return {
+        "PartitionKey": str(user_id),
+        "RowKey": str(notification["id"]),
+        "type": str(notification.get("type", "")),
+        "level": str(notification.get("level", "info")),
+        "title": str(notification.get("title", "")),
+        "body": str(notification.get("body", "") or ""),
+        "createdAt": str(notification.get("createdAt", _now_iso())),
+        "readAt": str(notification.get("readAt", "") or ""),
+        "sourceJson": _encode(notification.get("source") or {}),
+        "dedupeKey": str(notification.get("dedupeKey", "") or ""),
+    }
+
+
+def notification_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(entity.get("RowKey", "")),
+        "type": str(entity.get("type", "") or ""),
+        "level": str(entity.get("level", "info") or "info"),
+        "title": str(entity.get("title", "") or ""),
+        "body": str(entity.get("body", "") or ""),
+        "createdAt": str(entity.get("createdAt", "") or ""),
+        "readAt": str(entity.get("readAt", "") or "") or None,
+        "source": _decode(entity.get("sourceJson"), {}) or {},
+        "dedupeKey": str(entity.get("dedupeKey", "") or "") or None,
     }
 
 

@@ -89,6 +89,12 @@ TUNABLES: tuple[Tunable, ...] = (
             "A QUEUED run unclaimed for this long gets its message sent again (lost enqueue recovery).", 60, 86400, "api"),
     Tunable("dispatch_max_active_runs_per_user", "DISPATCH_MAX_ACTIVE_RUNS_PER_USER", "int", 3,
             "Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit.", 0, 1000, "api"),
+    Tunable("publish_max_concurrent_per_user", "PUBLISH_MAX_CONCURRENT_PER_USER", "int", 1,
+            "Most dataset-version builds one user can have running at once; further publishes wait in a queue. "
+            "Other users are not delayed by this limit. 0 means no limit.", 0, 1000, "api"),
+    Tunable("publish_copy_workers", "PUBLISH_COPY_WORKERS", "int", 16,
+            "Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). "
+            "The build waits on storage, not the CPU, so more is faster until the storage account throttles.", 1, 64, "api"),
     Tunable("dispatch_reconcile_interval_seconds", "DISPATCH_RECONCILE_INTERVAL_SECONDS", "int", 60,
             "How often the reconciler repairs expired leases and lost messages. 0 disables it.", 0, 3600, "api"),
     Tunable("job_requests_container", "JOB_REQUESTS_CONTAINER", "str", "job-requests",

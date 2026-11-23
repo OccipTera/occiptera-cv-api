@@ -128,6 +128,49 @@ def test_the_next_publish_is_version_two_and_the_list_is_newest_first(env):
     assert second["name"] == "v2"
 
 
+def test_a_queued_or_publishing_row_with_no_live_build_reads_as_failed(env):
+    """A queued or publishing row with no build in this process (e.g. the API restarted) reads as failed
+    at once, whatever its age; the same rows that this process is building read as they are."""
+    from datetime import datetime, timezone
+
+    client, container = env
+    service = container.services["versions"]
+
+    def seed(vid: str, state: str) -> None:
+        version = {
+            "versionId": vid, "jobId": JOB, "number": 1, "name": "v1", "notes": "",
+            "createdAt": datetime.now(timezone.utc).isoformat(),
+            "createdBy": 1, "source": "draft", "state": state,
+            "split": {"seed": 42, "valShare": 0.2}, "videoEtag": "", "draftFingerprint": "x",
+            "datasetId": "ds_1",
+        }
+        container.version_repo.upsert(entities.version_to_entity(JOB, version))
+        return version
+
+    # Nothing in the service's registry: both rows read as failed, ready to re-publish.
+    seed("dsv_dead_pub", "publishing")
+    seed("dsv_dead_que", "queued")
+    for vid in ("dsv_dead_pub", "dsv_dead_que"):
+        body = client.get(f"/api/v1/jobs/{JOB}/versions/{vid}").json()
+        assert body["state"] == "failed" and body["error"] == "The publish was interrupted. Publish again."
+
+    # The same rows with a live build in this process read as they are.
+    live_pub = seed("dsv_live_pub", "publishing")
+    live_que = seed("dsv_live_que", "queued")
+    service._register(1, live_pub, "ds")
+    service._register(1, live_que, "ds")
+    try:
+        assert client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live_pub").json()["state"] == "publishing"
+        assert client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live_que").json()["state"] == "queued"
+    finally:
+        service._publishes.pop("dsv_live_pub", None)
+        service._publishes.pop("dsv_live_que", None)
+
+    # Once the build is gone, the same rows read as failed again.
+    assert client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live_pub").json()["state"] == "failed"
+    assert client.get(f"/api/v1/jobs/{JOB}/versions/dsv_live_que").json()["state"] == "failed"
+
+
 def test_the_list_tells_whether_the_draft_changed_since_the_newest_version(env):
     client, container = env
     import asyncio
@@ -338,3 +381,62 @@ def test_publishing_ends_the_job_and_the_workflow_counts_versions(env):
     after = client.get(url, params={"include": "workflow"}).json()["workflow"]
     assert after["versions"] == 1 and after["steps"]["publish"] == "done"
     assert after["draftChangedSinceVersion"] is False and after["steps"]["publish"] == "done"
+
+
+# -- background queue: a user's publishes run one at a time, the rest wait ----------------------------------
+
+
+def _hold_build(monkeypatch, container):
+    """Make the next build block until released, so a second publish has time to queue behind it."""
+    import threading
+
+    from foundry_api.services import version_service
+
+    release = threading.Event()
+    original = version_service.build_version
+
+    def slow_build(blob, **kwargs):
+        release.wait(timeout=10)
+        return original(blob, **kwargs)
+
+    monkeypatch.setattr(version_service, "build_version", slow_build)
+    return release
+
+
+def test_a_second_publish_while_one_is_building_is_queued_not_refused(env, monkeypatch):
+    client, container = env
+    release = _hold_build(monkeypatch, container)
+    try:
+        first = _publish(client, name="first").json()
+        assert first["state"] == "publishing"
+        # The user's build slot is taken: the next publish waits its turn instead of being refused.
+        second = _publish(client, name="second")
+        assert second.status_code == 202
+        assert second.json()["state"] == "queued"
+    finally:
+        release.set()
+    _wait_ready(client, first["versionId"])
+    _wait_ready(client, second.json()["versionId"])
+    listing = client.get(f"/api/v1/jobs/{JOB}/versions").json()
+    assert [v["number"] for v in listing["items"]] == [2, 1]
+
+
+def test_a_publish_shows_in_the_activity_center_as_running_then_done(env, monkeypatch):
+    client, container = env
+    release = _hold_build(monkeypatch, container)
+    try:
+        first = _publish(client, name="first").json()
+        second = _publish(client, name="second").json()
+        activity = client.get("/api/v1/me/activity").json()["items"]
+        publishes = [e for e in activity if e["kind"] == "publish"]
+        by_state = {e["state"]: e for e in publishes}
+        assert by_state["RUNNING"]["runId"] == first["versionId"]
+        assert by_state["QUEUED"]["runId"] == second["versionId"]
+    finally:
+        release.set()
+    _wait_ready(client, first["versionId"])
+    _wait_ready(client, second["versionId"])
+    # Both settle: when done they are gone from the activity list, and the user is told instead.
+    assert [e for e in client.get("/api/v1/me/activity").json()["items"] if e["kind"] == "publish"] == []
+    told = {n["source"]["versionId"]: n["type"] for n in client.get("/api/v1/me/notifications").json()["items"]}
+    assert told == {first["versionId"]: "publish.completed", second["versionId"]: "publish.completed"}

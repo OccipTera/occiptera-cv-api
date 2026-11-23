@@ -354,6 +354,9 @@ app.include_router(v1_review_router)
 from foundry_api.api.v1.me import router as v1_me_router  # noqa: E402
 
 app.include_router(v1_me_router)
+from foundry_api.api.v1.notifications import router as v1_notifications_router  # noqa: E402
+
+app.include_router(v1_notifications_router)
 from foundry_api.api.v1.datasets import router as v1_datasets_router  # noqa: E402
 
 app.include_router(v1_datasets_router)
