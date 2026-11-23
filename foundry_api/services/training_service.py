@@ -277,7 +277,7 @@ class TrainingService:
             if isinstance(run, dict)
             and (job_ids is None or run.get("annotationJobId") in job_ids)
         ]
-        runs.sort(key=lambda r: r.get("startedAt") or "", reverse=True)
+        runs.sort(key=lambda r: str(r.get("startedAt") or ""), reverse=True)
         return runs
 
     async def get_run_metrics(self, run_id: str) -> dict[str, Any] | None:

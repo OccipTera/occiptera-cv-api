@@ -22,16 +22,16 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from foundry_api import corrections
+from foundry_api.activity import publish_run_end
 from foundry_api.background import spawn
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.config.container import Container
-from foundry_api.activity import publish_run_end
+from foundry_api.config.tunables import get_tunables
 from foundry_api.dispatch.messages import JobKind
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.dispatch.state_machine import TERMINAL, RunState
-from foundry_api import corrections
-from foundry_api.config.tunables import get_tunables
 from foundry_api.draft_files import remove_object_masks
 from foundry_api.draft_state import TrackState, parse_state
 from foundry_api.errors import QUALITY_CHECK_FAILED, REANCHOR_FAILED, TRACKING_FAILED
@@ -521,7 +521,8 @@ class TrackingService:
                 logger.warning("Could not remove the dataset of job %s", job_id, exc_info=True)
         await self._move_objects(job_id, TrackState.TRACKING, TrackState.NEW)
         await self._quality.clear_quality(job_id)
-        await asyncio.to_thread(self._c.review_repo.delete, job_id)
+        if self._c.review_repo is not None:
+            await asyncio.to_thread(self._c.review_repo.delete, job_id)
         await self._c.cache.delete("dataset:list")
 
     async def _publish_end(self, job_id: str, status: str) -> None:
@@ -751,7 +752,7 @@ class TrackingService:
             job_id, [{"object_id": object_id, "start_frame": start_frame, "bbox": bbox}]
         )
 
-    async def start_reanchors(self, job_id: str, items: list[dict[str, Any]]) -> dict[str, str]:
+    async def start_reanchors(self, job_id: str, items: list[dict[str, Any]]) -> dict[str, Any]:
         """Queue one operation that re-anchors every object in ``items``.
 
         Each item is ``{object_id, start_frame, bbox}``.

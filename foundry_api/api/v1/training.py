@@ -16,7 +16,12 @@ from pydantic import Field
 
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access, require_run_access
-from foundry_api.auth.ownership import ensure_job_owner, ensure_run_owner, job_ids_for_user, published_job_ids_for_user
+from foundry_api.auth.ownership import (
+    ensure_job_owner,
+    ensure_run_owner,
+    job_ids_for_user,
+    published_job_ids_for_user,
+)
 from foundry_api.blob import keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.catalog import load_catalog

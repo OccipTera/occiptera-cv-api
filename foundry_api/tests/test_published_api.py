@@ -10,7 +10,12 @@ from __future__ import annotations
 import asyncio
 
 from foundry_api.blob import keys
-from foundry_api.tests.test_versions_api import JOB, _publish, _wait_ready, env  # noqa: F401  (env is a fixture)
+from foundry_api.tests.test_versions_api import (  # noqa: F401  (env is a fixture)
+    JOB,
+    _publish,
+    _wait_ready,
+    env,
+)
 
 
 def _ready(client, **body):

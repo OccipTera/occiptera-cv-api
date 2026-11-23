@@ -360,7 +360,6 @@ from auth_core.models import (  # noqa: E402
     User,
 )
 
-
 __all__ = [
     "BoundingBox",
     "Reanchor",

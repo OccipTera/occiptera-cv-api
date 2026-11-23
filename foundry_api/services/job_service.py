@@ -16,13 +16,13 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
+from foundry_api.blob import keys as blob_keys
 from foundry_api.config.container import Container
 from foundry_api.models import (
     ObjectTrack,
     TrackingJob,
     TrackingJobStatus,
 )
-from foundry_api.blob import keys as blob_keys
 from foundry_api.naming import clean_name, name_from_file
 from foundry_api.storage import entities
 
@@ -124,12 +124,15 @@ class JobService:
         This runs on reads, which never write: the name is made in memory (it is saved with the job's next write) and a job
         whose video has no readable name (only a generated id) is not looked up again. Such a job shows the stand-in.
         """
+        video_repo = self._c.video_repo
+        if video_repo is None:
+            return
         for job in jobs:
             key = (job.job_id, job.video_file)
             if job.name or not job.video_file or key in self._name_checked:
                 continue
             self._name_checked.add(key)
-            row = await asyncio.to_thread(self._c.video_repo.get, blob_keys.normalize_video_id(job.video_file))
+            row = await asyncio.to_thread(video_repo.get, blob_keys.normalize_video_id(job.video_file))
             made = name_from_file((row or {}).get("displayName")) or name_from_file(job.video_file)
             if made:
                 job.name = made

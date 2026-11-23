@@ -18,7 +18,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from foundry_api.api.pagination import decode_cursor, encode_cursor
 from foundry_api.api.schemas import CamelModel
 from foundry_api.auth.access import require_job_access
-from foundry_api.auth.ownership import job_ids_for_user
 from foundry_api.blob import keys as blob_keys
 from foundry_api.blob.client import BlobStorageError
 from foundry_api.dependencies import get_current_user, get_dataset_service, get_video_service

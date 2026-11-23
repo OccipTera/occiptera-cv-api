@@ -15,7 +15,7 @@ import logging
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, List
 
 from foundry_api.config.container import Container
 from foundry_api.storage import entities
@@ -74,7 +74,7 @@ class NotificationService:
             "dedupeKey": dedupe_key,
         }
         await asyncio.to_thread(self._repo.upsert, entities.notification_to_entity(user_id, notification))
-        await self._prune(user_id, [notification["id"]] + [str(r["RowKey"]) for r in rows], rows)
+        await self._prune(user_id, [str(notification["id"])] + [str(r["RowKey"]) for r in rows], rows)
         await self.push(user_id, {"kind": "notification", "notification": notification})
         return notification
 
@@ -112,7 +112,7 @@ class NotificationService:
         page = rows[:limit]
         return {"items": page, "unreadCount": unread, "nextCursor": page[-1]["id"] if len(rows) > limit else None}
 
-    async def mark_read(self, user_id: int, ids: list[str] | None = None, *, all: bool = False) -> int:
+    async def mark_read(self, user_id: int, ids: List[str] | None = None, *, all: bool = False) -> int:
         """Mark some (or all) read. Returns the unread count after."""
         rows = await asyncio.to_thread(self._repo.list, user_id)
         wanted = set(ids or [])

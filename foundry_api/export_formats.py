@@ -56,7 +56,7 @@ def _label_rows(version_dir: Path, frame: int) -> list[tuple[int, float, float, 
     return rows
 
 
-def _pixels(row: tuple[int, float, float, float, float], width: int, height: int) -> tuple[int, int, int, int, float, float]:
+def _pixels(row: tuple[int, float, float, float, float], width: int, height: int) -> tuple[int, float, float, float, float, float]:
     """One YOLO row as ``(class_id, x, y, w, h)`` in pixels, clamped to the frame."""
     class_id, cx, cy, w, h = row
     x1 = (cx - w / 2) * width

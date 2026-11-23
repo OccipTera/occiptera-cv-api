@@ -13,7 +13,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, List
 
 from foundry_api.application.job_lock import JobBusy, job_write_lock
 from foundry_api.background import spawn
@@ -96,7 +96,7 @@ class VersionService:
         versions.sort(key=lambda v: v["number"], reverse=True)
         return versions
 
-    async def list_for_dataset(self, dataset: dict[str, Any]) -> list[dict[str, Any]]:
+    async def list_for_dataset(self, dataset: dict[str, Any]) -> List[dict[str, Any]]:
         """Every version of a dataset (across its source jobs), newest first."""
         found: list[dict[str, Any]] = []
         for job_id in dataset["sourceJobIds"]:
@@ -139,7 +139,7 @@ class VersionService:
             return True
         return ready[0]["draftFingerprint"] != await self.fingerprint(job_id)
 
-    async def blockers(self, job_id: str) -> list[Blocker]:
+    async def blockers(self, job_id: str) -> List[Blocker]:
         job = await self._jobs.get_job(job_id)
         objects = await self._objects.list(job_id)
         entry = await self._quality.get_reannotation(job_id)
@@ -297,8 +297,11 @@ class VersionService:
         return version
 
     async def _video_etag(self, video_file: str) -> str:
+        video_repo = self._c.video_repo
+        if video_repo is None:
+            return ""
         try:
-            row = await asyncio.to_thread(self._c.video_repo.get, keys.normalize_video_id(video_file))
+            row = await asyncio.to_thread(video_repo.get, keys.normalize_video_id(video_file))
         except Exception:  # noqa: BLE001 - the pin is recorded when known; a store hiccup must not stop a publish
             return ""
         return str((row or {}).get("blobEtag") or "")
@@ -358,7 +361,7 @@ class VersionService:
         except Exception:  # noqa: BLE001 - telling the user must never undo a publish
             logger.warning("Could not notify about publish %s", entry["versionId"], exc_info=True)
 
-    def publish_activity(self, user_id: int) -> list[dict[str, Any]]:
+    def publish_activity(self, user_id: int) -> List[dict[str, Any]]:
         """This user's waiting and building publishes, in the shape ``/me/activity`` sends.
 
         No percent: a publish is a short background step, shown with a spinner, not a progress bar.
@@ -385,7 +388,7 @@ class VersionService:
 
     # -- delete -------------------------------------------------------------
 
-    async def users_of(self, job_id: str, version_id: str) -> list[str]:
+    async def users_of(self, job_id: str, version_id: str) -> List[str]:
         """What uses a version: every training run started on it. Exports and later tools add theirs here."""
         users: list[str] = []
         training = self._c.services.get("training")
