@@ -4,8 +4,8 @@ import asyncio
 
 import pytest
 
+from cvf_core.testing.blob import FakeBlobClient
 from foundry_api.application.job_lock import JobBusy, job_write_lock
-from foundry_api.tests.fakes.blob import FakeBlobClient
 
 
 def test_writers_of_one_job_run_one_at_a_time(tmp_path):

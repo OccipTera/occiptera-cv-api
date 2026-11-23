@@ -14,8 +14,8 @@ import json
 
 from cvf_core.blob import keys
 from cvf_core.domain.exclusions import Exclusions, parse_exclusions
+from cvf_core.testing.blob import FakeBlobClient
 from foundry_api import corrections
-from foundry_api.tests.fakes.blob import FakeBlobClient
 
 JOB = "job-drop"
 CONTAINER = "datasets"

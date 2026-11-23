@@ -16,13 +16,13 @@ from datetime import datetime, timezone
 from typing import Any, List
 
 from cvf_core.blob import keys
+from cvf_core.domain.version_build import NothingToPublish, build_version
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.application.job_lock import JobBusy, job_write_lock
 from foundry_api.background import spawn
 from foundry_api.config.container import Container
 from foundry_api.draft_state import Blocker, PublishFacts, parse_state, publish_blockers
 from foundry_api.storage import entities
-from foundry_api.version_build import NothingToPublish, build_version
 
 logger = logging.getLogger(__name__)
 

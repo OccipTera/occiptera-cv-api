@@ -8,9 +8,9 @@ import pytest
 from cvf_core.domain.state_machine import RunState
 from cvf_core.queue.job_queue import InMemoryJobQueue
 from cvf_core.queue.messages import JobKind
+from cvf_core.testing.blob import FakeBlobClient
 from foundry_api.dispatch.runs import utcnow
 from foundry_api.dispatch.service import LeaseLost, RunConflict, RunService
-from foundry_api.tests.fakes.blob import FakeBlobClient
 from foundry_api.tests.fakes.tables import FakeRunRepository
 
 REQUEST = {"objects": [1, 2], "modelId": "base_plus"}

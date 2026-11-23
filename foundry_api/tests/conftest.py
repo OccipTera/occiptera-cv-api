@@ -41,8 +41,8 @@ def fake_container(tmp_path, monkeypatch):
     monkeypatch.setenv("UPLOAD_DIR", str(upload_root))
 
     from cvf_core.blob.staging import StagingArea
+    from cvf_core.testing.blob import FakeBlobClient
     from foundry_api.config import load_settings
-    from foundry_api.tests.fakes.blob import FakeBlobClient
     from foundry_api.tests.fakes.tables import build_fake_container
 
     settings = load_settings()

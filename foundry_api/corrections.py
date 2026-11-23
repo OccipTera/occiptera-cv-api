@@ -13,32 +13,15 @@ import json
 from typing import Any, Iterable
 
 from cvf_core.blob import keys
-from cvf_core.domain.exclusions import Exclusions, parse_exclusions
+from cvf_core.domain.corrections import (  # noqa: F401  (re-exported)
+    EXCLUSIONS_KEY,
+    OVERRIDES_KEY,
+    _read_json,
+    exclusions_to_json,
+    read_corrections,
+)
+from cvf_core.domain.exclusions import Exclusions
 from foundry_api.draft_state import drop_object_corrections
-
-OVERRIDES_KEY = "review/box_overrides.json"
-EXCLUSIONS_KEY = "review/exclusions.json"
-
-
-def _read_json(blob, container: str, key: str) -> Any:
-    try:
-        return json.loads(blob.download_bytes(container, key))
-    except (FileNotFoundError, ValueError):
-        return None
-
-
-def exclusions_to_json(exclusions: Exclusions) -> dict[str, Any]:
-    """The stored shape of exclusions (the inverse of ``parse_exclusions``)."""
-    return {
-        "ignoredFrames": sorted(exclusions.ignored_frames),
-        "notVisible": {str(frame): sorted(ids) for frame, ids in sorted(exclusions.not_visible.items())},
-    }
-
-
-def read_corrections(blob, container: str, job_id: str) -> tuple[dict[str, dict[str, Any]], Exclusions]:
-    overrides = _read_json(blob, container, keys.dataset_key(job_id, OVERRIDES_KEY))
-    exclusions = _read_json(blob, container, keys.dataset_key(job_id, EXCLUSIONS_KEY))
-    return (overrides if isinstance(overrides, dict) else {}), parse_exclusions(exclusions)
 
 
 def plan_drop(

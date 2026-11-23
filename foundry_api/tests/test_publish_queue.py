@@ -195,7 +195,7 @@ def test_a_ready_version_records_the_draft_fingerprint_it_was_built_from(env):
 def test_one_worker_builds_the_same_files_as_the_default(env):
     """The build is storage-bound, not CPU-bound: fewer workers change the speed, not the output."""
     from cvf_core.blob import keys
-    from foundry_api.version_build import build_version
+    from cvf_core.domain.version_build import build_version
 
     client, container = env
     version = _publish(client, name="single worker").json()  # built with the default publish_copy_workers

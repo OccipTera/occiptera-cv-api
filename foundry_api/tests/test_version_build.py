@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from cvf_core.blob import keys
-from foundry_api.version_build import NothingToPublish, build_version, split_frames
+from cvf_core.domain.version_build import NothingToPublish, build_version, split_frames
 
 JOB = "job-v"
 W, H = 100, 50

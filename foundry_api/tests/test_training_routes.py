@@ -104,8 +104,8 @@ def _make_dataset(container, upload_root: Path, job_id: str, with_overrides: boo
 
 def _publish_version(container, job_id: str, version_id: str = "dsv_test00000001") -> None:
     """Freeze the job's draft as version 1 (the way Publish does), so training has something to train on."""
+    from cvf_core.domain.version_build import build_version
     from foundry_api.storage import entities
-    from foundry_api.version_build import build_version
 
     manifest = build_version(
         container.blob_client,
