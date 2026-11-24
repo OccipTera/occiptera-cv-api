@@ -178,6 +178,8 @@ def test_the_documented_error_codes_match_the_rules():
 
     from foundry_api.api.problem import CODE_RULES
 
-    text = (Path(__file__).resolve().parents[3] / "docs" / "api.md").read_text(encoding="utf-8")
+    # The repository root in both layouts: the monorepo and the API's own repository.
+    root = next(p for p in Path(__file__).resolve().parents if (p / "docs" / "openapi.v1.json").is_file())
+    text = (root / "docs" / "api.md").read_text(encoding="utf-8")
     for _status, _phrase, code, _meaning in CODE_RULES:
         assert f"`{code}`" in text

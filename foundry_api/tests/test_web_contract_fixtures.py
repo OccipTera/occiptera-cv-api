@@ -8,6 +8,7 @@ fails, telling you to review and commit it).
 """
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,9 @@ from fastapi.testclient import TestClient
 from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from foundry_api.storage import entities
 
-FIXTURES = Path(__file__).resolve().parents[3] / "web" / "src" / "test" / "fixtures"
+# The UI's fixture folder: the monorepo's web/src/test/fixtures, or another checkout pointed at by UI_FIXTURES_DIR.
+FIXTURES = Path(os.environ["UI_FIXTURES_DIR"]) if os.environ.get("UI_FIXTURES_DIR") else (
+    Path(__file__).resolve().parents[3] / "web" / "src" / "test" / "fixtures")
 
 
 def _seed(c, job_id, status, **extra):
@@ -42,6 +45,8 @@ def api(fake_container):
 
 
 def _check(name: str, body) -> None:
+    if not FIXTURES.is_dir():
+        pytest.skip("UI_FIXTURES_DIR is not set and there is no web/src/test/fixtures folder")
     path = FIXTURES / name
     text = json.dumps(body, indent=2, sort_keys=True) + "\n"
     if not path.exists():

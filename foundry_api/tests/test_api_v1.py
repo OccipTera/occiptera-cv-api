@@ -165,16 +165,22 @@ def test_v1_operations_are_documented():
     assert seen >= 4
 
 
+def _repo_root():
+    """The repository root in both layouts: the monorepo and the API's own repository."""
+    from pathlib import Path
+
+    return next(p for p in Path(__file__).resolve().parents if (p / "docs" / "openapi.v1.json").is_file())
+
+
 def test_committed_api_docs_match_the_app():
     """docs/api.md and docs/openapi.v1.json are generated; regenerate them with
     ``python -m foundry_api.export_api_docs`` after changing a route."""
     import json
-    from pathlib import Path
 
     from foundry_api.export_api_docs import render
     from foundry_api.export_openapi import build_schema
 
-    docs = Path(__file__).resolve().parents[3] / "docs"
+    docs = _repo_root() / "docs"
     assert (docs / "api.md").read_text(encoding="utf-8").replace("\r\n", "\n") == render().replace("\r\n", "\n")
     committed = json.loads((docs / "openapi.v1.json").read_text(encoding="utf-8"))
     assert committed == build_schema(public=True)

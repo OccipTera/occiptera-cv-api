@@ -4,22 +4,44 @@ A misspelt or renamed variable fails silently in the cloud: the API falls back t
 local default and then cannot reach anything. Catch it here instead.
 """
 
+import os
 import re
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]
-BACKEND = REPO / "backend"
+import pytest
+
+REPO = next(p for p in Path(__file__).resolve().parents if (p / "docs" / "openapi.v1.json").is_file())
+# The infrastructure checkout: the monorepo's infra/ folder, or another checkout pointed at by INFRA_DIR.
+INFRA = Path(os.environ["INFRA_DIR"]) if os.environ.get("INFRA_DIR") else REPO / "infra"
 # Set for the platform's own tooling, not read by the API's configuration.
 PLATFORM = {"APPLICATIONINSIGHTS_CONNECTION_STRING", "AZURE_CLIENT_ID"}
 
 
+def _infra_available() -> bool:
+    return (INFRA / "main.bicep").is_file()
+
+
+def _skip_if_no_infra():
+    if not _infra_available():
+        pytest.skip("INFRA_DIR is not set and there is no infra folder")
+
+
+def _read_infra(*parts: str) -> str:
+    _skip_if_no_infra()
+    return (INFRA / Path(*parts)).read_text(encoding="utf-8")
+
+
+def _env_example() -> Path:
+    return REPO / "backend" / ".env.example" if (REPO / "backend" / ".env.example").is_file() else REPO / ".env.example"
+
+
 def _documented() -> set[str]:
-    text = (BACKEND / ".env.example").read_text(encoding="utf-8")
+    text = _env_example().read_text(encoding="utf-8")
     return set(re.findall(r"^#?\s*([A-Z][A-Z0-9_]+)=", text, flags=re.M))
 
 
 def _api_env_names() -> list[str]:
-    bicep = (REPO / "infra" / "main.bicep").read_text(encoding="utf-8")
+    bicep = _read_infra("main.bicep")
     block = bicep[bicep.index("module api"):]
     block = block[block.index("env: "):]
     block = block[: block.index("\n}\n")]  # the whole module: both the Redis and the no-Redis settings count
@@ -41,7 +63,7 @@ def test_the_template_sets_what_a_production_start_needs():
 
 
 def test_the_container_health_probe_uses_a_route_that_exists():
-    probe = re.search(r"path: '([^']+)'", (REPO / "infra" / "modules" / "api-app.bicep").read_text(encoding="utf-8"))
+    probe = re.search(r"path: '([^']+)'", _read_infra("modules", "api-app.bicep"))
     from foundry_api.main import app
 
     paths = {getattr(r, "path", None) for r in app.routes}
@@ -51,15 +73,11 @@ def test_the_container_health_probe_uses_a_route_that_exists():
 
 # -- the worker jobs ------------------------------------------------------------------------------------------------
 
-MAIN = (REPO / "infra" / "main.bicep").read_text(encoding="utf-8")
-JOB = (REPO / "infra" / "modules" / "worker-job.bicep").read_text(encoding="utf-8")
-STORAGE = (REPO / "infra" / "modules" / "storage.bicep").read_text(encoding="utf-8")
-
-
 def _job_modules() -> dict[str, list[str]]:
     """Each worker job module in main.bicep with the queues it was given."""
+    main = _read_infra("main.bicep")
     found = {}
-    for match in re.finditer(r"module (\w+Job) 'modules/worker-job\.bicep'.*?\n}\n", MAIN, flags=re.S):
+    for match in re.finditer(r"module (\w+Job) 'modules/worker-job\.bicep'.*?\n}\n", main, flags=re.S):
         queues = re.search(r"queueNames: \[([^\]]*)\]", match.group(0))
         found[match.group(1)] = re.findall(r"'([^']+)'", queues.group(1)) if queues else []
     return found
@@ -85,29 +103,31 @@ def test_all_three_workers_have_a_job_on_the_queues_the_dispatcher_uses():
 
 
 def test_every_queue_a_job_listens_to_is_created_by_the_storage_template():
-    created = set(re.findall(r"'(jobs-[a-z]+(?:-poison)?)'", STORAGE))
+    created = set(re.findall(r"'(jobs-[a-z]+(?:-poison)?)'", _read_infra("modules", "storage.bicep")))
     for name, queues in _job_modules().items():
         assert set(queues) <= created, f"{name}: queues the storage template does not create"
 
 
 def test_worker_job_variables_are_ones_the_workers_read():
-    names = set(re.findall(r"\{ name: '([A-Z][A-Z0-9_]+)'", JOB))
+    names = set(re.findall(r"\{ name: '([A-Z][A-Z0-9_]+)'", _read_infra("modules", "worker-job.bicep")))
     assert {"WORKER_MODE", "WORKER_QUEUES", "WORKER_API_URL", "WORKER_API_SCOPE", "AZURE_QUEUE_ACCOUNT_URL"} <= names
     unknown = sorted(names - _documented() - PLATFORM)
     assert not unknown, f"infra/modules/worker-job.bicep sets variables nothing reads: {unknown}"
 
 
 def test_workers_use_their_identity_not_the_shared_secret():
+    main, job = _read_infra("main.bicep"), _read_infra("modules", "worker-job.bicep")
     # No variable of that name is set on any container (comments may mention it).
-    assert "{ name: 'WORKER_SHARED_SECRET'" not in MAIN and "{ name: 'WORKER_SHARED_SECRET'" not in JOB
-    assert "WORKER_API_SCOPE" in JOB and "'.default'" not in JOB  # the scope is built from the API audience in main.bicep
-    assert "/.default" in MAIN
+    assert "{ name: 'WORKER_SHARED_SECRET'" not in main and "{ name: 'WORKER_SHARED_SECRET'" not in job
+    assert "WORKER_API_SCOPE" in job and "'.default'" not in job  # the scope is built from the API audience in main.bicep
+    assert "/.default" in main
 
 
 def test_the_cloud_workers_need_no_tables_connection_and_one_message_per_run():
-    assert "'AZURE_TABLE_AUTH_MODE', value: 'disabled'" in JOB
-    assert "{ name: 'WORKER_MODE', value: 'single' }" in JOB
-    assert "replicaRetryLimit: 0" in JOB  # the queue's own retry decides, so a crash cannot run a message twice
+    job = _read_infra("modules", "worker-job.bicep")
+    assert "'AZURE_TABLE_AUTH_MODE', value: 'disabled'" in job
+    assert "{ name: 'WORKER_MODE', value: 'single' }" in job
+    assert "replicaRetryLimit: 0" in job  # the queue's own retry decides, so a crash cannot run a message twice
 
 
 def test_the_api_gets_the_sign_in_settings_a_production_start_needs():
@@ -119,8 +139,8 @@ def test_the_api_gets_the_sign_in_settings_a_production_start_needs():
 
 
 def test_no_container_is_given_a_storage_key_or_connection_string():
-    infra = REPO / "infra"
-    for path in [infra / "main.bicep", *sorted((infra / "modules").glob("*.bicep"))]:
+    for path in [INFRA / "main.bicep", *sorted((INFRA / "modules").glob("*.bicep"))]:
+        _skip_if_no_infra()
         text = path.read_text(encoding="utf-8")
         names = set(re.findall(r"\{ name: '([A-Z][A-Z0-9_]+)'", text))
         keyish = {n for n in names if "CONNECTION_STRING" in n or n.endswith("_KEY")} - {"APPLICATIONINSIGHTS_CONNECTION_STRING"}
@@ -129,7 +149,8 @@ def test_no_container_is_given_a_storage_key_or_connection_string():
 
 
 def test_storage_keys_are_never_read_by_the_templates():
-    for path in (REPO / "infra").rglob("*.bicep"):
+    _skip_if_no_infra()
+    for path in INFRA.rglob("*.bicep"):
         text = path.read_text(encoding="utf-8")
         for match in re.finditer(r"(\w+)\.listKeys\(", text):
             # The Container Apps environment needs its Log Analytics workspace key to send logs, and Redis here is key-authenticated
@@ -138,9 +159,10 @@ def test_storage_keys_are_never_read_by_the_templates():
 
 
 def test_the_budget_module_is_wired_and_off_by_default():
-    assert "param budgetAmount int = 0" in MAIN
-    assert "module budget 'modules/budget.bicep' = if (budgetAmount > 0" in MAIN
-    budget = (REPO / "infra" / "modules" / "budget.bicep").read_text(encoding="utf-8")
+    main = _read_infra("main.bicep")
+    assert "param budgetAmount int = 0" in main
+    assert "module budget 'modules/budget.bicep' = if (budgetAmount > 0" in main
+    budget = _read_infra("modules", "budget.bicep")
     assert "thresholdType: 'Forecasted'" in budget and "threshold: 80" in budget
 
 
@@ -148,30 +170,33 @@ def test_the_budget_module_is_wired_and_off_by_default():
 
 
 def test_the_redis_key_reaches_the_api_through_key_vault_never_as_plain_text():
-    assert "{ name: 'REDIS_PASSWORD', secretRef: 'redis-key' }" in MAIN
-    assert "REDIS_PASSWORD', value" not in MAIN
-    assert "keyVaultUrl: keyvault.outputs.redisKeySecretUri" in MAIN
-    redis = (REPO / "infra" / "modules" / "redis.bicep").read_text(encoding="utf-8")
+    main = _read_infra("main.bicep")
+    assert "{ name: 'REDIS_PASSWORD', secretRef: 'redis-key' }" in main
+    assert "REDIS_PASSWORD', value" not in main
+    assert "keyVaultUrl: keyvault.outputs.redisKeySecretUri" in main
+    redis = _read_infra("modules", "redis.bicep")
     assert "@secure()\noutput primaryKey" in redis  # a secure output, not shown in deployment history
-    vault = (REPO / "infra" / "modules" / "keyvault.bicep").read_text(encoding="utf-8")
+    vault = _read_infra("modules", "keyvault.bicep")
     assert "@secure()" in vault and "Microsoft.KeyVault/vaults/secrets" in vault
 
 
 def test_the_api_identity_can_read_key_vault_secrets():
     # The container resolves the secret with its own identity, so that identity needs the Key Vault Secrets User role.
-    vault_call = MAIN[MAIN.index("module keyvault"):]
+    main = _read_infra("main.bicep")
+    vault_call = main[main.index("module keyvault"):]
     vault_call = vault_call[: vault_call.index("\n}\n")]
     assert "identities.outputs.apiPrincipalId" in vault_call
 
 
 def test_browser_uploads_do_not_depend_on_the_api_setting_cors_at_runtime():
     # With a managed identity the API cannot change the account's CORS; this rule is what the browser meets in the cloud.
-    assert "allowedHeaders: ['*']" in STORAGE and "exposedHeaders: ['*']" in STORAGE
-    assert "'PUT'" in STORAGE and "'GET'" in STORAGE
+    storage = _read_infra("modules", "storage.bicep")
+    assert "allowedHeaders: ['*']" in storage and "exposedHeaders: ['*']" in storage
+    assert "'PUT'" in storage and "'GET'" in storage
 
 
 def test_a_slow_first_start_is_not_killed_by_the_liveness_probe():
-    app = (REPO / "infra" / "modules" / "api-app.bicep").read_text(encoding="utf-8")
+    app = _read_infra("modules", "api-app.bicep")
     assert "type: 'Startup'" in app and "type: 'Liveness'" in app
 
 
@@ -179,15 +204,17 @@ def test_a_slow_first_start_is_not_killed_by_the_liveness_probe():
 
 
 def test_redis_is_a_switch_and_dev_runs_without_it():
-    assert "param enableRedis bool = true" in MAIN
-    assert "module redis 'modules/redis.bicep' = if (enableRedis)" in MAIN
-    dev = (REPO / "infra" / "parameters" / "dev.bicepparam").read_text(encoding="utf-8")
-    prod = (REPO / "infra" / "parameters" / "prod.bicepparam").read_text(encoding="utf-8")
+    main = _read_infra("main.bicep")
+    assert "param enableRedis bool = true" in main
+    assert "module redis 'modules/redis.bicep' = if (enableRedis)" in main
+    dev = _read_infra("parameters", "dev.bicepparam")
+    prod = _read_infra("parameters", "prod.bicepparam")
     assert "param enableRedis = false" in dev and "param enableRedis = true" in prod
 
 
 def test_without_redis_the_api_has_no_cache_keeps_streams_in_memory_and_runs_one_replica():
-    assert "{ name: 'CACHE_ENABLED', value: 'false' }" in MAIN
-    assert "{ name: 'REALTIME_BACKEND', value: 'memory' }" in MAIN
-    assert "maxReplicas: enableRedis ? 3 : 1" in MAIN
-    assert "secrets: enableRedis ?" in MAIN  # no Key Vault secret reference without Redis
+    main = _read_infra("main.bicep")
+    assert "{ name: 'CACHE_ENABLED', value: 'false' }" in main
+    assert "{ name: 'REALTIME_BACKEND', value: 'memory' }" in main
+    assert "maxReplicas: enableRedis ? 3 : 1" in main
+    assert "secrets: enableRedis ?" in main  # no Key Vault secret reference without Redis

@@ -6,7 +6,15 @@ import pytest
 
 from cvf_core.settings.tunables import TUNABLES, load_tunables, render_reference
 
-REPO = Path(__file__).resolve().parents[3]
+
+def _repo_root() -> Path:
+    """The repository root in both layouts: the monorepo and the API's own repository."""
+    return next(p for p in Path(__file__).resolve().parents if (p / "docs" / "openapi.v1.json").is_file())
+
+
+def _env_example() -> Path:
+    root = _repo_root()
+    return root / "backend" / ".env.example" if (root / "backend" / ".env.example").is_file() else root / ".env.example"
 
 
 def test_defaults_load():
@@ -42,13 +50,13 @@ def test_error_names_the_variable():
 
 
 def test_every_tunable_is_in_env_example():
-    text = (REPO / "backend" / ".env.example").read_text(encoding="utf-8")
+    text = _env_example().read_text(encoding="utf-8")
     missing = [t.env for t in TUNABLES if t.env not in text]
     assert not missing, f"Add to backend/.env.example: {missing}"
 
 
 def test_generated_reference_is_up_to_date():
-    doc = (REPO / "docs" / "configuration.md").read_text(encoding="utf-8")
+    doc = (_repo_root() / "docs" / "configuration.md").read_text(encoding="utf-8")
     assert doc == render_reference(), (
         "docs/configuration.md is stale — run: python -m cvf_core.settings.tunables"
     )
