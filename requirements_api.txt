@@ -3,7 +3,7 @@
 #   uv pip compile requirements_api.txt --python-platform linux --python-version 3.12 --generate-hashes --no-header -o requirements_api.lock
 fastapi==0.141.1
 starlette==1.6.0
-pydantic==2.13.5
+pydantic==2.14.4
 python-multipart==0.0.32
 uvicorn[standard]==0.53.0
 numpy==2.5.2
