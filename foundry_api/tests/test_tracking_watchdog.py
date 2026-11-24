@@ -66,7 +66,9 @@ def test_tracking_job_model_carries_transient_fps():
     be persisted — to_dict/from_dict must not reference it, so a restart
     never restores a stale rate.
     """
-    models_file = API_DIR.parents[0] / "packages" / "cvf_core" / "cvf_core" / "domain" / "models.py"
+    import cvf_core.domain.models as core_models
+
+    models_file = Path(core_models.__file__)
     source = models_file.read_text(encoding="utf-8")
     assert "frames_per_second" in source, (
         "models.py TrackingJob must declare a frames_per_second field"
