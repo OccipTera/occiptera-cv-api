@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [development, main]
+  workflow_call:
+    secrets:
+      CORE_TOKEN:
+        required: true
+      CROSS_REPO_TOKEN:
+        required: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7.4-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Let pip read the private core repository
+        env:
+          CORE_TOKEN: ${{ secrets.CORE_TOKEN }}
+        run: git config --global url."https://x-access-token:${CORE_TOKEN}@github.com/".insteadOf "https://github.com/"
+      - name: Install
+        run: pip install -r requirements_dev.txt
+      - name: Syntax and undefined-name check (ruff)
+        run: |
+          pip install ruff==0.15.12
+          ruff check --select E9,F63,F7,F82 .
+      - name: Import order and unused imports (ruff)
+        run: ruff check --select I,F401 .
+      - name: Type check (mypy)
+        run: |
+          pip install mypy==2.4.1
+          python -m mypy foundry_api --exclude tests --ignore-missing-imports
+      - name: Tests
+        run: python -m pytest -q
+      - name: Configuration docs are current
+        run: |
+          python -m cvf_core.settings.tunables docs/configuration.md
+          git diff --exit-code docs/configuration.md
+      - name: Dependency locks are current
+        run: |
+          pip install uv
+          uv pip compile requirements_api.txt --python-platform linux --python-version 3.12 --generate-hashes --no-header -o requirements_api.lock
+          git diff --exit-code requirements_api.lock
+      - name: API docs and contract are current
+        run: |
+          python -m foundry_api.export_api_docs
+          git diff --exit-code docs/api.md docs/openapi.v1.json
+      - name: API style rules (Spectral)
+        run: npx --yes @stoplight/spectral-cli@6.15.0 lint docs/openapi.v1.json --fail-severity warn
+
+  contracts:
+    # The API must keep agreeing with the repositories that consume it. Skipped for forks, which have no token.
+    if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: api
+      - uses: actions/checkout@v4
+        with:
+          repository: OccipTera/occiptera-cv-infrastructure
+          ref: development
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          path: infra
+      - uses: actions/checkout@v4
+        with:
+          repository: OccipTera/occiptera-cv-ui
+          ref: development
+          token: ${{ secrets.CROSS_REPO_TOKEN }}
+          path: ui
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: api/requirements_dev.txt
+      - name: Let pip read the private core repository
+        env:
+          CORE_TOKEN: ${{ secrets.CORE_TOKEN }}
+        run: git config --global url."https://x-access-token:${CORE_TOKEN}@github.com/".insteadOf "https://github.com/"
+      - run: pip install -r api/requirements_dev.txt
+      - name: The infrastructure templates pass only settings the API reads
+        working-directory: api
+        env:
+          INFRA_DIR: ${{ github.workspace }}/infra
+        run: python -m pytest -q foundry_api/tests/test_infra_settings.py
+      - name: The web app's fixtures are real API responses
+        working-directory: api
+        env:
+          UI_FIXTURES_DIR: ${{ github.workspace }}/ui/src/test/fixtures
+        run: python -m pytest -q foundry_api/tests/test_web_contract_fixtures.py
+
+  image:
+    uses: OccipTera/occiptera-cv-infrastructure/.github/workflows/build-image.yml@v1
+    with:
+      name: cvf-api
+      dockerfile: Dockerfile
+      context: .
+    secrets:
+      core_token: ${{ secrets.CORE_TOKEN }}

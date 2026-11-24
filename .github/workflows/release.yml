@@ -1,0 +1,26 @@
+name: Release the API contract
+
+# Push a tag such as v1.4.0 to publish the API's contract (docs/openapi.v1.json) as a release asset and tell the web app's
+# repository, which opens a pull request that regenerates its typed client.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the release with the contract attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" docs/openapi.v1.json docs/api.md --generate-notes
+      - name: Tell the web app
+        env:
+          GH_TOKEN: ${{ secrets.CROSS_REPO_TOKEN }}
+        run: |
+          gh api repos/OccipTera/occiptera-cv-ui/dispatches \
+            -f event_type=api-contract-updated -f "client_payload[version]=${GITHUB_REF_NAME}"

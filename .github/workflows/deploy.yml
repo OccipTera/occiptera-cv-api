@@ -1,0 +1,49 @@
+name: Deploy the API
+
+# A push to development builds the image and deploys it to dev. A manual run can choose prod, which waits for the environment's
+# reviewers. Only the API's image changes; the infrastructure repository owns everything else about the app.
+on:
+  push:
+    branches: [development]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy
+        type: choice
+        options: [dev, prod]
+        default: dev
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    secrets:
+      CORE_TOKEN: ${{ secrets.CORE_TOKEN }}
+
+  image:
+    needs: ci
+    uses: OccipTera/occiptera-cv-infrastructure/.github/workflows/build-image.yml@v1
+    with:
+      name: cvf-api
+      dockerfile: Dockerfile
+      context: .
+      push: true
+      environment: ${{ inputs.environment || 'dev' }}
+    secrets:
+      core_token: ${{ secrets.CORE_TOKEN }}
+
+  deploy:
+    needs: image
+    uses: OccipTera/occiptera-cv-infrastructure/.github/workflows/deploy-app.yml@v1
+    with:
+      environment: ${{ inputs.environment || 'dev' }}
+      kind: app
+      resource: cvf-${{ inputs.environment || 'dev' }}-api
+      image: ${{ needs.image.outputs.image }}

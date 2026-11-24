@@ -1,0 +1,7 @@
+# Everything the API's test suite needs (used by CI and local setup):
+#   pip install -r requirements_dev.txt
+-r requirements_api.txt
+-r requirements_core.txt
+pytest==9.1.1
+# The test client (starlette.testclient) and the in-process stand-in for the media worker use these.
+httpx==0.28.1
