@@ -1,4 +1,5 @@
 name: Deploy the API
+# (Registered with GitHub on the first push after Actions was enabled.)
 
 # A push to development builds the image and deploys it to dev. A manual run can choose prod, which waits for the environment's
 # reviewers. Only the API's image changes; the infrastructure repository owns everything else about the app.
