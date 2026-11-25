@@ -447,7 +447,7 @@ class JobService:
             repo = getattr(self._c, repo_name, None)
             if repo is not None:
                 await asyncio.to_thread(repo.delete_by_job, job_id)
-        # Invalidate the per-job cache entries (plan §5.3) so a deleted job's
+        # Invalidate the per-job cache entries so a deleted job's
         # rows can't be served from a stale cache entry, plus the derived
         # dataset list (the deleted job's dataset folder no longer belongs).
         await self._c.cache.delete(

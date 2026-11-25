@@ -1,4 +1,4 @@
-"""Azurite integration tests (plan §4.1.8).
+"""Azurite integration tests.
 
 These exercise the **real** Azure Table SDK against a live Azurite emulator —
 the only place the ETag optimistic-concurrency paths and the real table

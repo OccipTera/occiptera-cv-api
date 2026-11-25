@@ -1,4 +1,4 @@
-"""Repository round-trip tests (plan §4.1.8).
+"""Repository round-trip tests.
 
 Every ``models.py`` field and every table entity type must survive the
 ``*_to_entity`` -> ``*_from_entity`` round-trip intact. These are pure unit

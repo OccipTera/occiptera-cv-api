@@ -1,4 +1,4 @@
-# API style rules for docs/openapi.v1.json (plan 05 §3). Run with:
+# API style rules for docs/openapi.v1.json. Run with:
 #   npx @stoplight/spectral-cli@6.15.0 lint docs/openapi.v1.json
 extends: ["spectral:oas"]
 rules:

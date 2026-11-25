@@ -58,7 +58,7 @@ class VideoService:
         return "video:list"
 
     async def list_videos(self) -> list[dict[str, Any]]:
-        """List uploaded videos (read-through the Stage 2 cache, plan §5.1)."""
+        """List uploaded videos (read-through the Stage 2 cache)."""
         key = self.video_list_cache_key()
         cached = await self._c.cache.get_json(key)
         if cached is not None:

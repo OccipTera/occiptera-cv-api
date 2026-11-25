@@ -60,7 +60,7 @@ def etag_update_kwargs(entity: Any) -> dict[str, Any]:
     return {"etag": etag, "match_condition": MatchConditions.IfNotModified}
 
 
-# Table names are fixed by the data model (plan §2). Centralizing them here
+# Table names are fixed by the data model. Centralizing them here
 # means the rest of the codebase never hardcodes a table name.
 TABLE_TRACKING_JOBS = "TrackingJobs"
 # Quality-check findings and the reviewer's decisions, one row per job. It was called "JobReannotations" (the old

@@ -182,7 +182,7 @@ class TrainingService:
         in-memory stream anymore (the old WS endpoint was removed in Phase 6).
         Worker-originated epoch/progress lines are not forwarded here: the
         training worker poller already publishes the curated training.* events
-        (plan §3.6).
+       .
         """
         run = self._runs.get(run_id)
         percent = round(run.get("percent", 0.0), 2) if run else 0.0
@@ -308,7 +308,7 @@ class TrainingService:
     async def _record_training_link(self, job_id: str, run_id: str, completed: bool) -> None:
         entity = entities.job_training_to_entity(job_id, run_id, completed, _now_iso())
         await asyncio.to_thread(self._training_repo.upsert_link, entity)
-        # Write-through invalidation (plan §5.3) — TTL is the backstop.
+        # Write-through invalidation — TTL is the backstop.
         await self._c.cache.delete(self.training_link_cache_key(job_id))
 
     # -- commands -----------------------------------------------------------

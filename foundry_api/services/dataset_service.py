@@ -156,7 +156,7 @@ class DatasetService:
         """List datasets: completed jobs plus any on-disk job folders.
 
         The single-job form resolves directly (no cache). The full-list form
-        is read-through the Stage 2 cache (plan §5.1): it is read on the
+        is read-through the Stage 2 cache: it is read on the
         "Use dataset" hub and changes only when a job completes or a dataset
         dir appears/disappears, so a short TTL collapses repeated directory
         scans. The job list is sourced from the table-backed

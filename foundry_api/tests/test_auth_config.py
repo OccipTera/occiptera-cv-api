@@ -1,6 +1,6 @@
 """AUTH_REQUIRE_PRODUCTION guard + auth config loading (Stage 4).
 
-The guard is the production bypass protection (plan §2.3): a deployment that
+The guard is the production bypass protection: a deployment that
 sets ``AUTH_REQUIRE_PRODUCTION=true`` must refuse to boot in ``disabled`` mode,
 so a misconfigured environment cannot silently run with authentication off.
 """

@@ -1,4 +1,4 @@
-"""Service layer: one service per aggregate (plan §3.2).
+"""Service layer: one service per aggregate.
 
 Commands and queries live on the same service classes (one service per
 aggregate) but are distinct methods. Routes never touch repositories or table

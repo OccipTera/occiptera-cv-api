@@ -267,7 +267,7 @@ class UserService:
     async def resolve_dev_user(self) -> User:
         """Resolve (creating on first use) the fixed local-dev identity.
 
-        Used only when ``AUTH_MODE=disabled`` (plan §2.3 Mode A). The dev
+        Used only when ``AUTH_MODE=disabled``. The dev
         identity uses the synthetic issuer ``local-dev`` so its rows are
         distinguishable from real users.
         """

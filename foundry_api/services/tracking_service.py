@@ -72,7 +72,7 @@ def _event_name(level: str, message: str, extra: dict[str, Any]) -> str:
 
     The dual-run window keeps the in-memory stream (old WS endpoints) and
     forwards the *same* event to NATS (gateway + archiver). The catalogue
-    (plan §4) is strict, so this is a small, deterministic heuristic over the
+    is strict, so this is a small, deterministic heuristic over the
     level + message + payload flags — not a free-form passthrough.
     """
     if extra.get("quality_check_started"):
@@ -391,7 +391,7 @@ class TrackingService:
         job.updated_at = datetime.now(timezone.utc).isoformat()
         await self._move_objects(job_id, TrackState.TRACKING, TrackState.TRACKED)
         # A completed job now has a dataset: drop the derived dataset list so
-        # the "Use dataset" hub shows it (plan §5.3).
+        # the "Use dataset" hub shows it.
         await self._c.cache.delete("dataset:list")
         await self.publish_log(job_id, "Tracking completed successfully.", "success")
         await self._jobs.persist(job)
@@ -827,7 +827,7 @@ class TrackingService:
             "type": "reanchor",
             "job_id": operation_id,
             "dataset_job_id": job_id,
-            # Owning user of the dataset job (plan §3.1); the re-anchor worker
+            # Owning user of the dataset job; the re-anchor worker
             # stamps it on its NATS events. Backward-compatible.
             "tenant_id": str(job.user_id) if job.user_id else None,
             "video_key": blob_keys.video_key(job_id, job.video_file),

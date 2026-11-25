@@ -209,8 +209,8 @@ def load_settings(path: Path | None = None) -> Settings:
         "AUTH_REQUIRE_PRODUCTION", bool(auth_cfg.get("requireProduction", False))
     )
     # Production deployments set AUTH_REQUIRE_PRODUCTION=true so a
-    # misconfigured environment cannot silently run with auth disabled
-    # (plan §2.3 "local dev cannot become a production bypass").
+    # misconfigured environment cannot silently run with auth disabled:
+    # local development cannot become a production bypass.
     if require_production and auth_mode == "disabled":
         raise ValueError(
             "AUTH_REQUIRE_PRODUCTION is set but AUTH_MODE=disabled. "

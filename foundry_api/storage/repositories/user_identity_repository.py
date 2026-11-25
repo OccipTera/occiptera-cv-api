@@ -3,7 +3,7 @@
 One row per verified ``(issuer, subject)`` pair. ``create`` is the
 duplicate-registration guard: Table Storage has no unique constraints, so a
 concurrent first-login race is resolved by the caller catching the 409
-(``ResourceExistsError``) and re-reading the winner's row (plan §2.5).
+(``ResourceExistsError``) and re-reading the winner's row.
 """
 
 from __future__ import annotations

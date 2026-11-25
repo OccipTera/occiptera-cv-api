@@ -1,4 +1,4 @@
-"""Redis implementation of the cache protocol (plan §5.3/§5.4).
+"""Redis implementation of the cache protocol.
 
 Design rules:
 - **Pass-through degradation.** Any Redis error (connection refused, timeout,

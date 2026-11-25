@@ -84,7 +84,7 @@ class UserRepository:
         """Return up to ``limit`` user rows, most recently created first.
 
         Used to adopt the newest orphaned user on a partial-failure retry
-        (plan §2.5). A single-partition query; the table is small.
+       . A single-partition query; the table is small.
         """
         result = self._factory.execute(
             lambda: list(self._client.query_entities("PartitionKey eq 'users'"))
