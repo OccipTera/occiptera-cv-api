@@ -22,7 +22,7 @@ jobs:
         image: redis:7.4-alpine
         ports: ["6379:6379"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -66,16 +66,16 @@ jobs:
     if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: api
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: OccipTera/occiptera-cv-infrastructure
           ref: development
           token: ${{ secrets.CROSS_REPO_TOKEN }}
           path: infra
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: OccipTera/occiptera-cv-ui
           ref: development
