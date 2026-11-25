@@ -13,7 +13,7 @@ server-sent event streams. It decodes no video; the workers do that.
 
 ## Develop
 ```
-pip install -r requirements_dev.txt        # needs read access to the core repository (see QWEN.md)
+pip install -r requirements_dev.txt        # needs read access to the core repository (a git `insteadOf` rule with a token that can read it, or `pip install -e ../occiptera-cv-core`)
 python -m pytest -q
 ruff check --select E9,F63,F7,F82 .
 ```
