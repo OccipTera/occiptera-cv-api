@@ -20,4 +20,4 @@ Tables, files in Blob Storage, work in Storage Queues, live logs and progress in
 4. The generated files (`docs/api.md`, `docs/openapi.v1.json`, `docs/configuration.md`) are rebuilt by CI;
    regenerate them after a route or tunable change, do not edit them by hand.
 5. Never put secrets or machine-specific paths in committed files. Never read or edit `.env`.
-6. Commit messages never mention an AI tool and carry no `Co-Authored-By` trailer. Do not push.
+6. Commit messages never mention an AI tool and carry no `Co-Authored-By` trailer. Do not push, and do not touch `development` or `main`; you work only on `qwen/lane-1`.

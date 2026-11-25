@@ -6,7 +6,8 @@ When you are working from the workspace, its `CLAUDE.md` applies first.
 
 ## Commits
 - Plain sentences: what changed and why. Do not mention Claude, Anthropic or any AI tool, and add no `Co-Authored-By` trailer.
-- Never push unless the owner says so for that action.
+- Never commit or push to `development` or `main`, and never force-push. Every change gets its own branch cut from `origin/development` (`feat/`, `fix/`, `chore/` or `docs/`); push that branch and open a pull request.
+- Never approve or merge a pull request and never enable auto-merge: the owner reviews and merges. The workspace `CLAUDE.md` ("Branches and pull requests") has the full rules.
 
 ## Rules for this repository
 - Public routes live only under `/api/v1`; the worker-only surface is `/internal/v1`.
