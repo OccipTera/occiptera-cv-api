@@ -457,7 +457,7 @@ class TestBlobUploads:
 
 
 def test_run_repository_etag_guard_against_real_table(table_factory):
-    """Plan 03: the conditional update must really lose when the row moved on."""
+    """The conditional update must really lose when the row moved on."""
     from cvf_core.domain.state_machine import RunState
     from cvf_core.queue.messages import JobKind
     from foundry_api.dispatch.runs import RunRecord, utcnow

@@ -1,4 +1,4 @@
-"""Short-lived read links for a job's media (plan 07 §4.4).
+"""Short-lived read links for a job's media.
 
 Browsers cannot send a bearer token with an ``<img>`` or ``<video>`` request, so
 media is handed out as signed links to storage instead of being proxied through

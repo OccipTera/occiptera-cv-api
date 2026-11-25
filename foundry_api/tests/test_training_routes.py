@@ -855,7 +855,7 @@ def test_noncontiguous_class_ids_are_remapped(env, tmp_path):
 
 
 def test_restart_marks_unfinished_training_runs_interrupted(fake_container):
-    """D12: runs left PREPARING/TRAINING/CANCELLING by a dead API are closed out."""
+    """Runs left PREPARING/TRAINING/CANCELLING by a dead API are closed out."""
     from foundry_api.storage import entities
 
     service = fake_container.services["training"]

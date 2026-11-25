@@ -3,7 +3,7 @@
 Run state lives in the ``trainingruns`` table (one row per run) — this
 replaces the in-memory ``training_runs`` dict + ``runs.json`` mirror. The
 job -> training linkage lives in ``jobtraining``. Runs are
-dispatched through the durable queue (plan 03); progress arrives via the run listener.
+dispatched through the durable queue; progress arrives via the run listener.
 
 Percent-only ticks are NOT persisted (same rule as the old ``runs.json``):
 only status transitions + a throttled percent are written, so a long run does
@@ -203,7 +203,7 @@ class TrainingService:
     async def _publish_realtime(
         self, run_id, run, message, level, done, progress_only, percent, status, extra=None,
     ) -> None:
-        """Mirror the event into the parent job's live stream (plan 04)."""
+        """Mirror the event into the parent job's live stream."""
         events = self._c.events
         job_id = run.get("annotationJobId") if run else None
         if events is None or not job_id:
@@ -452,7 +452,7 @@ class TrainingService:
         )
         await self._publish_end(run_id, "FAILED")
 
-    # -- durable dispatch (plan 03) -------------------------------------------------
+    # -- durable dispatch -----------------------------------------------------------
 
     def register_run_listener(self) -> None:
         runs = self._c.services.get("runs")

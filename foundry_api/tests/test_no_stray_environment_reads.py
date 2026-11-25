@@ -1,4 +1,4 @@
-"""Environment variables are read in the API's settings module only (plan 09 §8).
+"""Environment variables are read in the API's settings module only.
 
 Everything else asks that module. A direct ``os.environ`` read elsewhere hides a setting from the docs, skips validation and
 drifts from the deployment templates.

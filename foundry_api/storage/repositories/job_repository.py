@@ -67,7 +67,7 @@ class JobRepository:
         This used to be GET + create/update with an ETag read a moment
         earlier, which cost two requests and protected nothing: the ETag was
         always fresh. State transitions that need real optimistic concurrency
-        use a conditional update (plan 03), not this path.
+        use a conditional update, not this path.
         """
         self._factory.execute(
             lambda: self._client.upsert_entity(entity=entity, mode=UpdateMode.MERGE)

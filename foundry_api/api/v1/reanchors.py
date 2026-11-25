@@ -3,7 +3,7 @@
 Replaces ``POST /tracking/jobs/{id}/reanchor`` and
 ``GET /tracking/reanchors/{operationId}``. One request re-anchors one object;
 sending several objects as a single operation needs a worker change and is
-still to do (plan 05 §4).
+still to do.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Per-process fan-out hub and SSE stream assembly (plan 04 §4.4).
+"""Per-process fan-out hub and SSE stream assembly.
 
 One reader task does a single multi-stream ``XREAD BLOCK`` for every stream
 that currently has a local subscriber; each subscriber has a bounded queue.

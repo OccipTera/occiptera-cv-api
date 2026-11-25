@@ -1,4 +1,4 @@
-"""The web app's test fixtures are real API responses (plan 11 §7).
+"""The web app's test fixtures are real API responses.
 
 The React app's tests feed it these files, so they can only describe what the API
 really sends. This test regenerates them from the running app and fails when they

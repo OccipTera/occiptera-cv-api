@@ -1,4 +1,4 @@
-"""Plan 05 foundations: problem+json errors, health probes, job workspace
+"""Foundations: problem+json errors, health probes, job workspace
 aggregate and the atomic annotations save."""
 
 from __future__ import annotations

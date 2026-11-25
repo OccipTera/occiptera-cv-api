@@ -1,4 +1,4 @@
-"""Serialise writers of one job's annotations (plan 06).
+"""Serialise writers of one job's annotations.
 
 ``PUT /annotations`` checks ``If-Match`` against the current state and then writes
 several rows. Two saves racing between that check and the writes could both pass

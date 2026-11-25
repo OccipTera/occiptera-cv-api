@@ -1,4 +1,4 @@
-"""Plan 04 §4.6: a finished job's events are copied to Blob Storage and served from there."""
+"""A finished job's events are copied to Blob Storage and served from there."""
 
 import asyncio
 import gzip

@@ -1,4 +1,4 @@
-"""NotificationService: what happened, told to the person who owns it (plan 20).
+"""NotificationService: what happened, told to the person who owns it.
 
 One place to say "tell the user": any service calls :meth:`notify`. A notification is a small record kept per user, so it survives a
 restart, can be read or cleared one by one, and is pushed to the browser on the user's live stream (the same one the job cards use),

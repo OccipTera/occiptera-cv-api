@@ -1,4 +1,4 @@
-"""Worker-facing API (plan 03 §4.4): claim, heartbeat, complete, fail.
+"""Worker-facing API: claim, heartbeat, complete, fail.
 
 Workers never touch Tables or Redis; every state change is validated here by
 the run state machine. Authentication is a shared secret (local/dev) compared

@@ -1,4 +1,4 @@
-"""Plan 05: the v1 tracking-run endpoints on the real run service, with fake storage."""
+"""The v1 tracking-run endpoints on the real run service, with fake storage."""
 
 
 import pytest

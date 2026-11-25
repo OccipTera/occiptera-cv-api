@@ -1,4 +1,4 @@
-"""Audit events (plan 08 §3.4): sensitive actions and refusals leave one structured line each."""
+"""Audit events: sensitive actions and refusals leave one structured line each."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""``/api/v1/jobs/{jobId}/video-uploads`` - resumable block uploads (plan 07).
+"""``/api/v1/jobs/{jobId}/video-uploads`` - resumable block uploads.
 
 The browser PUTs each block to the API (``PUT .../blocks/{index}``), which
 stages it in a staging container; no storage address or signature ever reaches

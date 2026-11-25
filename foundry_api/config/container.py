@@ -67,10 +67,10 @@ class Container:
     # Authentication: internal users + external-identity mappings.
     user_repo: UserRepository | None = None
     user_identity_repo: UserIdentitiesRepository | None = None
-    # Centralized logging (plan CENTRALIZED-LOGGING-PLAN.md §3.9): the
+    # Centralized logging: the
     # archive index (None when fakes are injected in unit tests).
     log_archive_repo: LogArchiveRepository | None = None
-    # Durable dispatch runs (plan 03).
+    # Durable dispatch runs.
     run_repo: RunRepository | None = None
     # Stage 2 cache (NullCache when cache.enabled=false or in tests).
     cache: Cache = field(default_factory=NullCache)
@@ -78,7 +78,7 @@ class Container:
     services: dict[str, Any] = field(default_factory=dict)
     # Durable dispatch queue (None when dispatch is not configured).
     job_queue: Any = None
-    # Realtime (plan 04): the event publisher and the SSE fan-out hub, or None.
+    # Realtime: the event publisher and the SSE fan-out hub, or None.
     events: Any = None
     realtime_hub: Any = None
 
@@ -234,11 +234,11 @@ def build_container(
     from foundry_api.services.video_upload_service import VideoUploadService
 
     container.services["video_uploads"] = VideoUploadService(container)
-    # Authentication (plan AUTH-USER-MANAGEMENT-PLAN.md): internal user
+    # Authentication: internal user
     # identity. Wired last — it depends only on the user/identity/counter
     # repositories, which are already constructed above.
     container.services["user"] = UserService(container)
-    # Realtime logs/progress (plan 04): wired only when enabled (or a backend
+    # Realtime logs/progress: wired only when enabled (or a backend
     # is injected by tests). Redis being down degrades live updates, not jobs.
     if stream_backend is None and settings.realtime_enabled:
         if settings.realtime_backend == "memory":
@@ -275,7 +275,7 @@ def build_container(
             container.services["log_archive"] = archive
             container.events.on_terminal = archive.schedule
 
-    # Durable dispatch (plan 03): wired only when a queue is configured, so
+    # Durable dispatch: wired only when a queue is configured, so
     # deployments that have not enabled it keep the legacy path untouched.
     if job_queue is None:
         job_queue = _build_job_queue(settings)
@@ -291,7 +291,7 @@ def build_container(
         container.services["training"].register_run_listener()
         container.services["video_uploads"].register_run_listener()
         container.services["quality"].register_run_listener()
-        # One hook for every run that ends: the person is told (plan 20).
+        # One hook for every run that ends: the person is told.
         container.services["runs"].add_observer(container.services["notifications"].on_run_ended)
     return container
 

@@ -1,4 +1,4 @@
-"""Audit events (plan 08 §3.4): who did something sensitive, and what was refused.
+"""Audit events: who did something sensitive, and what was refused.
 
 Each event is one structured log line on the ``foundry.audit`` logger. Fields are
 opaque identifiers only (internal user id, job id, video id, a reason code): no

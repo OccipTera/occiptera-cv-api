@@ -1,4 +1,4 @@
-"""Plan 08 platform hardening: headers, body limit, rate limit, CORS lists."""
+"""Platform hardening: headers, body limit, rate limit, CORS lists."""
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

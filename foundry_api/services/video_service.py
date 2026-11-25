@@ -2,7 +2,7 @@
 
 Uploaded video *bytes* live in the ``videos`` blob container. Browsers upload
 straight to blob storage in blocks and a media worker checks the result
-(``VideoUploadService``, plan 07); the API never proxies or decodes media. This
+(``VideoUploadService``); the API never proxies or decodes media. This
 service lists videos, answers metadata questions from the row the media check
 wrote, and deletes a video with everything that belongs to it.
 """

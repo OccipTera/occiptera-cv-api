@@ -1,4 +1,4 @@
-"""Plan 06: upserts are one table round-trip, not GET + write."""
+"""Upserts are one table round-trip, not GET + write."""
 
 from foundry_api.storage.repositories.job_repository import JobRepository
 from foundry_api.storage.repositories.object_repository import ObjectRepository

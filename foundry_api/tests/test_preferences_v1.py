@@ -1,4 +1,4 @@
-"""Per-user interface preferences (plan 09): saved server-side, merged on PATCH."""
+"""Per-user interface preferences: saved server-side, merged on PATCH."""
 
 from fastapi.testclient import TestClient
 

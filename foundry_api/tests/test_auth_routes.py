@@ -1,4 +1,4 @@
-"""Tests for the auth routes + claim validation (plan AUTH-USER-MANAGEMENT-PLAN.md).
+"""Tests for the auth routes + claim validation.
 
 Covers the public ``/api/auth/mode`` endpoint, the authenticated ``/me`` and
 profile routes, the 401/403 paths, and the OIDC end-session URL construction

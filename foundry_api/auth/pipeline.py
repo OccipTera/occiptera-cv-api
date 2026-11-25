@@ -1,7 +1,7 @@
 """Authentication pipeline (mediator) — foundry_api adapter.
 
-The pipeline implementation moved to :mod:`cvf_core.auth.pipeline` (plan
-CENTRALIZED-LOGGING-PLAN.md — service split) so the Log Gateway runs the
+The pipeline implementation moved to :mod:`cvf_core.auth.pipeline` for the
+service split, so the Log Gateway runs the
 exact same identity resolution. This module adapts the shared primitives to
 the Tracking API's container:
 

@@ -98,7 +98,7 @@ def job_to_entity(
     return {
         "PartitionKey": "jobs",
         "RowKey": str(job.job_id),
-        # The single ownership column (plan AUTH-FULL-PIPELINE-AND-USER-SCOPING-PLAN.md):
+        # The single ownership column:
         # every other table resolves its owner through this job row.
         "userId": int(job.user_id),
         "name": job.name or "",

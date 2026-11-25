@@ -1,4 +1,4 @@
-"""RunService: the application layer of durable dispatch (plan 03 §4.4, §4.6).
+"""RunService: the application layer of durable dispatch.
 
 Every state change is ``load -> state_machine.apply -> conditional write``. A
 lost ETag race re-reads and retries a few times, so concurrent heartbeats,

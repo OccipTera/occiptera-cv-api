@@ -1,4 +1,4 @@
-"""Platform hardening middleware (plan 08 §3.4).
+"""Platform hardening middleware.
 
 * ``SecurityHeadersMiddleware`` — nosniff, referrer policy, HSTS over TLS and
   ``Cache-Control: no-store`` on responses that do not set their own caching.
@@ -6,7 +6,7 @@
   problem response, both by ``Content-Length`` and while streaming.
 * ``RateLimitMiddleware`` — per-user (else per-IP) sliding-window limits with
   separate read and command budgets; 429 + ``Retry-After`` when exceeded.
-  State is per process; a Redis-backed limiter replaces it with plan 04/06.
+  State is per process; a Redis-backed limiter is the intended replacement.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Long-term copy of a job's event stream (plan 04 §4.6).
+"""Long-term copy of a job's event stream.
 
 Redis holds a job's events while the job runs and for a retention window
 afterwards. When a job reaches a terminal state the whole stream is written to

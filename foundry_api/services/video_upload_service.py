@@ -1,4 +1,4 @@
-"""Block-upload lifecycle (plan 07).
+"""Block-upload lifecycle.
 
 Browsers upload blocks through the API (``PUT .../blocks/{index}``), which
 stages them into a *staging* container. On ``complete`` the API commits the

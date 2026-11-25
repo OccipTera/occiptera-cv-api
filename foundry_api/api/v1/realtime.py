@@ -1,4 +1,4 @@
-"""Realtime endpoints (plan 04 §4.4): live job events, history and card updates.
+"""Realtime endpoints: live job events, history and card updates.
 
 * ``GET /api/v1/jobs/{jobId}/events``  - SSE for one job (all scopes).
 * ``GET /api/v1/jobs/{jobId}/logs``    - history page, newest-last, cursor based.

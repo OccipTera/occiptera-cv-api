@@ -1,7 +1,7 @@
 """Tests for the per-object REST endpoints (jobs-endpoint decomposition).
 
 Objects moved out of the ``TrackingJobs`` row into the ``JobObjects`` table
-with dedicated endpoints (D4):
+with dedicated endpoints:
 - ``GET/POST /tracking/jobs/{id}/objects``
 - ``GET/PUT/DELETE /tracking/jobs/{id}/objects/{object_id}``
 

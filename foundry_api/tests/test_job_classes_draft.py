@@ -1,7 +1,7 @@
 """Tests for the per-class REST endpoints + POST /jobs class persistence.
 
 Classes moved out of the ``TrackingJobs`` row into the ``JobClasses`` table
-with dedicated endpoints (D4):
+with dedicated endpoints:
 - ``GET/POST /tracking/jobs/{id}/classes``
 - ``PUT/DELETE /tracking/jobs/{id}/classes/{class_id}``
 

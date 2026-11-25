@@ -1,7 +1,7 @@
 """Job-ownership guard — foundry_api adapter.
 
 The pure :func:`user_owns_job` predicate moved to :mod:`cvf_core.auth.ownership`
-(plan CENTRALIZED-LOGGING-PLAN.md — service split) so the Log Gateway
+for the service split, so the Log Gateway
 authorizes subscriptions with the same rule. This module keeps the
 request-scoped helpers (``ensure_job_owner`` / ``job_ids_for_user``), which
 depend on the Tracking API's ``JobService`` and container.

@@ -1,4 +1,4 @@
-"""Plan 04: publisher, hub and SSE stream semantics (in-memory stream backend)."""
+"""Publisher, hub and SSE stream semantics (in-memory stream backend)."""
 
 import asyncio
 import json

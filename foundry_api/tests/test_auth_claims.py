@@ -1,4 +1,4 @@
-"""Tests for OIDC Bearer JWT validation (Stage 1, plan AUTH-USER-MANAGEMENT-PLAN.md).
+"""Tests for OIDC Bearer JWT validation.
 
 Uses a locally-generated RSA key pair and a stubbed JWKS cache — no network,
 no real Entra. Verifies the signature, ``iss``/``aud``/``exp`` checks, and the
@@ -313,7 +313,7 @@ def test_bearer_token_exp_seconds_none_on_malformed_or_missing():
     assert bearer_token_exp_seconds(f"Bearer {token}") is None
 
 
-# --- plan 08: access tokens, id-token policy, JWKS refetch limits ------------
+# --- access tokens, id-token policy, JWKS refetch limits ---------------------
 
 def _config(**kw):
     from cvf_core.auth.claims import AuthConfig

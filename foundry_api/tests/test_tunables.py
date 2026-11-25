@@ -1,4 +1,4 @@
-"""Plan 09: tunables are validated, documented and in sync with the docs."""
+"""Tunables are validated, documented and in sync with the docs."""
 
 from pathlib import Path
 
@@ -63,7 +63,7 @@ def test_generated_reference_is_up_to_date():
 
 
 def test_the_split_uses_the_configured_fraction_and_seed(tmp_path, monkeypatch):
-    """Plan 09: the train/validation split is a setting, not a number buried in the code."""
+    """The train/validation split is a setting, not a number buried in the code."""
     from cvf_core.domain.training_images import ensure_train_val_split
     from cvf_core.settings import tunables
 

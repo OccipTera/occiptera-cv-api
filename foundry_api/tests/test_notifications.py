@@ -1,4 +1,4 @@
-"""The notification service, its endpoints and its producers (plan 20, N1 + N2).
+"""The notification service, its endpoints and its producers.
 
 A notification is a small per-user record: it is stored when it happens and pushed on the
 user's live stream, so the panel never polls. The tests cover the service rules (validation,

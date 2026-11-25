@@ -1,7 +1,7 @@
-"""Event-loop lag probe (plan 06 §8).
+"""Event-loop lag probe.
 
 A task sleeps for a short interval and records how late it wakes up. Blocking work
-on the loop shows up directly as lag, so ``p99`` here is the number the plan's
+on the loop shows up directly as lag, so ``p99`` here is the number the
 "under 20 ms" criterion is measured against. It is exposed on ``/health/ready``.
 """
 

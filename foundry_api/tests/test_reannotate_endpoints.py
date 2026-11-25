@@ -369,7 +369,7 @@ def _finish(runs, op_id, ok):
 
 
 def test_read_mask_centroid_matches_argwhere_and_threshold_is_shared(tmp_path):
-    """Plan 06: centroid without the N x 2 array, same value as before."""
+    """Centroid without the N x 2 array, same value as before."""
     import numpy as np
     from PIL import Image
 

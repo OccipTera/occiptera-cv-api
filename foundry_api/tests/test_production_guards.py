@@ -1,4 +1,4 @@
-"""AUTH_REQUIRE_PRODUCTION refuses a development-grade setup (plan 09 §8)."""
+"""AUTH_REQUIRE_PRODUCTION refuses a development-grade setup."""
 
 import pytest
 

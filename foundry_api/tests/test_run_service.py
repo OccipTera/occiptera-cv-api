@@ -1,4 +1,4 @@
-"""Plan 03: RunService against the fake run table, in-memory queue and fake blob."""
+"""RunService against the fake run table, in-memory queue and fake blob."""
 
 import asyncio
 from datetime import timedelta

@@ -1,4 +1,4 @@
-"""Stream backend port for the realtime module (plan 04 §4.2).
+"""Stream backend port for the realtime module.
 
 Redis Streams in production; ``InMemoryStreams`` is a faithful, deterministic
 stand-in for tests and for running without Redis. Only the operations the

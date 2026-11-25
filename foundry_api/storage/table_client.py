@@ -73,7 +73,7 @@ TABLE_TRAINING_RUNS = "TrainingRuns"
 TABLE_JOB_TRAINING = "JobTraining"
 TABLE_VIDEOS = "Videos"
 TABLE_APP_COUNTERS = "AppCounters"
-# Jobs endpoint decomposition (plan/JOBS-ENDPOINT-DECOMPOSITION-PLAN.md):
+# Jobs endpoint decomposition:
 # objects, classes and steps moved out of the TrackingJobs row into their own
 # tables (one row per object / per class / per job respectively).
 TABLE_JOB_OBJECTS = "JobObjects"
@@ -82,16 +82,16 @@ TABLE_JOB_STEPS = "JobSteps"
 TABLE_DATASET_VERSIONS = "DatasetVersions"
 # Named, published datasets (design: docs/design/published-datasets): versions belong to one of these.
 TABLE_DATASETS = "Datasets"
-# Authentication (plan AUTH-USER-MANAGEMENT-PLAN.md §2.5): internal users and
+# Authentication: internal users and
 # the external-identity -> user mapping.
 TABLE_USERS = "Users"
 TABLE_USER_IDENTITIES = "UserIdentities"
-# Centralized logging (plan CENTRALIZED-LOGGING-PLAN.md §3.9): the archive
+# Centralized logging: the archive
 # index. One row per archived log segment; retrieval is always per-job.
 TABLE_LOG_ARCHIVES = "LogArchives"
-# Durable dispatch (plan 03): one row per dispatched attempt of a job.
+# Durable dispatch: one row per dispatched attempt of a job.
 TABLE_JOB_RUNS = "JobRuns"
-# What happened, per user (plan 20): the notification panel. PartitionKey = user id, RowKey = newest first.
+# What happened, per user: the notification panel. PartitionKey = user id, RowKey = newest first.
 TABLE_NOTIFICATIONS = "Notifications"
 
 ALL_TABLES = (

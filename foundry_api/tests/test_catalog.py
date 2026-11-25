@@ -1,4 +1,4 @@
-"""The model catalog file is the one list of models (plan 09)."""
+"""The model catalog file is the one list of models."""
 
 import pytest
 

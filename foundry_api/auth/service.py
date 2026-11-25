@@ -1,4 +1,4 @@
-"""User identity service (plan AUTH-USER-MANAGEMENT-PLAN.md §2.4/§2.5).
+"""User identity service.
 
 Resolves a verified external identity to an internal ``User``, creating the
 account on first sight (open registration). All table I/O goes through the

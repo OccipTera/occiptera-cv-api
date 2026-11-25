@@ -1,4 +1,4 @@
-"""Plan 05: the v1 training-run endpoints (shape, ownership, idempotency, redirect)."""
+"""The v1 training-run endpoints (shape, ownership, idempotency, redirect)."""
 
 import pytest
 from fastapi.testclient import TestClient

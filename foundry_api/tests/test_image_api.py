@@ -1,4 +1,4 @@
-"""The API image build files agree with the code they package (plan 10)."""
+"""The API image build files agree with the code they package."""
 
 import re
 from pathlib import Path

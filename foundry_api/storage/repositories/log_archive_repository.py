@@ -1,4 +1,4 @@
-"""Repository for the ``LogArchives`` table (plan CENTRALIZED-LOGGING-PLAN.md §3.9).
+"""Repository for the ``LogArchives`` table.
 
 One row per archived log segment. Retrieval is always per-job, so the
 partition key is ``job_{job_id}`` and the row key is the segment's start

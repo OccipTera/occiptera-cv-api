@@ -300,7 +300,7 @@ class QualityService:
             "flaggedFrames": result.get("bad", 0),
         }
 
-    # -- worker results (plan 06 §3.6) ---------------------------------------------
+    # -- worker results -------------------------------------------------------------
 
     def register_run_listener(self) -> None:
         runs = self._c.services.get("runs")

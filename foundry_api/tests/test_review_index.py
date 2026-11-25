@@ -1,4 +1,4 @@
-"""Plan 06 §3.2: Review reads a small index and overrides document, not the dataset."""
+"""Review reads a small index and overrides document, not the dataset."""
 
 import json
 from pathlib import Path
