@@ -1,4 +1,4 @@
-"""Plan 05: /api/v1/me, /api/v1/auth/config and the recent-jobs command."""
+"""/api/v1/me, /api/v1/auth/config and the recent-jobs command."""
 
 import dataclasses
 

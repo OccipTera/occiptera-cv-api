@@ -1,4 +1,4 @@
-"""The API process never decodes media (plan 07): OpenCV and ffmpeg belong to the workers.
+"""The API process never decodes media: OpenCV and ffmpeg belong to the workers.
 
 If this fails, a module on the API side started importing a video library at the
 top level; move that work into a worker, or import it lazily inside the one code

@@ -1,4 +1,4 @@
-"""Realtime endpoints (plan 04 §4.4): live job events, history and card updates.
+"""Realtime endpoints: live job events, history and card updates.
 
 * ``GET /api/v1/jobs/{jobId}/events``  - SSE for one job (all scopes).
 * ``GET /api/v1/jobs/{jobId}/logs``    - history page, newest-last, cursor based.
@@ -21,7 +21,7 @@ from cvf_core.domain.models import TrackingJob, User
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.api.schemas import CamelModel
 from foundry_api.auth.access import require_job_access
-from foundry_api.auth.claims import bearer_token_exp_seconds
+from cvf_core.auth.claims import bearer_token_exp_seconds
 from foundry_api.dependencies import get_current_user
 from foundry_api.realtime.hub import stream_events
 from foundry_api.realtime.publisher import job_events_key, user_updates_key

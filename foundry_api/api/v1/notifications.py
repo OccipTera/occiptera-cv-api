@@ -1,4 +1,4 @@
-"""``/api/v1/me/notifications``: what happened, per user (plan 20).
+"""``/api/v1/me/notifications``: what happened, per user.
 
 Notifications are stored when they happen and pushed on the live stream (``GET /me/job-updates``, event kind ``notification``); this is
 where the panel reads them when it opens or reconnects, and where it marks them read or clears them.

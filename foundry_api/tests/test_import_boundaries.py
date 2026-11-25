@@ -1,4 +1,4 @@
-"""Who may import whom inside the API (plan 12 §4 step 4).
+"""Who may import whom inside the API.
 
 A small, dependency-free stand-in for import-linter: it reads every production module's imports and fails when one crosses a
 boundary. The rules keep the layers one-directional, so a storage module can never reach back up into a route, and no

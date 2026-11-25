@@ -1,4 +1,4 @@
-"""RFC 9457 ``application/problem+json`` error responses (plan 05).
+"""RFC 9457 ``application/problem+json`` error responses.
 
 Every error body keeps the legacy ``detail`` string (the client reads it) and
 adds ``type``, ``title``, ``status``, ``code`` and ``traceId``. Exception text

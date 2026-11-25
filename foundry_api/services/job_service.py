@@ -222,7 +222,7 @@ class JobService:
         objects_labeled = 0
         frames_reviewed = 0
         # Review state lives in its own table (not on the job row), so read it
-        # from there; ``job.review`` is never hydrated (D8).
+        # from there; ``job.review`` is never hydrated.
         review_repo = getattr(self._c, "review_repo", None)
         reviews: dict[str, dict[str, Any]] = {}
         if review_repo is not None:
@@ -383,7 +383,7 @@ class JobService:
     ) -> TrackingJob:
         """Upsert a job's slim fields (the Annotate autosave), no tracking.
 
-        Objects, classes and boxes are NOT part of this upsert (D4) — objects
+        Objects, classes and boxes are NOT part of this upsert — objects
         and classes have their own endpoints/services, and drawn seed boxes are
         fully derivable from the objects table. ``user_id`` stamps ownership
         when the upsert CREATES the row (draft allocation); it never changes
@@ -447,7 +447,7 @@ class JobService:
             repo = getattr(self._c, repo_name, None)
             if repo is not None:
                 await asyncio.to_thread(repo.delete_by_job, job_id)
-        # Invalidate the per-job cache entries (plan §5.3) so a deleted job's
+        # Invalidate the per-job cache entries so a deleted job's
         # rows can't be served from a stale cache entry, plus the derived
         # dataset list (the deleted job's dataset folder no longer belongs).
         await self._c.cache.delete(

@@ -1,4 +1,4 @@
-"""Plan 03: RunService against the fake run table, in-memory queue and fake blob."""
+"""RunService against the fake run table, in-memory queue and fake blob."""
 
 import asyncio
 from datetime import timedelta
@@ -121,7 +121,7 @@ def test_dead_worker_is_retried_then_failed_when_attempts_run_out(env):
 
     run(service.heartbeat("1001", record.attempt_id, "w2"))
     run(service.reconcile(now=utcnow() + timedelta(minutes=60)))
-    third = run(service.claim("1001", record.attempt_id, "w3", dequeue_count=3))
+    run(service.claim("1001", record.attempt_id, "w3", dequeue_count=3))
     run(service.heartbeat("1001", record.attempt_id, "w3"))
     final = run(service.reconcile(now=utcnow() + timedelta(minutes=90)))
     assert final[0].to_state is RunState.FAILED

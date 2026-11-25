@@ -1,4 +1,4 @@
-"""Plan 06: two saves of one job cannot both pass the If-Match check."""
+"""Two saves of one job cannot both pass the If-Match check."""
 
 import asyncio
 

@@ -1,4 +1,4 @@
-"""A run is one dispatched attempt of a job (plan 03 §4.3).
+"""A run is one dispatched attempt of a job.
 
 Stored in its own ``JobRuns`` table (PartitionKey=jobId, RowKey=attemptId), so
 the legacy job row is untouched and a job keeps its run history. All state

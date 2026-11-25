@@ -1,4 +1,4 @@
-"""Event publisher (plan 04 §4.1-4.3).
+"""Event publisher.
 
 Every producer (the API itself, and workers via the ingest endpoint) writes
 through this one class: it appends to the job's stream, refreshes the latest

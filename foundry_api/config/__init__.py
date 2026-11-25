@@ -89,7 +89,7 @@ class AuthSettings:
     # API audience (Application ID URI) carried by access tokens.
     api_audience: str = ""
     required_scope: str = "access_as_user"
-    # Transitional: accept the SPA's id_token as the bearer (plan 08).
+    # Transitional: accept the SPA's id_token as the bearer.
     accept_id_token: bool = False
     jwks_min_refresh_seconds: int = 300
     clock_skew_seconds: int = 60
@@ -113,14 +113,14 @@ class Settings:
     # Bind address for ``python -m foundry_api.main`` and the background log archiver switch.
     host: str = "0.0.0.0"
     port: int = 8000
-    # Durable dispatch (plan 03). Empty = dispatch disabled: the run endpoints
+    # Durable dispatch. Empty = dispatch disabled: the run endpoints
     # answer 503.
     queue_connection_string: str = ""
     queue_account_url: str = ""
     # Shared secret the workers present to /internal/v1/worker (local/dev; the
     # cloud uses the Worker app role instead). Empty disables the worker API.
     worker_shared_secret: str = ""
-    # Live logs/progress over Redis Streams + SSE (plan 04). Uses the same
+    # Live logs/progress over Redis Streams + SSE. Uses the same
     # Redis as the cache (REDIS_HOST/PORT/DB). Off by default.
     realtime_enabled: bool = False
     # Where the realtime streams live: "redis" (default, needed for more than one API replica and to survive a restart) or
@@ -184,7 +184,7 @@ def load_settings(path: Path | None = None) -> Settings:
     cors_raw = env_str("CORS_ORIGINS", "http://localhost:5173")
     cors_origins = tuple(o.strip() for o in cors_raw.split(",") if o.strip())
 
-    # Authentication (plan AUTH-USER-MANAGEMENT-PLAN.md §2.3). Default is
+    # Authentication. Default is
     # ``disabled`` (local dev, no Azure dependency). ``oidc`` requires an
     # issuer + client id; refuse to start misconfigured rather than silently
     # running open.
@@ -209,8 +209,8 @@ def load_settings(path: Path | None = None) -> Settings:
         "AUTH_REQUIRE_PRODUCTION", bool(auth_cfg.get("requireProduction", False))
     )
     # Production deployments set AUTH_REQUIRE_PRODUCTION=true so a
-    # misconfigured environment cannot silently run with auth disabled
-    # (plan §2.3 "local dev cannot become a production bypass").
+    # misconfigured environment cannot silently run with auth disabled:
+    # local development cannot become a production bypass.
     if require_production and auth_mode == "disabled":
         raise ValueError(
             "AUTH_REQUIRE_PRODUCTION is set but AUTH_MODE=disabled. "

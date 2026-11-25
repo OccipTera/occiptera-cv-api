@@ -1,4 +1,4 @@
-"""Contract rules every /api/v1 route must keep (plan 05 §9).
+"""Contract rules every /api/v1 route must keep.
 
 Checked across the whole route table, so a new route is covered without anyone
 remembering to add a test:

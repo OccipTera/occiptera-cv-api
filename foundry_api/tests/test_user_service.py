@@ -1,4 +1,4 @@
-"""Tests for the user identity service (Stage 0, plan AUTH-USER-MANAGEMENT-PLAN.md).
+"""Tests for the user identity service.
 
 Exercises the internal user id allocation, the (issuer, subject) -> user
 mapping, duplicate-registration protection, suspension, and the local-dev
@@ -152,7 +152,7 @@ def test_dev_user_is_stable_across_resolves(fake_container):
 
 
 def test_dangling_identity_mapping_raises_not_found(fake_container):
-    """D13: a mapping whose user row is gone must not crash with AttributeError."""
+    """A mapping whose user row is gone must not crash with AttributeError."""
     svc = _service(fake_container)
     asyncio.run(svc.resolve_or_create(_identity(subject="ghost")))
     fake_container.user_repo._rows.clear()
@@ -162,7 +162,7 @@ def test_dangling_identity_mapping_raises_not_found(fake_container):
 
 
 def test_resolved_user_is_cached_and_status_change_invalidates(fake_container):
-    """Plan 06: a returning user costs no table reads inside the TTL."""
+    """A returning user costs no table reads inside the TTL."""
     svc = _service(fake_container)
     user = asyncio.run(svc.resolve_or_create(_identity(subject="cached")))
 

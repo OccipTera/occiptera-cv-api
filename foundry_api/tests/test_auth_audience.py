@@ -14,8 +14,8 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from cvf_core.auth import claims as claims_module
-from foundry_api.auth.claims import IdentityValidationError, validate_bearer
-from foundry_api.config import AuthSettings
+from cvf_core.auth.claims import IdentityValidationError, validate_bearer
+from foundry_api.config import AuthSettings, auth_config_from_settings
 
 ISSUER = "https://login.microsoftonline.com/test-tenant/v2.0"
 SPA_CLIENT_ID = "11111111-1111-1111-1111-111111111111"
@@ -35,9 +35,9 @@ def key():
     return private
 
 
-def _settings(api_audience: str) -> AuthSettings:
-    return AuthSettings(mode="oidc", issuers=(ISSUER,), client_id=SPA_CLIENT_ID, dev_user="local-dev",
-                        require_production=False, jwks_host_override="", api_audience=api_audience)
+def _settings(api_audience: str):
+    return auth_config_from_settings(AuthSettings(mode="oidc", issuers=(ISSUER,), client_id=SPA_CLIENT_ID, dev_user="local-dev",
+                        require_production=False, jwks_host_override="", api_audience=api_audience))
 
 
 def _validate(key, audience, api_audience: str) -> bool:

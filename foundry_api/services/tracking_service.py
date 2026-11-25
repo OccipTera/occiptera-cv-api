@@ -1,7 +1,7 @@
 """TrackingService: SAM 2 run orchestration (behavior-preserving extraction).
 
 Holds the run orchestration that was in ``routes/tracking.py``: building the
-worker request, queueing it (plan 03), and the automated quality check after a
+worker request, queueing it, and the automated quality check after a
 run completes.
 
 All job state reads/writes go through ``JobService`` (the table-backed
@@ -72,7 +72,7 @@ def _event_name(level: str, message: str, extra: dict[str, Any]) -> str:
 
     The dual-run window keeps the in-memory stream (old WS endpoints) and
     forwards the *same* event to NATS (gateway + archiver). The catalogue
-    (plan §4) is strict, so this is a small, deterministic heuristic over the
+    is strict, so this is a small, deterministic heuristic over the
     level + message + payload flags — not a free-form passthrough.
     """
     if extra.get("quality_check_started"):
@@ -102,7 +102,7 @@ def _realtime_event(
     job: TrackingJob, job_id: str, level: str, message: str, done: bool, progress_only: bool,
     extra: dict[str, Any],
 ) -> dict[str, Any]:
-    """Shape one API ``publish_log`` call as a realtime event (plan 04 §4.1)."""
+    """Shape one API ``publish_log`` call as a realtime event."""
     name = _event_name(level, message, extra)
     data: dict[str, Any] = {
         "percent": round(float(job.progress), 1),
@@ -325,7 +325,7 @@ class TrackingService:
 
             request_payload = {
                 "job_id": job_id,
-                # Owning user (plan CENTRALIZED-LOGGING-PLAN.md §3.1): the
+                # Owning user: the
                 # worker stamps this on its NATS events. Server-derived — the
                 # worker never invents it. Backward-compatible: workers ignore
                 # unknown keys.
@@ -354,7 +354,7 @@ class TrackingService:
             runs = self._c.services.get("runs")
             if runs is None:
                 raise RuntimeError("Work dispatch is not configured")
-            # Durable dispatch (plan 03): hand the request to the queue and
+            # Durable dispatch: hand the request to the queue and
             # return. Progress, completion and failure arrive through the
             # worker API and the run listener below; this task holds no state.
             await runs.start_run(job_id, JobKind.TRACKING_RUN, job.user_id, request_payload)
@@ -391,7 +391,7 @@ class TrackingService:
         job.updated_at = datetime.now(timezone.utc).isoformat()
         await self._move_objects(job_id, TrackState.TRACKING, TrackState.TRACKED)
         # A completed job now has a dataset: drop the derived dataset list so
-        # the "Use dataset" hub shows it (plan §5.3).
+        # the "Use dataset" hub shows it.
         await self._c.cache.delete("dataset:list")
         await self.publish_log(job_id, "Tracking completed successfully.", "success")
         await self._jobs.persist(job)
@@ -422,7 +422,7 @@ class TrackingService:
             await self._abort_run(job_id)
             await self._publish_end(job_id, "FAILED")
 
-    # -- durable dispatch (plan 03) -----------------------------------------------
+    # -- durable dispatch ---------------------------------------------------------
 
     def register_run_listener(self) -> None:
         runs = self._c.services.get("runs")
@@ -827,7 +827,7 @@ class TrackingService:
             "type": "reanchor",
             "job_id": operation_id,
             "dataset_job_id": job_id,
-            # Owning user of the dataset job (plan §3.1); the re-anchor worker
+            # Owning user of the dataset job; the re-anchor worker
             # stamps it on its NATS events. Backward-compatible.
             "tenant_id": str(job.user_id) if job.user_id else None,
             "video_key": blob_keys.video_key(job_id, job.video_file),

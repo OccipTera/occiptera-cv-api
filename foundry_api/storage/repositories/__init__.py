@@ -1,4 +1,4 @@
-"""One repository per table (plan §3.3).
+"""One repository per table.
 
 Each exposes a small explicit method set — no generic "execute anything" DAO.
 All methods are synchronous; services call them via ``asyncio.to_thread``.

@@ -1,7 +1,7 @@
 """ReviewService: in-app dataset review (box overrides + complete).
 
 Box overrides are dataset-dir artifacts (``review/box_overrides.json``) applied
-at training time — they stay on disk (plan §2.8), accessed through the
+at training time — they stay on disk, accessed through the
 ``cvf_core.domain.overrides`` helpers. The review *state* (completed / framesReviewed)
 lives in the ``jobreview`` table (one row per job), replacing the
 ``job.review`` field on the job row.

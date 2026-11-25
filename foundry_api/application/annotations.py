@@ -1,6 +1,6 @@
 """Command: make a job's classes and objects match a desired state.
 
-Application layer (plan 05 §5): no HTTP, no request objects. The router checks the
+Application layer: no HTTP, no request objects. The router checks the
 caller and the ETag and translates these errors into responses; the rules live here.
 """
 

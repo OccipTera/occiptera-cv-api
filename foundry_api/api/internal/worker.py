@@ -1,4 +1,4 @@
-"""Worker-facing API (plan 03 §4.4): claim, heartbeat, complete, fail.
+"""Worker-facing API: claim, heartbeat, complete, fail.
 
 Workers never touch Tables or Redis; every state change is validated here by
 the run state machine. Authentication is a shared secret (local/dev) compared
@@ -67,7 +67,7 @@ async def require_worker(request: Request) -> None:
     if secret and hmac.compare_digest(token.encode(), secret.encode()):
         return
     if settings.auth.mode == "oidc":
-        from foundry_api.auth.claims import IdentityValidationError, validate_worker_bearer
+        from cvf_core.auth.claims import IdentityValidationError, validate_worker_bearer
         from foundry_api.config import auth_config_from_settings
 
         try:

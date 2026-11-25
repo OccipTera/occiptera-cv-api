@@ -1,5 +1,5 @@
 """Every environment variable the API config reads must be documented in
-``.env.example`` (plan 09 §3.3)."""
+``.env.example``."""
 
 import re
 from pathlib import Path

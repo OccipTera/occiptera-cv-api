@@ -1,7 +1,7 @@
 """Tests for the per-object REST endpoints (jobs-endpoint decomposition).
 
 Objects moved out of the ``TrackingJobs`` row into the ``JobObjects`` table
-with dedicated endpoints (D4):
+with dedicated endpoints:
 - ``GET/POST /tracking/jobs/{id}/objects``
 - ``GET/PUT/DELETE /tracking/jobs/{id}/objects/{object_id}``
 
@@ -103,18 +103,6 @@ def test_post_object_unknown_job_404(env):
 
 
 # ---------------------------------------------------------------------------
-# GET /jobs/{id}/objects  +  GET /jobs/{id}/objects/{object_id}
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# PUT /jobs/{id}/objects/{object_id}  (partial update)
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# DELETE /jobs/{id}/objects/{object_id}
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
 # DELETE /jobs/{id}/objects  (bulk clear, Issue 12)
 # ---------------------------------------------------------------------------
 
@@ -136,10 +124,6 @@ def test_sync_unknown_job_404(env):
     )
     assert resp.status_code == 404
 
-
-# ---------------------------------------------------------------------------
-# Slim job payload
-# ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
 # R3: _worker_objects_payload normalizes reanchor boxes (min/max)

@@ -1,4 +1,4 @@
-"""User identity service (plan AUTH-USER-MANAGEMENT-PLAN.md §2.4/§2.5).
+"""User identity service.
 
 Resolves a verified external identity to an internal ``User``, creating the
 account on first sight (open registration). All table I/O goes through the
@@ -267,7 +267,7 @@ class UserService:
     async def resolve_dev_user(self) -> User:
         """Resolve (creating on first use) the fixed local-dev identity.
 
-        Used only when ``AUTH_MODE=disabled`` (plan §2.3 Mode A). The dev
+        Used only when ``AUTH_MODE=disabled``. The dev
         identity uses the synthetic issuer ``local-dev`` so its rows are
         distinguishable from real users.
         """

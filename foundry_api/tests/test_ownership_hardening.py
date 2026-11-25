@@ -1,4 +1,4 @@
-"""Regression tests for plan 01 S1/S3: media + upload routes are owner-only.
+"""Regression tests: media + upload routes are owner-only.
 
 Before the fix, the upload-session / complete routes never checked
 ownership, and several media routes skipped the check whenever the job row
@@ -11,7 +11,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from cvf_core.blob import keys
@@ -180,27 +179,8 @@ def test_delete_foreign_video_is_404_and_keeps_blob(env):
     ) is not None
 
 
-@pytest.mark.parametrize("mode,allowed", [("disabled", True), ("oidc", False)])
-def test_legacy_access_only_in_disabled_mode(mode, allowed):
-    from foundry_api.auth.ownership import ensure_legacy_access
-
-    request = SimpleNamespace(
-        app=SimpleNamespace(
-            state=SimpleNamespace(
-                container=SimpleNamespace(settings=SimpleNamespace(auth=SimpleNamespace(mode=mode)))
-            )
-        )
-    )
-    if allowed:
-        ensure_legacy_access(request)
-    else:
-        with pytest.raises(HTTPException) as exc:
-            ensure_legacy_access(request)
-        assert exc.value.status_code == 404
-
-
 # ---------------------------------------------------------------------------
-# S7 / S8 / S9: docs gating, error hygiene, public user projection
+# Docs gating, error hygiene, public user projection
 # ---------------------------------------------------------------------------
 
 
@@ -273,7 +253,7 @@ def test_training_error_classification_is_safe():
 
 
 # ---------------------------------------------------------------------------
-# D2 / D6: restart recovery keeps drafts; delete leaves the stop signal
+# Restart recovery keeps drafts; delete leaves the stop signal
 # ---------------------------------------------------------------------------
 
 
@@ -302,12 +282,12 @@ def test_mark_interrupted_keeps_drafts_and_dataset_path(fake_container):
 
 
 # ---------------------------------------------------------------------------
-# D7: class ids stay unique after a middle class is deleted
+# Class ids stay unique after a middle class is deleted
 # ---------------------------------------------------------------------------
 
 
 def test_delete_job_cascades_training_runs_and_log_archives(fake_container):
-    """D14: deleting a job removes its training runs, artifacts and log archives."""
+    """Deleting a job removes its training runs, artifacts and log archives."""
     import asyncio
 
     from foundry_api.auth.service import USER_ID_BASE
@@ -360,7 +340,7 @@ def test_deleting_a_running_job_cancels_its_run(fake_container):
 
 
 def test_sas_has_start_time_and_https_only_on_tls_stores():
-    """S10 (partial): SAS tokens carry a start time; https-only when the store is https."""
+    """SAS tokens carry a start time; https-only when the store is https."""
     from urllib.parse import parse_qs
 
     from cvf_core.blob.client import BlobClient
@@ -385,7 +365,7 @@ def test_sas_has_start_time_and_https_only_on_tls_stores():
 
 
 def test_job_stats_count_reviewed_frames_from_review_table(fake_container):
-    """D8: framesReviewed came from a never-hydrated job.review (always 0)."""
+    """framesReviewed came from a never-hydrated job.review (always 0)."""
     import asyncio
 
     from foundry_api.auth.service import USER_ID_BASE

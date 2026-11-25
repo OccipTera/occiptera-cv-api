@@ -1,7 +1,7 @@
 """Tests for the per-class REST endpoints + POST /jobs class persistence.
 
 Classes moved out of the ``TrackingJobs`` row into the ``JobClasses`` table
-with dedicated endpoints (D4):
+with dedicated endpoints:
 - ``GET/POST /tracking/jobs/{id}/classes``
 - ``PUT/DELETE /tracking/jobs/{id}/classes/{class_id}``
 
@@ -84,18 +84,3 @@ def test_list_classes_unknown_job_404(env):
     assert client.get("/tracking/jobs/nope/classes").status_code == 404
 
 
-# ---------------------------------------------------------------------------
-# POST /jobs/{id}/classes
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# PUT /jobs/{id}/classes/{class_id}
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# DELETE /jobs/{id}/classes/{class_id}
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# POST /tracking/jobs persists objects + classes to the new tables
-# ---------------------------------------------------------------------------

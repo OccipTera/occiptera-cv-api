@@ -159,7 +159,7 @@ async def lifespan(app: FastAPI):
                 type(exc).__name__,
                 exc,
             )
-    # Durable dispatch (plan 03): make sure every job queue and its poison
+    # Durable dispatch: make sure every job queue and its poison
     # queue exists. Idempotent; a failure degrades dispatch, not the API.
     if container.job_queue is not None:
         try:
@@ -207,7 +207,7 @@ async def lifespan(app: FastAPI):
             "Durable job dispatch is not configured (set AZURE_QUEUE_CONNECTION_STRING or "
             "AZURE_QUEUE_ACCOUNT_URL). Tracking, re-anchor and training runs will answer 503."
         )
-    # Dispatch reconciler (plan 03): repairs expired leases and lost messages.
+    # Dispatch reconciler: repairs expired leases and lost messages.
     reconciler_task = None
     runs_service = container.services.get("runs")
     interval = get_tunables().dispatch_reconcile_interval_seconds

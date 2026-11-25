@@ -1,4 +1,4 @@
-"""Plan 05: GET/POST /api/v1/jobs (cursor list with stats, one-call draft create)."""
+"""GET/POST /api/v1/jobs (cursor list with stats, one-call draft create)."""
 
 import pytest
 from fastapi.testclient import TestClient

@@ -1,4 +1,4 @@
-"""Plan 07: the v1 block-upload lifecycle against fake storage and the real run service."""
+"""The v1 block-upload lifecycle against fake storage and the real run service."""
 
 import asyncio
 

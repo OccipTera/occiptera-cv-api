@@ -1,10 +1,9 @@
 """JobObjectsService: per-job object tracks (own table, own endpoints).
 
-The job's object tracks moved out of the ``TrackingJobs`` row into the
-``JobObjects`` table (one row per object) —
-plan/JOBS-ENDPOINT-DECOMPOSITION-PLAN.md D4. Every backend-internal object
+The job's object tracks live in the ``JobObjects`` table (one row per
+object), not in the ``TrackingJobs`` row. Every backend-internal object
 mutation (re-anchor results, end-frame on tracking completion) goes through
-this service (D4), and each mutation re-syncs the job row's maintained
+this service, and each mutation re-syncs the job row's maintained
 ``objectsCount`` column so the job list keeps working without a table query.
 """
 

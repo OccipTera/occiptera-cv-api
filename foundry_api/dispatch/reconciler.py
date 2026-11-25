@@ -1,4 +1,4 @@
-"""Reconciler decision logic (plan 03 §4.6) — pure, no I/O.
+"""Reconciler decision logic — pure, no I/O.
 
 The periodic task (run by the replica holding the reconciler blob lease) loads
 run snapshots, calls :func:`plan`, then executes the returned actions with

@@ -1,4 +1,4 @@
-"""Idempotency keys for commands that start work (plan 03 / plan 05).
+"""Idempotency keys for commands that start work.
 
 A client that retries a request after a timeout sends the same
 ``Idempotency-Key``. The first request records ``key -> job id`` (plus a

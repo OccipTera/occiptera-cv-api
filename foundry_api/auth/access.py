@@ -1,4 +1,4 @@
-"""Route-level authorisation: who may touch a job (plan 08 §3.3).
+"""Route-level authorisation: who may touch a job.
 
 ``require_job_access`` is a FastAPI dependency. A router (or route) that carries
 it cannot forget the ownership check: the request is refused with 404 before the

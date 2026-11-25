@@ -1,6 +1,6 @@
 """Every /api/v1 route is behind a signed-in user, and job/run routes check ownership.
 
-Plan 08 §8: the guarantee comes from the route table, not from each handler
+The guarantee comes from the route table, not from each handler
 remembering to check. Add a route without the right dependency and this fails.
 """
 

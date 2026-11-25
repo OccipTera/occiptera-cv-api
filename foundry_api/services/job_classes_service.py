@@ -1,8 +1,7 @@
 """JobClassesService: per-job annotation classes (own table, own endpoints).
 
-The job's class list (``[{"id","name","color"}]``) moved out of the
-``TrackingJobs`` row into the ``JobClasses`` table (one row per class) —
-plan/JOBS-ENDPOINT-DECOMPOSITION-PLAN.md D4.
+The job's class list (``[{"id","name","color"}]``) lives in the
+``JobClasses`` table (one row per class), not in the ``TrackingJobs`` row.
 
 **Contract:** the class ``id`` is the zero-based index string into the
 ordered class list — ``ObjectTrack.class_id`` is an index into this list,

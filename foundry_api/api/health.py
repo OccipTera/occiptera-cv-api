@@ -1,4 +1,4 @@
-"""Unauthenticated liveness / readiness probes (plan 05 §3)."""
+"""Unauthenticated liveness / readiness probes."""
 
 from __future__ import annotations
 

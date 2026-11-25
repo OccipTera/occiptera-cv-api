@@ -65,7 +65,7 @@ def test_public_url_preserves_nested_key_and_full_query():
 
 
 def test_pinned_download_refuses_a_changed_file(tmp_path):
-    """Plan 07 section 4.3: a worker downloading with the validated ETag must not get swapped bytes."""
+    """A worker downloading with the validated ETag must not get swapped bytes."""
     import pytest
 
     from cvf_core.blob.client import BlobModifiedError

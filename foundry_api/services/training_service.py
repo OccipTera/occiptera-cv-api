@@ -3,7 +3,7 @@
 Run state lives in the ``trainingruns`` table (one row per run) — this
 replaces the in-memory ``training_runs`` dict + ``runs.json`` mirror. The
 job -> training linkage lives in ``jobtraining``. Runs are
-dispatched through the durable queue (plan 03); progress arrives via the run listener.
+dispatched through the durable queue; progress arrives via the run listener.
 
 Percent-only ticks are NOT persisted (same rule as the old ``runs.json``):
 only status transitions + a throttled percent are written, so a long run does
@@ -182,7 +182,7 @@ class TrainingService:
         in-memory stream anymore (the old WS endpoint was removed in Phase 6).
         Worker-originated epoch/progress lines are not forwarded here: the
         training worker poller already publishes the curated training.* events
-        (plan §3.6).
+       .
         """
         run = self._runs.get(run_id)
         percent = round(run.get("percent", 0.0), 2) if run else 0.0
@@ -203,7 +203,7 @@ class TrainingService:
     async def _publish_realtime(
         self, run_id, run, message, level, done, progress_only, percent, status, extra=None,
     ) -> None:
-        """Mirror the event into the parent job's live stream (plan 04)."""
+        """Mirror the event into the parent job's live stream."""
         events = self._c.events
         job_id = run.get("annotationJobId") if run else None
         if events is None or not job_id:
@@ -308,7 +308,7 @@ class TrainingService:
     async def _record_training_link(self, job_id: str, run_id: str, completed: bool) -> None:
         entity = entities.job_training_to_entity(job_id, run_id, completed, _now_iso())
         await asyncio.to_thread(self._training_repo.upsert_link, entity)
-        # Write-through invalidation (plan §5.3) — TTL is the backstop.
+        # Write-through invalidation — TTL is the backstop.
         await self._c.cache.delete(self.training_link_cache_key(job_id))
 
     # -- commands -----------------------------------------------------------
@@ -452,7 +452,7 @@ class TrainingService:
         )
         await self._publish_end(run_id, "FAILED")
 
-    # -- durable dispatch (plan 03) -------------------------------------------------
+    # -- durable dispatch -----------------------------------------------------------
 
     def register_run_listener(self) -> None:
         runs = self._c.services.get("runs")

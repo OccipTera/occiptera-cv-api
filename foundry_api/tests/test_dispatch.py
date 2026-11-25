@@ -1,4 +1,4 @@
-"""Plan 03 foundations: message contract, queue semantics, state machine, reconciler."""
+"""Foundations: message contract, queue semantics, state machine, reconciler."""
 
 from datetime import datetime, timedelta, timezone
 

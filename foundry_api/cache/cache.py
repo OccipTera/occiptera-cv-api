@@ -12,7 +12,7 @@ from typing import Any, Protocol, runtime_checkable
 
 @runtime_checkable
 class Cache(Protocol):
-    """A minimal JSON-string cache (plan §5.3).
+    """A minimal JSON-string cache.
 
     All methods are best-effort: implementations must never raise for a
     backend outage — a cache failure degrades to a table read, it must not

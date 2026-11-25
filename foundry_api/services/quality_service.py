@@ -8,7 +8,7 @@ state.
 
 The dataset-dir review files (``review/exclusions.json``) are NOT migrated —
 they are hot-path artifacts consumed by the QC worker in the same filesystem
-(plan §2.8). They stay on disk, accessed here.
+. They stay on disk, accessed here.
 
 Per-frame checks (CPU-only, no GPU / SAM2 dependencies):
 
@@ -183,7 +183,7 @@ class QualityService:
         entity["issuesBlobKey"] = issues_blob_key
         entity["issueCount"] = len(issues)
         await asyncio.to_thread(self._reannotation_repo.upsert, entity)
-        # Write-through invalidation (plan §5.3): drop the cached read after
+        # Write-through invalidation: drop the cached read after
         # the table write succeeds. Failure is tolerated — the TTL is the
         # backstop and the table is authoritative.
         await self._c.cache.delete(self.reannotation_cache_key(job_id))
@@ -195,7 +195,7 @@ class QualityService:
     async def get_reannotation(self, job_id: str) -> dict[str, Any] | None:
         """Return the persisted QC state for a job (``None`` if never checked).
 
-        Read-through the Stage 2 cache (plan §5.1): this is the hot QC read
+        Read-through the Stage 2 cache: this is the hot QC read
         (polled by the Track & fix UI), so a warm hit avoids a table round
         trip. Only non-``None`` values are cached; a never-checked job is a
         cheap single-row 404 on the table.
@@ -300,7 +300,7 @@ class QualityService:
             "flaggedFrames": result.get("bad", 0),
         }
 
-    # -- worker results (plan 06 §3.6) ---------------------------------------------
+    # -- worker results -------------------------------------------------------------
 
     def register_run_listener(self) -> None:
         runs = self._c.services.get("runs")

@@ -1,7 +1,7 @@
 """Repository for the ``JobRuns`` table (one row per dispatched attempt).
 
 Updates are conditional on the ETag read with the row, so two writers cannot
-both win a state transition (plan 03 §4.3).
+both win a state transition.
 """
 
 from __future__ import annotations

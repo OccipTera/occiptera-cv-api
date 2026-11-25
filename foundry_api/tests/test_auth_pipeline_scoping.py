@@ -1,5 +1,4 @@
-"""Tests for the auth pipeline + user-scoping (plan
-AUTH-FULL-PIPELINE-AND-USER-SCOPING-PLAN.md).
+"""Tests for the auth pipeline + user-scoping.
 
 Covers:
 - the pipeline middleware: public allowlist stays open, protected routes

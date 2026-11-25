@@ -1,4 +1,4 @@
-"""Client-safe error messages and helpers (plan 01 S8).
+"""Client-safe error messages and helpers.
 
 Rule: an HTTP response, a live log event, or a persisted run error shown to
 the user never carries raw exception text, stack traces, filesystem paths,

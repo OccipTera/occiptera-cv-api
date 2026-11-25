@@ -1,1 +1,1 @@
-"""Version 1 of the public API (plan 05)."""
+"""Version 1 of the public API."""

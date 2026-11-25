@@ -2,7 +2,7 @@
 
 Uploaded video *bytes* live in the ``videos`` blob container. Browsers upload
 straight to blob storage in blocks and a media worker checks the result
-(``VideoUploadService``, plan 07); the API never proxies or decodes media. This
+(``VideoUploadService``); the API never proxies or decodes media. This
 service lists videos, answers metadata questions from the row the media check
 wrote, and deletes a video with everything that belongs to it.
 """
@@ -58,7 +58,7 @@ class VideoService:
         return "video:list"
 
     async def list_videos(self) -> list[dict[str, Any]]:
-        """List uploaded videos (read-through the Stage 2 cache, plan §5.1)."""
+        """List uploaded videos (read-through the Stage 2 cache)."""
         key = self.video_list_cache_key()
         cached = await self._c.cache.get_json(key)
         if cached is not None:

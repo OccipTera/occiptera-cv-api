@@ -1,4 +1,4 @@
-"""Plan 04 endpoints: history, ownership, worker ingest and SSE through the app."""
+"""Endpoints: history, ownership, worker ingest and SSE through the app."""
 
 import asyncio
 import dataclasses

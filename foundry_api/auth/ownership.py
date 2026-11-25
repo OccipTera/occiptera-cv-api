@@ -1,7 +1,7 @@
 """Job-ownership guard — foundry_api adapter.
 
 The pure :func:`user_owns_job` predicate moved to :mod:`cvf_core.auth.ownership`
-(plan CENTRALIZED-LOGGING-PLAN.md — service split) so the Log Gateway
+for the service split, so the Log Gateway
 authorizes subscriptions with the same rule. This module keeps the
 request-scoped helpers (``ensure_job_owner`` / ``job_ids_for_user``), which
 depend on the Tracking API's ``JobService`` and container.
@@ -34,18 +34,6 @@ async def ensure_job_owner(user: User, job_id: str, request: Request):
         audit("access.denied", user=user.user_id, job=job_id, found=job is not None)
         raise HTTPException(status_code=404, detail="Job not found")
     return job
-
-
-def ensure_legacy_access(request: Request) -> None:
-    """Gate a job-less (legacy) resource: allowed in ``disabled`` mode only.
-
-    Legacy uploads/datasets predate ownership and carry no owner, so they
-    follow the same rule as unowned (``user_id == 0``) jobs: visible to the
-    single dev user in ``disabled`` mode, invisible (404) to everyone in
-    ``oidc`` mode. Never "skip the check because there is no job row".
-    """
-    if not _disabled_mode(request):
-        raise HTTPException(status_code=404, detail="Not found")
 
 
 async def job_ids_for_user(user: User, request: Request) -> set[str]:
@@ -95,6 +83,6 @@ async def ensure_run_owner(user: User, run_id: str, request: Request) -> str:
 
 
 __all__ = [
-    "ensure_job_owner", "ensure_legacy_access", "ensure_run_owner", "job_ids_for_user", "published_job_ids_for_user",
+    "ensure_job_owner", "ensure_run_owner", "job_ids_for_user", "published_job_ids_for_user",
     "user_owns_job",
 ]
