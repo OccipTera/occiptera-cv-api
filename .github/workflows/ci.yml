@@ -23,7 +23,7 @@ jobs:
         ports: ["6379:6379"]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -81,7 +81,7 @@ jobs:
           ref: development
           token: ${{ secrets.CROSS_REPO_TOKEN }}
           path: ui
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
