@@ -74,7 +74,7 @@ def error_codes() -> str:
 
 
 def main() -> None:
-    docs = Path(__file__).resolve().parents[2] / "docs"
+    docs = Path(__file__).resolve().parents[1] / "docs"
     docs.mkdir(parents=True, exist_ok=True)
     (docs / "api.md").write_text(render(), encoding="utf-8")
     import json
