@@ -186,8 +186,8 @@ async def change_quality_issues(
         if body.action == "restore":
             result = await service.restore_issue_actions(job_id, body.frame_ids, body.object_id)
             return QualityIssueChange(action="restore", applied=result["restored"], skipped=result["skipped"])
-        legacy = {"accept": "accepted", "ignore": "ignored", "mark-not-visible": "not_visible", "mark-reannotated": "reannotated"}[body.action]
-        result = await service.apply_issue_actions_bulk(job_id, legacy, body.frame_ids, body.object_id)
+        service_action = {"accept": "accepted", "ignore": "ignored", "mark-not-visible": "not_visible", "mark-reannotated": "reannotated"}[body.action]
+        result = await service.apply_issue_actions_bulk(job_id, service_action, body.frame_ids, body.object_id)
         return QualityIssueChange(action=body.action, applied=result["applied"], skipped=result.get("skipped", []))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

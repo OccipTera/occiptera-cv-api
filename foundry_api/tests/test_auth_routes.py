@@ -58,7 +58,7 @@ def test_me_is_stable_across_requests(fake_container):
 def test_logout_end_session_url_strips_v2_0():
     """The end-session URL is ``{tenant-base}/oauth2/v2.0/logout`` — the issuer
     minus its trailing ``/v2.0`` (no doubled path segment)."""
-    from foundry_api.auth.claims import end_session_url
+    from cvf_core.auth.claims import end_session_url
 
     assert end_session_url("https://login.microsoftonline.com/t/v2.0") == (
         "https://login.microsoftonline.com/t/oauth2/v2.0/logout"
@@ -68,7 +68,7 @@ def test_logout_end_session_url_strips_v2_0():
 def test_logout_end_session_url_uses_jwks_host_override():
     """For External ID tenants the end-session endpoint is served from the
     custom-domain host — the same override the JWKS fetch uses."""
-    from foundry_api.auth.claims import end_session_url
+    from cvf_core.auth.claims import end_session_url
 
     assert end_session_url(
         "https://70e32804.ciamlogin.com/70e32804/v2.0",

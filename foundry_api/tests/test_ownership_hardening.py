@@ -11,7 +11,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from cvf_core.blob import keys
@@ -178,25 +177,6 @@ def test_delete_foreign_video_is_404_and_keeps_blob(env):
     assert container.blob_client.get_size(
         container.settings.blob.video_container, keys.video_key(FOREIGN_JOB, "victim.mp4")
     ) is not None
-
-
-@pytest.mark.parametrize("mode,allowed", [("disabled", True), ("oidc", False)])
-def test_legacy_access_only_in_disabled_mode(mode, allowed):
-    from foundry_api.auth.ownership import ensure_legacy_access
-
-    request = SimpleNamespace(
-        app=SimpleNamespace(
-            state=SimpleNamespace(
-                container=SimpleNamespace(settings=SimpleNamespace(auth=SimpleNamespace(mode=mode)))
-            )
-        )
-    )
-    if allowed:
-        ensure_legacy_access(request)
-    else:
-        with pytest.raises(HTTPException) as exc:
-            ensure_legacy_access(request)
-        assert exc.value.status_code == 404
 
 
 # ---------------------------------------------------------------------------

@@ -67,7 +67,7 @@ async def require_worker(request: Request) -> None:
     if secret and hmac.compare_digest(token.encode(), secret.encode()):
         return
     if settings.auth.mode == "oidc":
-        from foundry_api.auth.claims import IdentityValidationError, validate_worker_bearer
+        from cvf_core.auth.claims import IdentityValidationError, validate_worker_bearer
         from foundry_api.config import auth_config_from_settings
 
         try:

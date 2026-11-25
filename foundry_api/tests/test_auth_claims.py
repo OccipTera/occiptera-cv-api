@@ -13,9 +13,9 @@ import jwt as pyjwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from foundry_api.auth import claims as claims_module
-from foundry_api.auth.claims import IdentityValidationError, validate_bearer
-from foundry_api.config import AuthSettings
+from cvf_core.auth import claims as claims_module
+from cvf_core.auth.claims import IdentityValidationError, validate_bearer
+from foundry_api.config import AuthSettings, auth_config_from_settings
 
 ISSUER = "https://login.microsoftonline.com/test-tenant/v2.0"
 CLIENT_ID = "test-client-id"
@@ -23,7 +23,7 @@ KID = "test-kid-1"
 
 
 def _settings():
-    return AuthSettings(
+    return auth_config_from_settings(AuthSettings(
         mode="oidc",
         issuers=(ISSUER,),
         client_id=CLIENT_ID,
@@ -31,7 +31,7 @@ def _settings():
         require_production=False,
         jwks_host_override="",
         accept_id_token=True,  # these tests are about ID tokens; the default now rejects them
-    )
+    ))
 
 
 @pytest.fixture()
@@ -187,7 +187,7 @@ def test_jwks_host_override_swaps_host_only():
     """External ID: token `iss` is the default host, but the JWKS is served
     from the custom-domain host. The override must swap scheme+netloc only,
     preserving the tenant path."""
-    from foundry_api.auth.claims import _apply_jwks_host_override
+    from cvf_core.auth.claims import _apply_jwks_host_override
 
     default_iss = (
         "https://70e32804-8661-4b90-969c-f364920c5e57.ciamlogin.com/"
@@ -203,7 +203,7 @@ def test_jwks_host_override_swaps_host_only():
 
 def test_jwks_host_override_noop_when_blank():
     """A blank override leaves the issuer untouched (standard tenants)."""
-    from foundry_api.auth.claims import _apply_jwks_host_override
+    from cvf_core.auth.claims import _apply_jwks_host_override
 
     iss = "https://login.microsoftonline.com/t/v2.0"
     assert _apply_jwks_host_override(iss, "") == iss
@@ -297,14 +297,14 @@ def _b64url(data: dict) -> str:
 
 
 def test_bearer_token_exp_seconds_reads_exp_claim():
-    from foundry_api.auth.claims import bearer_token_exp_seconds
+    from cvf_core.auth.claims import bearer_token_exp_seconds
 
     token = f"{_b64url({'alg': 'RS256'})}.{_b64url({'exp': 1234567890})}.sig"
     assert bearer_token_exp_seconds(f"Bearer {token}") == 1234567890.0
 
 
 def test_bearer_token_exp_seconds_none_on_malformed_or_missing():
-    from foundry_api.auth.claims import bearer_token_exp_seconds
+    from cvf_core.auth.claims import bearer_token_exp_seconds
 
     assert bearer_token_exp_seconds(None) is None
     assert bearer_token_exp_seconds("Bearer not-a-jwt") is None

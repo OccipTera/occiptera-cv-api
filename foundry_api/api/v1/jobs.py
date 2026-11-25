@@ -1,14 +1,10 @@
 """``/api/v1/jobs`` — workspace aggregate read and atomic annotation save.
 
-Both replace chatty flows of the legacy routes (plan 05 §1.3):
-
 * ``GET /api/v1/jobs/{jobId}?include=...`` returns what opening a job used to
   need ~8 calls for: job, classes, objects, workflow steps, stored video
   metadata, a read URL for the media and the quality state.
 * ``PUT /api/v1/jobs/{jobId}/annotations`` replaces a job's classes and objects
   in one validated request instead of N sequential per-object/class calls.
-
-The legacy routes stay until the new client ships.
 """
 
 from __future__ import annotations

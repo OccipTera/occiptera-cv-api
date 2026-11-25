@@ -36,18 +36,6 @@ async def ensure_job_owner(user: User, job_id: str, request: Request):
     return job
 
 
-def ensure_legacy_access(request: Request) -> None:
-    """Gate a job-less (legacy) resource: allowed in ``disabled`` mode only.
-
-    Legacy uploads/datasets predate ownership and carry no owner, so they
-    follow the same rule as unowned (``user_id == 0``) jobs: visible to the
-    single dev user in ``disabled`` mode, invisible (404) to everyone in
-    ``oidc`` mode. Never "skip the check because there is no job row".
-    """
-    if not _disabled_mode(request):
-        raise HTTPException(status_code=404, detail="Not found")
-
-
 async def job_ids_for_user(user: User, request: Request) -> set[str]:
     """The set of job ids owned by ``user`` (for list-endpoint filtering).
 
@@ -95,6 +83,6 @@ async def ensure_run_owner(user: User, run_id: str, request: Request) -> str:
 
 
 __all__ = [
-    "ensure_job_owner", "ensure_legacy_access", "ensure_run_owner", "job_ids_for_user", "published_job_ids_for_user",
+    "ensure_job_owner", "ensure_run_owner", "job_ids_for_user", "published_job_ids_for_user",
     "user_owns_job",
 ]
