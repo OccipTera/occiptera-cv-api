@@ -302,9 +302,11 @@ async def targets(
     was saved). A machine's ``reason`` when it is not available: ``offline``,
     ``paused``, ``not_enough_vram``, ``update_required`` or ``workload_not_allowed``.
     """
-    service = get_compute_service(request)
     job_kind = _kind_from_query(kind)
-    if not workloads.offloadable(job_kind):
+    container = request.app.state.container
+    service = container.services.get("compute")
+    # No machines on this server, or a kind that never runs on one: the cloud is the only place (the picker is hidden).
+    if service is None or not container.settings.compute_machines_enabled or not workloads.offloadable(job_kind):
         return TargetsOut(default="cloud", targets=[TargetOut(type="cloud", available=True)])
     minimum = request.app.state.container.settings.connector_min_version
     saved = await request.app.state.container.services["user"].get_preferences(user.user_id)

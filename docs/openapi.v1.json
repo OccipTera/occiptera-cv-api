@@ -1524,6 +1524,172 @@
         "title": "LogPage",
         "type": "object"
       },
+      "MachineCurrentRun": {
+        "properties": {
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "kind"
+        ],
+        "title": "MachineCurrentRun",
+        "type": "object"
+      },
+      "MachineGpu": {
+        "properties": {
+          "freeVramMb": {
+            "title": "Freevrammb",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "vramMb": {
+            "title": "Vrammb",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "vramMb",
+          "freeVramMb"
+        ],
+        "title": "MachineGpu",
+        "type": "object"
+      },
+      "MachineList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MachineOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "MachineList",
+        "type": "object"
+      },
+      "MachineOut": {
+        "properties": {
+          "allowedKinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowedkinds",
+            "type": "array"
+          },
+          "connectorVersion": {
+            "title": "Connectorversion",
+            "type": "string"
+          },
+          "currentRun": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineCurrentRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpus": {
+            "items": {
+              "$ref": "#/components/schemas/MachineGpu"
+            },
+            "title": "Gpus",
+            "type": "array"
+          },
+          "lastSeenAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastseenat"
+          },
+          "machineId": {
+            "title": "Machineid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "online": {
+            "title": "Online",
+            "type": "boolean"
+          },
+          "os": {
+            "title": "Os",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "machineId",
+          "name",
+          "os",
+          "connectorVersion",
+          "online",
+          "status"
+        ],
+        "title": "MachineOut",
+        "type": "object"
+      },
+      "MachineUpdate": {
+        "additionalProperties": false,
+        "description": "Rename a machine and/or choose which workloads it may run.",
+        "properties": {
+          "allowedKinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowedkinds"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "MachineUpdate",
+        "type": "object"
+      },
       "MarkRead": {
         "additionalProperties": false,
         "properties": {
@@ -1922,6 +2088,29 @@
           }
         },
         "title": "OutputResult",
+        "type": "object"
+      },
+      "PairingCodeOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "expiresAt": {
+            "title": "Expiresat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expiresAt",
+          "command"
+        ],
+        "title": "PairingCodeOut",
         "type": "object"
       },
       "PatchJob": {
@@ -2696,6 +2885,78 @@
         "title": "StartTrainingRun",
         "type": "object"
       },
+      "TargetOut": {
+        "properties": {
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "machineId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machineid"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "TargetOut",
+        "type": "object"
+      },
+      "TargetsOut": {
+        "properties": {
+          "default": {
+            "title": "Default",
+            "type": "string"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/TargetOut"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "default",
+          "targets"
+        ],
+        "title": "TargetsOut",
+        "type": "object"
+      },
       "TrackingModelOption": {
         "properties": {
           "default": {
@@ -3463,6 +3724,29 @@
         ],
         "title": "Waiting",
         "type": "object"
+      },
+      "WorkloadOut": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "needs": {
+            "title": "Needs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "needs"
+        ],
+        "title": "WorkloadOut",
+        "type": "object"
       }
     }
   },
@@ -3542,6 +3826,208 @@
         "summary": "Base models available for training",
         "tags": [
           "Training runs"
+        ]
+      }
+    },
+    "/api/v1/compute/machines": {
+      "get": {
+        "description": "The machines paired to your account, with their live status.\n\nA machine is online when it checked in within the last 90 seconds.",
+        "operationId": "compute_listMachines",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Your machines",
+        "tags": [
+          "Compute"
+        ]
+      }
+    },
+    "/api/v1/compute/machines/{machine_id}": {
+      "delete": {
+        "description": "Revokes the machine: it can do nothing from then on. Work running on it\nends with \"machine removed\" when its lease expires.",
+        "operationId": "compute_removeMachine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove a machine",
+        "tags": [
+          "Compute"
+        ]
+      },
+      "patch": {
+        "description": "Changes the machine's name and/or the workloads it may run.\n\n``allowedKinds`` is a list of workload kinds (``GET /compute/workloads``\nlists them); a kind the machine cannot meet is refused.",
+        "operationId": "compute_updateMachine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MachineUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename a machine or choose which workloads it may run",
+        "tags": [
+          "Compute"
+        ]
+      }
+    },
+    "/api/v1/compute/pairing-codes": {
+      "post": {
+        "description": "A one-time code for pairing a machine: shown once, ten minutes, single use.",
+        "operationId": "compute_createPairingCode",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingCodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Create a pairing code for a machine",
+        "tags": [
+          "Compute"
+        ]
+      }
+    },
+    "/api/v1/compute/targets": {
+      "get": {
+        "description": "The data behind the \"where to run\" picker for one workload.\n\n``default`` is the choice remembered for this workload (``cloud`` when none\nwas saved). A machine's ``reason`` when it is not available: ``offline``,\n``paused``, ``not_enough_vram``, ``update_required`` or ``workload_not_allowed``.",
+        "operationId": "compute_targets",
+        "parameters": [
+          {
+            "description": "The workload, e.g. tracking.run.",
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "The workload, e.g. tracking.run.",
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Where a workload can run, and why a machine cannot",
+        "tags": [
+          "Compute"
+        ]
+      }
+    },
+    "/api/v1/compute/workloads": {
+      "get": {
+        "description": "The offloadable workloads the web app may offer, with what each needs in words.\n\nThe canary (``compute.selftest``) is not among them.",
+        "operationId": "compute_workloads",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkloadOut"
+                  },
+                  "title": "Response Compute Workloads",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The workloads a machine may run",
+        "tags": [
+          "Compute"
         ]
       }
     },

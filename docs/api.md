@@ -18,6 +18,17 @@
 - **Limits**: `429` when you have too many runs or uploads in progress.
 
 
+## Compute
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/compute/machines` | Your machines | `compute_listMachines` |
+| PATCH | `/api/v1/compute/machines/{machine_id}` | Rename a machine or choose which workloads it may run | `compute_updateMachine` |
+| DELETE | `/api/v1/compute/machines/{machine_id}` | Remove a machine | `compute_removeMachine` |
+| POST | `/api/v1/compute/pairing-codes` | Create a pairing code for a machine | `compute_createPairingCode` |
+| GET | `/api/v1/compute/targets` | Where a workload can run, and why a machine cannot | `compute_targets` |
+| GET | `/api/v1/compute/workloads` | The workloads a machine may run | `compute_workloads` |
+
 ## Dataset
 
 | Method | Path | What it does | Operation id |
