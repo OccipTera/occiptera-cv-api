@@ -142,7 +142,9 @@ def test_no_container_is_given_a_storage_key_or_connection_string():
     for path in [INFRA / "main.bicep", *sorted((INFRA / "modules").glob("*.bicep"))]:
         _skip_if_no_infra()
         text = path.read_text(encoding="utf-8")
-        names = set(re.findall(r"\{ name: '([A-Z][A-Z0-9_]+)'", text))
+        # Only entries that carry a value in the template itself: one that points at a Key Vault secret (secretRef) is how a
+        # key is supposed to reach a container.
+        names = set(re.findall(r"\{ name: '([A-Z][A-Z0-9_]+)', value:", text))
         keyish = {n for n in names if "CONNECTION_STRING" in n or n.endswith("_KEY")} - {"APPLICATIONINSIGHTS_CONNECTION_STRING"}
         assert not keyish, f"{path.name} gives a container a secret by name: {sorted(keyish)}"
         assert "allowSharedKeyAccess: true" not in text, f"{path.name} enables shared-key access on storage"
@@ -217,4 +219,19 @@ def test_without_redis_the_api_has_no_cache_keeps_streams_in_memory_and_runs_one
     assert "{ name: 'CACHE_ENABLED', value: 'false' }" in main
     assert "{ name: 'REALTIME_BACKEND', value: 'memory' }" in main
     assert "maxReplicas: enableRedis ? 3 : 1" in main
-    assert "secrets: enableRedis ?" in main  # no Key Vault secret reference without Redis
+    # No Key Vault secret reference for Redis without Redis (the list may also carry the machines' secret).
+    assert "secrets: enableRedis ?" in main or "secrets: concat(enableRedis ?" in main
+
+
+def test_machines_are_off_by_default_and_their_signing_key_comes_only_from_key_vault():
+    main = _read_infra("main.bicep")
+    if "enableMachines" not in main:
+        pytest.skip("this infrastructure checkout predates machines")
+    assert "param enableMachines bool = false" in main
+    assert "{ name: 'COMPUTE_MACHINES_ENABLED', value: 'true' }" in main
+    assert "{ name: 'RUN_TOKEN_SIGNING_KEY', secretRef: 'run-token-key' }" in main
+    assert "{ name: 'RUN_TOKEN_SIGNING_KEY', value:" not in main
+    for env in ("dev", "prod"):
+        params = _read_infra(f"parameters/{env}.bicepparam")
+        assert "param enableMachines = false" in params
+        assert "readEnvironmentVariable('RUN_TOKEN_SIGNING_KEY', '')" in params
