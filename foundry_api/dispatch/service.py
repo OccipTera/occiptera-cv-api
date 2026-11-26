@@ -217,6 +217,7 @@ class RunService:
         if not created:  # astronomically unlikely, but never overwrite
             raise RunConflict("Attempt id collision; retry.")
         if on_machine:
+            assert self._line is not None  # checked above
             await self._line.put(run)
         else:
             await self._send(run, trace_id)
