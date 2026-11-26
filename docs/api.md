@@ -74,6 +74,7 @@
 | Method | Path | What it does | Operation id |
 |---|---|---|---|
 | GET | `/api/v1/jobs/{job_id}/runs` | List every background run of the job, newest first | `jobRuns_list` |
+| POST | `/api/v1/jobs/{job_id}/runs/{run_id}/retarget` | Move a waiting machine run to the cloud | `jobRuns_retarget` |
 
 ## Jobs
 

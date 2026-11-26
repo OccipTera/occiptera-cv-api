@@ -18,14 +18,30 @@ from cvf_core.blob import keys
 from cvf_core.blob.client import BlobStorageError
 from cvf_core.domain.catalog import load_catalog
 from cvf_core.domain.models import User
+from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
-from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.api.schemas import (
+    CamelModel,
+    Placement,
+    StrictRequest,
+    Waiting,
+    placement_view,
+    waiting_view,
+)
 from foundry_api.auth.access import require_job_access, require_run_access
 from foundry_api.auth.ownership import (
     ensure_job_owner,
     ensure_run_owner,
     job_ids_for_user,
     published_job_ids_for_user,
+)
+from foundry_api.compute.targets import (
+    ComputeTarget,
+    MachineNotFound,
+    NoMachines,
+    TargetNotAllowed,
+    resolve_placement,
+    to_http,
 )
 from foundry_api.dependencies import get_current_user, get_training_service
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
@@ -41,6 +57,8 @@ class StartTrainingRun(StrictRequest):
     image_size: int = Field(default=640, gt=0, le=8192)
     # The published version to train on. Without it, the newest ready version is used.
     version_id: str | None = Field(default=None, max_length=64)
+    # Where the run goes: the cloud (the default) or one of the user's machines.
+    target: ComputeTarget | None = None
 
 
 class TrainingRunSummary(CamelModel):
@@ -55,6 +73,8 @@ class TrainingRunSummary(CamelModel):
     error: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
+    placement: Placement | None = None
+    waiting: Waiting | None = None
 
 
 class TrainingRunDetail(TrainingRunSummary):
@@ -71,20 +91,34 @@ async def _run_owner_check(run_id: str, user: User, request: Request) -> None:
     await ensure_run_owner(user, run_id, request)
 
 
-async def dispatch_training(job_id: str, body: "StartTrainingRun", request: Request, user: User) -> str:
+async def dispatch_training(job_id: str, body: StartTrainingRun, request: Request, user: User) -> str:
     """Check the caller's limit, prepare and queue the run; returns its id."""
     runs = request.app.state.container.services.get("runs")
     if runs is None:
         raise HTTPException(status_code=503, detail="Work dispatch is not configured.")
     from foundry_api.dispatch.service import RunLimitReached
 
+    # Where the run goes: the request's target, else the saved choice, else the cloud.
+    saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
+    saved_choice = (saved.get("computeTargets") or {}).get(JobKind.TRAINING_RUN.value)
+    try:
+        placement = await resolve_placement(
+            JobKind.TRAINING_RUN, body.target, user.user_id,
+            compute=request.app.state.container.services.get("compute"), saved=saved_choice,
+        )
+    except (TargetNotAllowed, MachineNotFound, NoMachines) as exc:
+        raise to_http(exc) from exc
     try:
         await runs.ensure_capacity(user.user_id)
     except RunLimitReached as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from exc
     try:
+        kwargs: dict = {}
+        if placement is not None and placement.type == "machine":
+            kwargs["placement"] = placement
         return await get_training_service(request).start_training(
             job_id, body.model_id, body.epochs, body.batch_size, body.image_size, body.version_id, user.user_id,
+            **kwargs,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -147,14 +181,35 @@ async def start_training_run(
             run_id = await store.lookup(user.user_id, key, fp) or await start()
             await store.remember(user.user_id, key, fp, run_id)
     response.headers["Location"] = f"/api/v1/training-runs/{run_id}"
-    return await _summary(request, run_id)
+    return await _summary(request, run_id, user)
 
 
-async def _summary(request: Request, run_id: str) -> dict[str, Any]:
+async def _placement_fields(request: Request, run: dict[str, Any], user: User) -> tuple[Placement | None, Waiting | None]:
+    """The placement and waiting fields of a training run, from its JobRuns row (none for a cloud run)."""
+    runs = request.app.state.container.services.get("runs")
+    job_id = run.get("jobId")
+    if runs is None or not job_id:
+        return None, None
+    from foundry_api.dispatch.service import RunNotFound
+
+    try:
+        record = await runs.get(str(job_id), run["runId"])
+    except RunNotFound:
+        return None, None
+    machines = []
+    if record.on_machine:
+        service = request.app.state.container.services.get("compute")
+        if service is not None:
+            machines = await service.list_machines(user.user_id)
+    return placement_view(record, machines), waiting_view(record, machines)
+
+
+async def _summary(request: Request, run_id: str, user: User) -> dict[str, Any]:
     runs = await get_training_service(request).list_runs()
     for run in runs:
         if run["runId"] == run_id:
-            return run
+            placement, waiting = await _placement_fields(request, run, user)
+            return {**run, "placement": placement, "waiting": waiting}
     raise HTTPException(status_code=404, detail="Training run not found.")
 
 
@@ -173,7 +228,10 @@ async def list_training_runs(
     runs = await get_training_service(request).list_runs(job_ids=owned)
     if status:
         runs = [r for r in runs if r["status"] == status.upper()]
-    return runs
+    return [
+        {**run, "placement": p, "waiting": w}
+        for run, (p, w) in zip(runs, [await _placement_fields(request, r, user) for r in runs])
+    ]
 
 
 @router.get("/api/v1/training-runs/{run_id}", response_model=TrainingRunDetail,
@@ -187,7 +245,7 @@ async def get_training_run(
 ):
     """``?include=metrics`` adds the per-epoch chart series."""
     await _run_owner_check(run_id, user, request)
-    detail = dict(await _summary(request, run_id))
+    detail = dict(await _summary(request, run_id, user))
     if include == "metrics":
         metrics = await get_training_service(request).get_run_metrics(run_id)
         if metrics is None:
@@ -208,7 +266,7 @@ async def cancel_training_run(run_id: str, request: Request, user: User = Depend
         raise HTTPException(status_code=404, detail="Training run not found") from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return await _summary(request, run_id)
+    return await _summary(request, run_id, user)
 
 
 @router.get("/api/v1/training-runs/{run_id}/artifacts/model", status_code=302,

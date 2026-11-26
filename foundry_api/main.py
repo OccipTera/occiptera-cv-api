@@ -333,9 +333,11 @@ if _DEFAULT_SETTINGS.compute_machines_enabled:
 
     app.include_router(artifacts_router)
 app.include_router(v1_jobs_router)
+from foundry_api.api.v1.runs import retarget_router as v1_runs_retarget_router  # noqa: E402
 from foundry_api.api.v1.runs import router as v1_runs_router  # noqa: E402
 
 app.include_router(v1_runs_router)
+app.include_router(v1_runs_retarget_router)
 from foundry_api.api.v1.job_runs import router as v1_job_runs_router  # noqa: E402
 
 app.include_router(v1_job_runs_router)

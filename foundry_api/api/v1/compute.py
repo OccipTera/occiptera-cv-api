@@ -5,6 +5,10 @@ A signed-in user creates a one-time pairing code and hands it to the machine
 minutes and is single use; a user keeps at most three unused codes. The
 write route is rate limited like the others (the middleware) and, on top of
 that, at most 10 codes per hour per user.
+
+The same router serves the user's machines (list, rename, remove), the
+targets a workload may run on (the data behind the "where to run" picker)
+and the workloads the server can send to a machine.
 """
 
 from __future__ import annotations
@@ -12,11 +16,17 @@ from __future__ import annotations
 import time
 from collections import defaultdict, deque
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import Field
 
+from cvf_core.domain import workloads
 from cvf_core.domain.models import User
+from cvf_core.queue.messages import JobKind
 from foundry_api.api.connector.auth import get_compute_service
-from foundry_api.api.schemas import CamelModel
+from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.compute.models import ConnectorRecord
+from foundry_api.compute.service import MachineNotFoundError
+from foundry_api.compute.workloads import min_vram_mb
 from foundry_api.dependencies import get_current_user
 
 router = APIRouter(prefix="/api/v1/compute", tags=["Compute"])
@@ -67,3 +77,246 @@ async def create_pairing_code(
         )
     code = await service.create_pairing_code(user.user_id)
     return PairingCodeOut(code=code.code, expires_at=code.expires_at.isoformat(), command=code.command)
+
+
+# -- my machines ---------------------------------------------------------------
+
+
+class MachineGpu(CamelModel):
+    name: str
+    vram_mb: int
+    free_vram_mb: int
+
+
+class MachineCurrentRun(CamelModel):
+    job_id: str
+    kind: str
+
+
+class MachineOut(CamelModel):
+    machine_id: str
+    name: str
+    os: str
+    connector_version: str
+    online: bool
+    status: str
+    last_seen_at: str | None = None
+    gpus: list[MachineGpu] = Field(default_factory=list)
+    current_run: MachineCurrentRun | None = None
+
+
+class MachineList(CamelModel):
+    items: list[MachineOut]
+
+
+class MachineUpdate(StrictRequest):
+    """Rename a machine and/or choose which workloads it may run."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=60)
+    allowed_kinds: list[str] | None = Field(default=None, max_length=16)
+
+
+def _machine_view(connector: ConnectorRecord, service, minimum: str) -> MachineOut:
+    """One machine as the list sends it.
+
+    ``status`` is what the machine reported, except a machine below the minimum
+    connector version reads ``update_required`` (the server will not send it
+    work until it is updated). ``gpus`` and ``currentRun`` come from the
+    machine's last heartbeat.
+    """
+    status = "update_required" if service.update_required(connector, minimum) else connector.status
+    capabilities = connector.capabilities or {}
+    gpus = [
+        MachineGpu(
+            name=str(g.get("name") or ""),
+            vram_mb=int(g.get("vramMb") or 0),
+            free_vram_mb=int(g.get("freeVramMb") or 0),
+        )
+        for g in capabilities.get("gpus") or []
+        if isinstance(g, dict)
+    ]
+    current_run = None
+    running = capabilities.get("running") or []
+    if isinstance(running, list) and running and isinstance(running[0], dict):
+        first = running[0]
+        current_run = MachineCurrentRun(
+            job_id=str(first.get("jobId") or ""), kind=str(first.get("kind") or "")
+        )
+    return MachineOut(
+        machine_id=connector.connector_id,
+        name=connector.name,
+        os=connector.os,
+        connector_version=connector.connector_version,
+        online=connector.online(),
+        status=status,
+        last_seen_at=connector.last_seen_at.isoformat() if connector.last_seen_at else None,
+        gpus=gpus,
+        current_run=current_run,
+    )
+
+
+@router.get("/machines", response_model=MachineList, operation_id="compute_listMachines",
+            summary="Your machines")
+async def list_machines(
+    request: Request, user: User = Depends(get_current_user)
+) -> MachineList:
+    """The machines paired to your account, with their live status.
+
+    A machine is online when it checked in within the last 90 seconds.
+    """
+    service = get_compute_service(request)
+    minimum = request.app.state.container.settings.connector_min_version
+    items = [
+        _machine_view(connector, service, minimum)
+        for connector in await service.list_machines(user.user_id)
+        if not connector.revoked
+    ]
+    return MachineList(items=items)
+
+
+@router.patch("/machines/{machine_id}", response_model=MachineOut, operation_id="compute_updateMachine",
+              summary="Rename a machine or choose which workloads it may run")
+async def update_machine(
+    machine_id: str, body: MachineUpdate, request: Request, user: User = Depends(get_current_user)
+) -> MachineOut:
+    """Changes the machine's name and/or the workloads it may run.
+
+    ``allowedKinds`` is a list of workload kinds (``GET /compute/workloads``
+    lists them); a kind the machine cannot meet is refused.
+    """
+    service = get_compute_service(request)
+    connector = await _find_machine(service, user.user_id, machine_id)
+    try:
+        updated = await service.update_machine(
+            connector.pool_id, connector.connector_id,
+            name=body.name, allowed_kinds=body.allowed_kinds,
+        )
+    except MachineNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Machine not found.") from exc
+    return _machine_view(updated, service, request.app.state.container.settings.connector_min_version)
+
+
+@router.delete("/machines/{machine_id}", status_code=204, operation_id="compute_removeMachine",
+               summary="Remove a machine")
+async def remove_machine(
+    machine_id: str, request: Request, user: User = Depends(get_current_user)
+):
+    """Revokes the machine: it can do nothing from then on. Work running on it
+    ends with "machine removed" when its lease expires."""
+    service = get_compute_service(request)
+    connector = await _find_machine(service, user.user_id, machine_id)
+    try:
+        await service.revoke(connector.pool_id, connector.connector_id)
+    except MachineNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Machine not found.") from exc
+
+
+async def _find_machine(service, user_id: int, machine_id: str) -> ConnectorRecord:
+    machines = await service.list_machines(user_id)
+    connector = next((m for m in machines if m.connector_id == machine_id), None)
+    if connector is None or connector.revoked:
+        raise HTTPException(status_code=404, detail="Machine not found.")
+    return connector
+
+
+# -- targets and workloads ------------------------------------------------------
+
+
+class TargetOut(CamelModel):
+    type: str
+    machine_id: str | None = None
+    name: str | None = None
+    available: bool = True
+    reason: str | None = None
+
+
+class TargetsOut(CamelModel):
+    default: str
+    targets: list[TargetOut]
+
+
+class WorkloadOut(CamelModel):
+    kind: str
+    name: str
+    needs: str
+
+
+def _kind_from_query(kind: str) -> JobKind:
+    try:
+        return JobKind(kind)
+    except ValueError:
+        names = ", ".join(sorted(k.value for k in JobKind))
+        raise HTTPException(status_code=422, detail=f"kind must be one of: {names}.") from None
+
+
+def _machine_target_reason(connector: ConnectorRecord, kind: JobKind, service, minimum: str) -> str | None:
+    """Why the machine cannot take this workload right now, or None when it can."""
+    if not connector.online():
+        return "offline"
+    if service.update_required(connector, minimum):
+        return "update_required"
+    if connector.status == "paused":
+        return "paused"
+    if kind.value not in service.allowed_kinds_for(connector):
+        return "workload_not_allowed"
+    descriptor = workloads.descriptor(kind)
+    if descriptor.resources is not None and descriptor.resources.gpus > 0:
+        gpus = [
+            g for g in (connector.capabilities or {}).get("gpus") or []
+            if isinstance(g, dict) and int(g.get("freeVramMb") or 0) >= descriptor.resources.min_vram_mb
+        ]
+        if len(gpus) < descriptor.resources.gpus:
+            return "not_enough_vram"
+    return None
+
+
+@router.get("/targets", response_model=TargetsOut, response_model_exclude_none=True,
+            operation_id="compute_targets", summary="Where a workload can run, and why a machine cannot")
+async def targets(
+    request: Request,
+    kind: str = Query(description="The workload, e.g. tracking.run."),
+    user: User = Depends(get_current_user),
+) -> TargetsOut:
+    """The data behind the "where to run" picker for one workload.
+
+    ``default`` is the choice remembered for this workload (``cloud`` when none
+    was saved). A machine's ``reason`` when it is not available: ``offline``,
+    ``paused``, ``not_enough_vram``, ``update_required`` or ``workload_not_allowed``.
+    """
+    service = get_compute_service(request)
+    job_kind = _kind_from_query(kind)
+    if not workloads.offloadable(job_kind):
+        return TargetsOut(default="cloud", targets=[TargetOut(type="cloud", available=True)])
+    minimum = request.app.state.container.settings.connector_min_version
+    saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
+    default = saved.get("computeTargets", {}).get(job_kind.value)
+    if default not in ("cloud", "machine"):
+        default = "cloud"
+    machine_targets = []
+    for connector in await service.list_machines(user.user_id):
+        if connector.revoked:
+            continue
+        reason = _machine_target_reason(connector, job_kind, service, minimum)
+        machine_targets.append(TargetOut(
+            type="machine", machine_id=connector.connector_id, name=connector.name,
+            available=reason is None, reason=reason,
+        ))
+    return TargetsOut(default=default, targets=[TargetOut(type="cloud", available=True), *machine_targets])
+
+
+@router.get("/workloads", response_model=list[WorkloadOut], operation_id="compute_workloads",
+            summary="The workloads a machine may run")
+async def workloads_list(user: User = Depends(get_current_user)) -> list[WorkloadOut]:
+    """The offloadable workloads the web app may offer, with what each needs in words.
+
+    The canary (``compute.selftest``) is not among them.
+    """
+    out = []
+    for kind in workloads.visible_offloadable():
+        descriptor = workloads.descriptor(kind)
+        name = " ".join(part.capitalize() for part in kind.value.split(".")[:-1]) or kind.value
+        needs = f"an NVIDIA GPU with {min_vram_mb(kind) // 1000} GB"
+        if descriptor.resources is not None and descriptor.resources.min_compute_capability:
+            needs += f" (compute {descriptor.resources.min_compute_capability} or newer)"
+        out.append(WorkloadOut(kind=kind.value, name=name, needs=needs))
+    return out

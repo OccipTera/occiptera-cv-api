@@ -461,6 +461,38 @@
         "title": "CompleteUpload",
         "type": "object"
       },
+      "ComputeTarget": {
+        "additionalProperties": false,
+        "description": "``{\"type\": \"cloud\"}`` or ``{\"type\": \"machine\", \"machineId\": \"AG\u2026\"}`` (no id = any of my machines).",
+        "properties": {
+          "machineId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machineid"
+          },
+          "type": {
+            "enum": [
+              "cloud",
+              "machine"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "ComputeTarget",
+        "type": "object"
+      },
       "CreateJob": {
         "additionalProperties": false,
         "properties": {
@@ -1924,6 +1956,47 @@
         "title": "PatchJob",
         "type": "object"
       },
+      "Placement": {
+        "description": "Where a run runs (the run views carry it; cloud runs send none).",
+        "properties": {
+          "machineId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machineid"
+          },
+          "machineName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machinename"
+          },
+          "requested": {
+            "default": "any",
+            "title": "Requested",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "Placement",
+        "type": "object"
+      },
       "Preferences": {
         "additionalProperties": false,
         "description": "Interface choices that follow you between browsers. Every field is optional;\n``PATCH`` changes only the fields you send.",
@@ -1942,6 +2015,20 @@
               }
             ],
             "title": "Classpalette"
+          },
+          "computeTargets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computetargets"
           },
           "terminalDockCollapsed": {
             "anyOf": [
@@ -2336,6 +2423,22 @@
         "title": "RenameDataset",
         "type": "object"
       },
+      "RetargetRun": {
+        "additionalProperties": false,
+        "description": "Where the run should go instead. Only ``{\"type\": \"cloud\"}`` moves a run:\na machine run can be moved to the cloud (\"run in the cloud instead\"); the\nother way is not offered, because a cloud run may already be picked up.",
+        "properties": {
+          "type": {
+            "const": "cloud",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "RetargetRun",
+        "type": "object"
+      },
       "ReviewFrame": {
         "properties": {
           "boxes": {
@@ -2471,6 +2574,16 @@
             "minItems": 1,
             "title": "Items",
             "type": "array"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputeTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2496,6 +2609,16 @@
             ],
             "title": "Scope",
             "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputeTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "StartTrackingRun",
@@ -2530,6 +2653,16 @@
             "minLength": 1,
             "title": "Modelid",
             "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputeTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "versionId": {
             "anyOf": [
@@ -2643,6 +2776,16 @@
             "title": "Jobid",
             "type": "string"
           },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Placement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "progress": {
             "anyOf": [
               {
@@ -2716,6 +2859,16 @@
               }
             ],
             "title": "Totalframes"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Waiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2846,6 +2999,16 @@
             "title": "Percent",
             "type": "number"
           },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Placement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runId": {
             "title": "Runid",
             "type": "string"
@@ -2880,6 +3043,16 @@
               }
             ],
             "title": "Versionid"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Waiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2951,6 +3124,16 @@
             "title": "Percent",
             "type": "number"
           },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Placement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runId": {
             "title": "Runid",
             "type": "string"
@@ -2985,6 +3168,16 @@
               }
             ],
             "title": "Versionid"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Waiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3231,6 +3424,31 @@
           "expiresIn"
         ],
         "title": "VideoTicket",
+        "type": "object"
+      },
+      "Waiting": {
+        "description": "Why a queued machine run is waiting (only while it is QUEUED).",
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "Waiting",
         "type": "object"
       }
     }
@@ -5307,6 +5525,68 @@
           }
         },
         "summary": "List every background run of the job, newest first",
+        "tags": [
+          "Job runs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/runs/{run_id}/retarget": {
+      "post": {
+        "description": "\"Run in the cloud instead\": a machine run that no connector has started\ngoes to the cloud queue. ``409`` when a connector picked it up in the\nmeantime (``compute.retarget_conflict``) or the user is at their cloud run\nlimit (``dispatch.run_limit``); the run keeps waiting in both cases.",
+        "operationId": "jobRuns_retarget",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetargetRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackingRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Move a waiting machine run to the cloud",
         "tags": [
           "Job runs"
         ]
