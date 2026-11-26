@@ -32,6 +32,7 @@ from cvf_core.queue.messages import (
     request_blob_key,
 )
 from cvf_core.settings.tunables import get_tunables
+from foundry_api.compute.placement import CLOUD, MACHINE, Placement, PlacementNotAllowed, WorkLine
 from foundry_api.dispatch.reconciler import Action, ActionKind, RunSnapshot, plan
 from foundry_api.dispatch.runs import RunRecord, utcnow
 
@@ -65,8 +66,12 @@ class LeaseLost(RunConflict):
 
 
 class RunService:
-    def __init__(self, run_repo, queue: JobQueue, blob_client, container: str) -> None:
+    def __init__(
+        self, run_repo, queue: JobQueue, blob_client, container: str, line: WorkLine | None = None,
+    ) -> None:
         self._repo = run_repo
+        # The waiting line of machine runs. Without one every run is a cloud run.
+        self._line = line
         self._queue = queue
         self._blob = blob_client
         self._container = container
@@ -154,9 +159,11 @@ class RunService:
         if limit <= 0:
             return
         rows = await asyncio.to_thread(self._repo.list_active)
+        # The limit protects cloud GPU time: a run waiting for or running on the user's own machine does not count.
         active = sum(
             1 for r in rows
             if int(r.get("userId", 0)) == int(user_id) and r.get("kind") in USER_LIMITED_VALUES
+            and (r.get("placementType") or CLOUD) == CLOUD
         )
         if active >= limit:
             raise RunLimitReached(
@@ -167,15 +174,26 @@ class RunService:
 
     async def start_run(
         self, job_id: str, kind: JobKind, user_id: int, request: dict[str, Any], trace_id: str = "",
-        attempt_id: str | None = None,
+        attempt_id: str | None = None, placement: Placement | None = None,
     ) -> RunRecord:
         """Persist the request, record the QUEUED run, then enqueue the pointer.
 
         Ordering matters: the row exists before the message, so a worker that
         receives the message can always claim it. If the send fails the run
         stays QUEUED and the reconciler re-sends it.
+
+        A run placed on a machine has no message: it gets one row in its pool's waiting line instead, written after
+        the run row for the same reason (a lost write is repaired by the reconciler), and it does not count against
+        the user's cloud limit.
         """
-        if kind in USER_LIMITED_KINDS:
+        placement = placement or Placement()
+        on_machine = placement.is_machine
+        if on_machine:
+            if self._line is None or not self._line.allows_machine(kind):
+                raise PlacementNotAllowed(f"{kind.value} cannot run on a machine.")
+            if not placement.pool_id:
+                raise PlacementNotAllowed("A machine run needs a pool.")
+        elif kind in USER_LIMITED_KINDS:
             await self.ensure_capacity(user_id)
         for existing in await self.list_for_job(job_id):
             if existing.kind is kind and existing.state not in TERMINAL:
@@ -191,11 +209,17 @@ class RunService:
         run = RunRecord(
             job_id=job_id, attempt_id=attempt_id, kind=kind, user_id=user_id,
             state=apply(RunState.DRAFT, Event.START), request_ref=key, queued_at=now,
+            placement_type=MACHINE if on_machine else CLOUD,
+            pool_id=placement.pool_id if on_machine else "",
+            requested_machine_id=placement.machine_id if on_machine else "",
         )
         created = await asyncio.to_thread(self._repo.create, run.to_entity())
         if not created:  # astronomically unlikely, but never overwrite
             raise RunConflict("Attempt id collision; retry.")
-        await self._send(run, trace_id)
+        if on_machine:
+            await self._line.put(run)
+        else:
+            await self._send(run, trace_id)
         return await self.get(job_id, attempt_id)
 
     async def request_cancel(self, job_id: str, attempt_id: str, *, force: bool = False) -> RunRecord:
@@ -225,8 +249,93 @@ class RunService:
 
         updated = await self._mutate(job_id, attempt_id, change)
         if updated.state is RunState.CANCELLED:
+            if updated.on_machine and self._line is not None:
+                await self._line.remove(updated)  # a run cancelled while waiting leaves the line
             await self._notify_terminal(updated)
         return updated
+
+    async def retarget_to_cloud(self, job_id: str, attempt_id: str, trace_id: str = "") -> RunRecord:
+        """Move a machine run that no worker has started to the cloud ("Run in the cloud instead").
+
+        The run is about to use cloud GPU time, so it is checked against the user's limit exactly like a start.
+        The change is ETag-guarded: if a connector claimed the run meanwhile this raises RunConflict.
+        """
+        before = await self.get(job_id, attempt_id)
+        if not before.on_machine:
+            raise RunConflict("The run is already set to run in the cloud.")
+        if before.kind in USER_LIMITED_KINDS:
+            await self.ensure_capacity(before.user_id)
+
+        def change(run: RunRecord) -> RunRecord:
+            if not run.on_machine:
+                raise RunConflict("The run is already set to run in the cloud.")
+            run.state = apply(run.state, Event.RETARGET)
+            run.placement_type = CLOUD
+            run.pool_id = ""
+            run.requested_machine_id = ""
+            run.queued_at = utcnow()
+            return run
+
+        run = await self._mutate(job_id, attempt_id, change)
+        if self._line is not None:
+            await self._line.remove(before)  # the row's key comes from the old queuedAt
+        await self._send(run, trace_id)
+        return run
+
+    # -- commands: connector side -----------------------------------------------
+
+    async def claim_for_connector(
+        self, job_id: str, attempt_id: str, *, connector_id: str, pool_id: str, machine_id: str = "",
+        runtime: str = "",
+    ) -> RunRecord:
+        """A connector takes a queued run of its own pool: ``QUEUED -> STARTING``, the same ETag-guarded claim a
+        cloud worker makes. A machine run has no queue message to count deliveries, so the claim itself counts one
+        (otherwise a run that crashes on every try would retry for ever)."""
+        lease = timedelta(seconds=get_tunables().dispatch_lease_seconds)
+        max_dequeue = get_tunables().dispatch_max_dequeue
+
+        def change(run: RunRecord) -> RunRecord:
+            if not run.on_machine or run.pool_id != pool_id:
+                raise RunConflict("This run is not waiting in your pool.")
+            if run.requested_machine_id and run.requested_machine_id != machine_id:
+                raise RunConflict("This run is waiting for another machine.")
+            if run.state is not RunState.QUEUED:
+                raise RunConflict(f"Cannot claim a run that is {run.state.value}.")
+            if run.dequeue_count >= max_dequeue:
+                raise RunConflict("This run has used all its tries.")
+            run.state = apply(run.state, Event.CLAIM)
+            now = utcnow()
+            run.lease_owner = f"connector:{connector_id}"
+            run.lease_expires_at = now + lease
+            run.started_at = run.started_at or now
+            run.dequeue_count += 1
+            run.connector_id = connector_id
+            run.runtime = runtime
+            run.error = None
+            return run
+
+        claimed = await self._mutate(job_id, attempt_id, change)
+        if self._line is not None:
+            await self._line.remove(claimed)
+        return claimed
+
+    async def release_to_line(self, job_id: str, attempt_id: str, *, connector_id: str) -> RunRecord:
+        """The connector took a run but could not start it: back in line, and the try it counted is given back."""
+        def change(run: RunRecord) -> RunRecord:
+            if run.connector_id != connector_id:
+                raise LeaseLost("This connector does not hold the run.")
+            run.state = apply(run.state, Event.RELEASE)
+            run.dequeue_count = max(0, run.dequeue_count - 1)
+            run.lease_owner = None
+            run.lease_expires_at = None
+            run.connector_id = ""
+            run.runtime = ""
+            return run
+
+        released = await self._mutate(job_id, attempt_id, change)
+        if self._line is not None:
+            await self._line.put(released)
+        return released
 
     # -- commands: worker side --------------------------------------------------
 
@@ -330,7 +439,7 @@ class RunService:
             [
                 RunSnapshot(
                     r.job_id, r.attempt_id, r.state, r.dequeue_count, r.lease_expires_at,
-                    r.queued_at, r.cancel_requested_at,
+                    r.queued_at, r.cancel_requested_at, r.placement_type,
                 )
                 for r in runs
             ],
@@ -357,7 +466,10 @@ class RunService:
                 run.state = action.to_state
                 run.lease_owner = None
                 run.lease_expires_at = None
-                run.error = "The worker stopped responding."
+                run.error = (
+                    "Your machine stopped responding during this run." if run.on_machine
+                    else "The worker stopped responding."
+                )
                 if run.state in TERMINAL:
                     run.finished_at = now
                 return run
@@ -377,13 +489,24 @@ class RunService:
         elif action.kind is ActionKind.REQUEUE:
             if snapshot.state is RunState.RETRYING:
                 # The unacknowledged queue message becomes visible again on its
-                # own; only the state needs to follow.
+                # own; only the state needs to follow. A machine run has no
+                # message, so it goes back into its pool's line instead.
                 def back(run: RunRecord) -> RunRecord:
                     run.state = apply(run.state, Event.REQUEUE)
                     run.queued_at = now
                     return run
 
-                await self._mutate(action.job_id, action.attempt_id, back)
+                requeued = await self._mutate(action.job_id, action.attempt_id, back)
+                if requeued.on_machine and self._line is not None:
+                    await self._line.put(requeued)
+            elif snapshot.on_machine:
+                # Never moved anywhere: the run waits for the user's machine. Only a lost line row is repaired, and
+                # queuedAt stays, because the row's key is derived from it.
+                current = await self.get(action.job_id, action.attempt_id)
+                if current.state is not RunState.QUEUED:
+                    raise RunConflict("no longer queued")
+                if self._line is not None:
+                    await self._line.ensure(current)
             else:
                 def resend(run: RunRecord) -> RunRecord:
                     if run.state is not RunState.QUEUED:
