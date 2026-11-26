@@ -184,6 +184,10 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 
 | Code | HTTP | Meaning |
 |---|---|---|
+| `compute.machine_not_found` | 404 | The machine does not exist or is not yours. |
+| `compute.no_machines` | 409 | You have no machine paired yet. |
+| `compute.retarget_conflict` | 409 | The run was picked up on the machine before it could move. |
+| `compute.target_not_allowed` | 422 | This kind of run cannot go to that place. |
 | `connector.not_found` | 404 | The machine does not exist. |
 | `connector.pairing_code_invalid` | 400 | The pairing code is wrong, used or expired. |
 | `connector.revoked` | 401 | This machine was removed; pair it again. |
