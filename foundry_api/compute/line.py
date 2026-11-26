@@ -8,13 +8,11 @@ the reconciler can repair a lost row without creating a second one.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
-
 import asyncio
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from cvf_core.domain import workloads
 from cvf_core.queue.messages import JobKind
-
 from foundry_api.compute.placement import PlacementNotAllowed
 from foundry_api.dispatch.runs import RunRecord
 
