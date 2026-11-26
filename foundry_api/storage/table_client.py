@@ -91,6 +91,8 @@ TABLE_USER_IDENTITIES = "UserIdentities"
 TABLE_LOG_ARCHIVES = "LogArchives"
 # Durable dispatch: one row per dispatched attempt of a job.
 TABLE_JOB_RUNS = "JobRuns"
+# The waiting line of a pool's machine runs: one row per queued machine run, so a pool's line is a single-partition read.
+TABLE_LOCAL_WORK = "LocalWork"
 # What happened, per user: the notification panel. PartitionKey = user id, RowKey = newest first.
 TABLE_NOTIFICATIONS = "Notifications"
 
@@ -111,6 +113,7 @@ ALL_TABLES = (
     TABLE_USER_IDENTITIES,
     TABLE_LOG_ARCHIVES,
     TABLE_JOB_RUNS,
+    TABLE_LOCAL_WORK,
     TABLE_NOTIFICATIONS,
 )
 
@@ -249,6 +252,7 @@ __all__ = [
     "TABLE_USER_IDENTITIES",
     "TABLE_LOG_ARCHIVES",
     "TABLE_JOB_RUNS",
+    "TABLE_LOCAL_WORK",
     "TABLE_NOTIFICATIONS",
     "ALL_TABLES",
 ]
