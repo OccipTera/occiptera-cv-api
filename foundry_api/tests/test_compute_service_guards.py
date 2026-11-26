@@ -73,3 +73,32 @@ def test_a_held_out_machine_waits_instead_of_spinning(env):
     )
     assert res.status_code == 204
     assert time.monotonic() - started >= 0.15  # the injected poll window is 0.2 s
+
+
+def test_the_release_streak_survives_heartbeats_so_slow_releases_still_hold_a_broken_machine_out(env):
+    client, container, fakes = env
+    paired = pair_machine(client)
+    repo = fakes["connector_repo"]
+    headers = {"Authorization": f"Connector {paired['credential']}"}
+    row = repo.get(paired["poolId"], paired["connectorId"])
+    repo.update_if_match({"PartitionKey": paired["poolId"], "RowKey": paired["connectorId"], "releaseStreak": 2}, row["etag"])
+    client.post("/connector/v1/heartbeat", json={"connectorVersion": "0.1.0", "status": "idle", "capabilities": {}}, headers=headers)
+    assert repo.get(paired["poolId"], paired["connectorId"])["releaseStreak"] == 2  # a heartbeat does not reset it
+
+
+def test_a_heartbeat_records_what_the_machine_is_running_and_the_list_shows_its_workloads(env):
+    client, container, fakes = env
+    paired = pair_machine(client)
+    headers = {"Authorization": f"Connector {paired['credential']}"}
+    client.post(
+        "/connector/v1/heartbeat",
+        json={"connectorVersion": "0.1.0", "status": "busy", "running": [{"jobId": "1004", "attemptId": "A1", "containerState": "running"}],
+              "capabilities": {}},
+        headers=headers,
+    )
+    connector = asyncio.run(_service(container).get_connector(paired["poolId"], paired["connectorId"]))
+    assert connector.running == [{"jobId": "1004", "attemptId": "A1"}]
+    # The list route carries the workloads the server will send this machine (its descriptors' defaults until it is set).
+    item = client.get("/api/v1/compute/machines").json()["items"][0]
+    assert {"tracking.run", "reanchor.run", "training.run"} <= set(item["allowedKinds"])
+    assert item["currentRun"]["jobId"] == "1004"

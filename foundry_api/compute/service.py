@@ -240,6 +240,10 @@ class ComputeService:
         capabilities_changed = capabilities_hash != connector.capabilities_hash
         preparing = body.get("preparing")
         preparing = preparing if isinstance(preparing, dict) else {}
+        running = [
+            {"jobId": str(r.get("jobId") or ""), "attemptId": str(r.get("attemptId") or "")}
+            for r in (body.get("running") or []) if isinstance(r, dict)
+        ][:8]
         version = str(body.get("connectorVersion") or connector.connector_version)
 
         entity: dict[str, Any] = {
@@ -249,6 +253,7 @@ class ComputeService:
             "lastSeenAt": now.isoformat(),
             "status": status,
             "preparingJson": json.dumps(preparing),
+            "runningJson": json.dumps(running),
         }
         if capabilities_changed:
             entity["capabilitiesJson"] = json.dumps(capabilities)
@@ -272,6 +277,7 @@ class ComputeService:
         connector.last_seen_at = now
         connector.status = status
         connector.preparing = preparing
+        connector.running = running
         connector.connector_version = version
         if capabilities_changed:
             connector.capabilities = capabilities
@@ -363,19 +369,17 @@ class ComputeService:
         connector = await self.get_connector(pool_id, connector_id)
         if connector is None:
             return
-        # The streak rides in the preparing document (a server-side field the web app ignores);
-        # it is dropped once the machine takes work again (reset_release_streak).
-        consecutive = int(connector.preparing.get("_releaseStreak", 0)) + 1
+        # The streak has a column of its own: a heartbeat rewrites the other columns every 30 seconds, and must not reset it.
+        # It ends when the machine takes work again (reset_release_streak).
+        consecutive = connector.release_streak + 1
         entity: dict[str, Any] = {"PartitionKey": pool_id, "RowKey": connector_id}
-        preparing = dict(connector.preparing)
         if consecutive >= BUSY_AFTER_RELEASES:
             now = utcnow()
             entity["status"] = "busy"
             entity["busyUntil"] = (now + BUSY_WINDOW).isoformat()
-            preparing.pop("_releaseStreak", None)
+            entity["releaseStreak"] = 0
         else:
-            preparing["_releaseStreak"] = consecutive
-        entity["preparingJson"] = json.dumps(preparing)
+            entity["releaseStreak"] = consecutive
         ok = await asyncio.to_thread(self._connectors.update_if_match, entity, connector.etag)
         if not ok:
             # A racing heartbeat wrote the row first: re-read and apply the streak once more.
@@ -386,14 +390,9 @@ class ComputeService:
     async def reset_release_streak(self, pool_id: str, connector_id: str) -> None:
         """A run that started (or ended) means the releases were not a loop: the streak is over."""
         connector = await self.get_connector(pool_id, connector_id)
-        if connector is None or "_releaseStreak" not in connector.preparing:
+        if connector is None or not connector.release_streak:
             return
-        preparing = dict(connector.preparing)
-        preparing.pop("_releaseStreak", None)
-        entity = {
-            "PartitionKey": pool_id, "RowKey": connector_id,
-            "preparingJson": json.dumps(preparing),
-        }
+        entity = {"PartitionKey": pool_id, "RowKey": connector_id, "releaseStreak": 0}
         await asyncio.to_thread(self._connectors.update_if_match, entity, connector.etag)
 
     def busy_until(self, connector: ConnectorRecord, *, now: datetime | None = None) -> datetime | None:

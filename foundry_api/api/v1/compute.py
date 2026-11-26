@@ -103,6 +103,8 @@ class MachineOut(CamelModel):
     last_seen_at: str | None = None
     gpus: list[MachineGpu] = Field(default_factory=list)
     current_run: MachineCurrentRun | None = None
+    # The workloads the server will send this machine (its own choice, else each workload's machine default).
+    allowed_kinds: list[str] = Field(default_factory=list)
 
 
 class MachineList(CamelModel):
@@ -116,7 +118,23 @@ class MachineUpdate(StrictRequest):
     allowed_kinds: list[str] | None = Field(default=None, max_length=16)
 
 
-def _machine_view(connector: ConnectorRecord, service, minimum: str) -> MachineOut:
+async def _run_kinds(request: Request, connectors: list[ConnectorRecord]) -> dict[str, str]:
+    """The kind of each run the machines say they are running (a heartbeat names the run, the run row knows its kind)."""
+    runs = request.app.state.container.services.get("runs")
+    kinds: dict[str, str] = {}
+    if runs is None:
+        return kinds
+    for connector in connectors:
+        for item in connector.running[:1]:
+            job_id, attempt_id = str(item.get("jobId") or ""), str(item.get("attemptId") or "")
+            try:
+                kinds[attempt_id] = (await runs.get(job_id, attempt_id)).kind.value
+            except Exception:  # noqa: BLE001 - a run that is gone just shows no kind
+                continue
+    return kinds
+
+
+def _machine_view(connector: ConnectorRecord, service, minimum: str, run_kinds: dict[str, str] | None = None) -> MachineOut:
     """One machine as the list sends it.
 
     ``status`` is what the machine reported, except a machine below the minimum
@@ -124,6 +142,7 @@ def _machine_view(connector: ConnectorRecord, service, minimum: str) -> MachineO
     work until it is updated). ``gpus`` and ``currentRun`` come from the
     machine's last heartbeat.
     """
+    run_kinds = run_kinds or {}
     status = "update_required" if service.update_required(connector, minimum) else connector.status
     capabilities = connector.capabilities or {}
     gpus = [
@@ -136,12 +155,10 @@ def _machine_view(connector: ConnectorRecord, service, minimum: str) -> MachineO
         if isinstance(g, dict)
     ]
     current_run = None
-    running = capabilities.get("running") or []
-    if isinstance(running, list) and running and isinstance(running[0], dict):
-        first = running[0]
-        current_run = MachineCurrentRun(
-            job_id=str(first.get("jobId") or ""), kind=str(first.get("kind") or "")
-        )
+    if connector.running:
+        first = connector.running[0]
+        # The heartbeat names the run, not its kind: the kind is on the run row.
+        current_run = MachineCurrentRun(job_id=str(first.get("jobId") or ""), kind=run_kinds.get(str(first.get("attemptId")), ""))
     return MachineOut(
         machine_id=connector.connector_id,
         name=connector.name,
@@ -152,6 +169,7 @@ def _machine_view(connector: ConnectorRecord, service, minimum: str) -> MachineO
         last_seen_at=connector.last_seen_at.isoformat() if connector.last_seen_at else None,
         gpus=gpus,
         current_run=current_run,
+        allowed_kinds=service.allowed_kinds_for(connector),
     )
 
 
@@ -166,12 +184,9 @@ async def list_machines(
     """
     service = get_compute_service(request)
     minimum = request.app.state.container.settings.connector_min_version
-    items = [
-        _machine_view(connector, service, minimum)
-        for connector in await service.list_machines(user.user_id)
-        if not connector.revoked
-    ]
-    return MachineList(items=items)
+    machines = [c for c in await service.list_machines(user.user_id) if not c.revoked]
+    kinds = await _run_kinds(request, machines)
+    return MachineList(items=[_machine_view(connector, service, minimum, kinds) for connector in machines])
 
 
 @router.patch("/machines/{machine_id}", response_model=MachineOut, operation_id="compute_updateMachine",
@@ -195,7 +210,9 @@ async def update_machine(
         raise HTTPException(status_code=404, detail="Machine not found.") from exc
     except ValueError as exc:  # a workload the descriptors do not let a machine run
         raise HTTPException(status_code=422, detail="target not allowed for this kind of run") from exc
-    return _machine_view(updated, service, request.app.state.container.settings.connector_min_version)
+    return _machine_view(
+        updated, service, request.app.state.container.settings.connector_min_version, await _run_kinds(request, [updated]),
+    )
 
 
 @router.delete("/machines/{machine_id}", status_code=204, operation_id="compute_removeMachine",
