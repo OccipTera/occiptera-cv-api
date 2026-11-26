@@ -13,6 +13,7 @@ from typing import Any
 
 from cvf_core.queue.messages import JobKind
 from foundry_api import corrections
+from foundry_api.compute.placement import Placement
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.dispatch.service import RunLimitReached
 from foundry_api.draft_state import Scope, TrackState, objects_to_track, parse_state
@@ -51,6 +52,7 @@ async def start_tracking_run(
     blob_client=None,
     lock_container: str | None = None,
     clear_quality: Callable[[str], Awaitable[None]] | None = None,
+    placement: Placement | None = None,
 ) -> RunRecord:
     job = await job_service.get_job(job_id)
     if job is None:
@@ -90,7 +92,7 @@ async def start_tracking_run(
     # Dispatch happens inline: it only records the run and enqueues a pointer.
     await tracking_service.start_tracking(
         job_id, job.video_file, str(Path(upload_dir) / "tracking" / job_id), objects, model_id,
-        object_ids=object_ids,
+        object_ids=object_ids, **({"placement": placement} if placement is not None else {}),
     )
     started = [r for r in await runs.list_for_job(job_id) if r.kind is JobKind.TRACKING_RUN]
     if not started:

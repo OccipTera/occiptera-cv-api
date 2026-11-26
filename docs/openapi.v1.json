@@ -2425,7 +2425,20 @@
       },
       "RetargetRun": {
         "additionalProperties": false,
-        "description": "Where the run should go instead. Only ``{\"type\": \"cloud\"}`` moves a run:\na machine run can be moved to the cloud (\"run in the cloud instead\"); the\nother way is not offered, because a cloud run may already be picked up.",
+        "description": "Where the run should go instead: ``{\"target\": {\"type\": \"cloud\"}}``. Only the cloud is offered:\na machine run can be moved to the cloud (\"run in the cloud instead\"); the\nother way is not, because a cloud run may already be picked up.",
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/RetargetTarget"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "RetargetRun",
+        "type": "object"
+      },
+      "RetargetTarget": {
+        "additionalProperties": false,
         "properties": {
           "type": {
             "const": "cloud",
@@ -2436,7 +2449,7 @@
         "required": [
           "type"
         ],
-        "title": "RetargetRun",
+        "title": "RetargetTarget",
         "type": "object"
       },
       "ReviewFrame": {

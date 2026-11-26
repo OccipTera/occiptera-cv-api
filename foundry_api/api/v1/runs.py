@@ -268,12 +268,16 @@ retarget_router = APIRouter(prefix="/api/v1/jobs/{job_id}/runs", tags=["Job runs
                             dependencies=[Depends(require_job_access)])
 
 
-class RetargetRun(StrictRequest):
-    """Where the run should go instead. Only ``{"type": "cloud"}`` moves a run:
-    a machine run can be moved to the cloud ("run in the cloud instead"); the
-    other way is not offered, because a cloud run may already be picked up."""
-
+class RetargetTarget(StrictRequest):
     type: Literal["cloud"]
+
+
+class RetargetRun(StrictRequest):
+    """Where the run should go instead: ``{"target": {"type": "cloud"}}``. Only the cloud is offered:
+    a machine run can be moved to the cloud ("run in the cloud instead"); the
+    other way is not, because a cloud run may already be picked up."""
+
+    target: RetargetTarget
 
 
 @retarget_router.post("/{run_id}/retarget", response_model=TrackingRun, operation_id="jobRuns_retarget",

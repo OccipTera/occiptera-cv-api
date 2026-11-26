@@ -297,6 +297,36 @@ class ComputeService:
                 return
         raise RuntimeError("Could not revoke the machine; try again.")
 
+    async def update_machine(
+        self, pool_id: str, connector_id: str, *, name: str | None = None, allowed_kinds: list[str] | None = None,
+    ) -> ConnectorRecord:
+        """Rename a machine and/or choose which workloads it may run.
+
+        A kind must be one the descriptors let a machine run; anything else raises ``ValueError`` (the route answers 422). A
+        racing heartbeat can win the ETag, so the write is read again and retried.
+        """
+        if allowed_kinds is not None:
+            offloadable = {k.value for k in JobKind if workloads.offloadable(k)}
+            if any(kind not in offloadable for kind in allowed_kinds):
+                raise ValueError("unknown workload")
+            allowed_kinds = sorted(set(allowed_kinds))
+        for _ in range(5):
+            connector = await self.get_connector(pool_id, connector_id)
+            if connector is None or connector.revoked:
+                raise MachineNotFoundError()
+            entity: dict[str, Any] = {"PartitionKey": pool_id, "RowKey": connector_id}
+            if name is not None:
+                entity["name"] = name.strip()
+            if allowed_kinds is not None:
+                entity["allowedKindsJson"] = json.dumps(allowed_kinds)
+            if len(entity) == 2:
+                return connector
+            if await asyncio.to_thread(self._connectors.update_if_match, entity, connector.etag):
+                updated = await self.get_connector(pool_id, connector_id)
+                assert updated is not None
+                return updated
+        raise RuntimeError("Could not update the machine; try again.")
+
     async def list_machines(self, user_id: int) -> list[ConnectorRecord]:
         """The user's machines (their personal pool)."""
         pool = await self.ensure_pool(user_id)

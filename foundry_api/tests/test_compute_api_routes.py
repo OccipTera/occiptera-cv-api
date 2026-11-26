@@ -238,11 +238,6 @@ def test_removing_a_machine_revokes_it_and_hides_it(env):
     assert row["status"] == "revoked" and row["revokedAt"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="ComputeService has no update_machine method to rename a machine or set allowedKinds "
-           "(foundry_api/compute/service.py); the lead committed only list_machines/revoke/allowed_kinds_for",
-)
 def test_renaming_a_machine_and_setting_its_workloads(env):
     client, _, fakes = env
     paired = pair_machine(client)
@@ -424,7 +419,6 @@ _PLACEMENT_GAP = (
 )
 
 
-@pytest.mark.xfail(strict=True, reason=_PLACEMENT_GAP)
 def test_starting_tracking_on_a_machine_places_it_there(env):
     client, container, fakes = env
     _seed_trackable(container)
@@ -449,7 +443,6 @@ def test_starting_tracking_with_no_target_goes_to_the_cloud(env):
     assert res.json().get("placement") is None
 
 
-@pytest.mark.xfail(strict=True, reason=_PLACEMENT_GAP)
 def test_starting_tracking_for_a_machine_that_is_not_yours_is_404(env):
     client, container, _ = env
     _seed_trackable(container)
@@ -484,7 +477,6 @@ def _start_machine_run(client, container, fakes, paired):
     return res.json()["runId"]
 
 
-@pytest.mark.xfail(strict=True, reason=_PLACEMENT_GAP)
 def test_retarget_moves_a_waiting_machine_run_to_the_cloud(env):
     client, container, fakes = env
     paired = pair_machine(client, name="Desk PC")
@@ -497,19 +489,19 @@ def test_retarget_moves_a_waiting_machine_run_to_the_cloud(env):
     assert fakes["line_repo"].list_for_pool(paired["poolId"]) == []
 
 
-@pytest.mark.xfail(strict=True, reason=_PLACEMENT_GAP)
 def test_retarget_is_409_when_a_connector_already_claimed_it(env):
     client, container, fakes = env
     paired = pair_machine(client, name="Desk PC")
     run_id = _start_machine_run(client, container, fakes, paired)
     runs = container.services["runs"]
-    asyncio.run(runs.claim_for_connector("1004", run_id, connector_id=paired["connectorId"], pool_id=paired["poolId"]))
+    asyncio.run(runs.claim_for_connector(
+        "1004", run_id, connector_id=paired["connectorId"], pool_id=paired["poolId"], machine_id=paired["connectorId"],
+    ))
     res = client.post(f"/api/v1/jobs/1004/runs/{run_id}/retarget", json={"target": {"type": "cloud"}})
     assert res.status_code == 409
     assert res.json()["code"] == "compute.retarget_conflict"
 
 
-@pytest.mark.xfail(strict=True, reason=_PLACEMENT_GAP)
 def test_retarget_of_a_run_that_is_not_yours_is_404(env):
     client, container, fakes = env
     paired = pair_machine(client, name="Desk PC")
@@ -521,7 +513,6 @@ def test_retarget_of_a_run_that_is_not_yours_is_404(env):
 # -- placement and waiting on the run views --------------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason=_PLACEMENT_GAP)
 def test_a_waiting_machine_run_carries_placement_and_waiting(env):
     client, container, fakes = env
     paired = pair_machine(client, name="Desk PC")

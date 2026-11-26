@@ -84,7 +84,8 @@ async def _machine_placement(kind: JobKind, machine_id: str | None, user_id: int
         raise NoMachines()
     machines = [m for m in await compute.list_machines(user_id) if not m.revoked]
     if not machines:
-        raise NoMachines()
+        # A machine id is looked up first: someone else's id is "not found" whether or not this user has machines of their own.
+        raise MachineNotFound() if machine_id else NoMachines()
     allowing = [m for m in machines if kind.value in compute.allowed_kinds_for(m)]
     if machine_id:
         chosen = next((m for m in machines if m.connector_id == machine_id), None)

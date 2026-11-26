@@ -66,6 +66,8 @@ def test_a_machine_id_that_is_not_the_users_or_was_removed_is_not_found():
 def test_a_machine_with_none_paired_is_a_conflict():
     with pytest.raises(NoMachines):
         run(JobKind.TRACKING_RUN, ComputeTarget(type="machine"), [])
+    with pytest.raises(MachineNotFound):  # an id is looked up first: someone else's id is not found, with machines or without
+        run(JobKind.TRACKING_RUN, ComputeTarget(type="machine", machine_id="AGX"), [])
     with pytest.raises(NoMachines):
         run(JobKind.TRACKING_RUN, ComputeTarget(type="machine"), [machine(revoked=True)])
 

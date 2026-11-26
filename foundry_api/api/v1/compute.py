@@ -193,6 +193,8 @@ async def update_machine(
         )
     except MachineNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Machine not found.") from exc
+    except ValueError as exc:  # a workload the descriptors do not let a machine run
+        raise HTTPException(status_code=422, detail="target not allowed for this kind of run") from exc
     return _machine_view(updated, service, request.app.state.container.settings.connector_min_version)
 
 
