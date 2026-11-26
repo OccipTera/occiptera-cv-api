@@ -36,7 +36,7 @@ from foundry_api.compute.assignment import build_assignment
 from foundry_api.compute.models import ConnectorRecord
 from foundry_api.compute.service import MachineNotFoundError, PairingCodeInvalid
 from foundry_api.compute.workloads import bundle_for
-from foundry_api.dispatch.runs import RunRecord
+from foundry_api.dispatch.runs import RunRecord, utcnow
 from foundry_api.dispatch.service import RunConflict, RunNotFound, RunService
 
 logger = logging.getLogger(__name__)
@@ -143,7 +143,11 @@ def build_router() -> APIRouter:
         runs = _get_runs(request)
         if service.update_required(connector, settings.connector_min_version):
             raise HTTPException(status_code=426, detail="update required")
-        if service.busy_until(connector) is not None:
+        held_out = service.busy_until(connector)
+        if held_out is not None:
+            # Held out after repeated releases: answer like an empty poll (after the wait, so it does not spin).
+            seconds = min(_poll_seconds(request), max(0.0, (held_out - utcnow()).total_seconds()))
+            await asyncio.sleep(seconds)
             return Response(status_code=204)
 
         loop = asyncio.get_running_loop()
@@ -264,7 +268,7 @@ def build_router() -> APIRouter:
                     job_id, attempt_id,
                     connector_id=connector.connector_id,
                     pool_id=connector.pool_id,
-                    machine_id=machine_id,
+                    machine_id=connector.connector_id,
                     runtime=descriptor.runtime,
                 )
             except RunConflict:

@@ -204,11 +204,13 @@ class ComputeService:
             created_at=now,
         )
         await asyncio.to_thread(self._connectors.add, connector.to_entity())
-        await asyncio.to_thread(
-            self._pairing.update_if_match,
-            {"PartitionKey": record.code_hash, "RowKey": "code", "connectorId": connector_id},
-            record.etag,
-        )
+        used = await asyncio.to_thread(self._pairing.get, record.code_hash)
+        if used is not None:  # the row changed when it was marked used: write the connector id against its new ETag
+            await asyncio.to_thread(
+                self._pairing.update_if_match,
+                {"PartitionKey": record.code_hash, "RowKey": "code", "connectorId": connector_id},
+                used.get("etag"),
+            )
         audit("compute.machine_paired", user=record.user_id, pool=pool.pool_id, connector=connector_id)
         credential = make_credential(pool.pool_id, connector_id, secret)
         return PairedMachine(connector=connector, credential=credential, pool_id=pool.pool_id)
@@ -279,15 +281,21 @@ class ComputeService:
     async def revoke(self, pool_id: str, connector_id: str, *, now: datetime | None = None) -> None:
         """Revoke a machine (the user removes it). A revoked connector can do nothing from then on."""
         now = now or utcnow()
-        connector = await self.get_connector(pool_id, connector_id)
-        if connector is None:
-            raise MachineNotFoundError()
         entity = {
             "PartitionKey": pool_id, "RowKey": connector_id,
             "status": "revoked", "revokedAt": now.isoformat(),
         }
-        await asyncio.to_thread(self._connectors.update_if_match, entity, connector.etag)
-        audit("compute.machine_removed", user=connector.user_id, pool=pool_id, connector=connector_id)
+        # A racing heartbeat can win the ETag: read again and retry, because a removal that does not stick is a security bug.
+        for _ in range(5):
+            connector = await self.get_connector(pool_id, connector_id)
+            if connector is None:
+                raise MachineNotFoundError()
+            if connector.revoked:
+                return
+            if await asyncio.to_thread(self._connectors.update_if_match, entity, connector.etag):
+                audit("compute.machine_removed", user=connector.user_id, pool=pool_id, connector=connector_id)
+                return
+        raise RuntimeError("Could not revoke the machine; try again.")
 
     async def list_machines(self, user_id: int) -> list[ConnectorRecord]:
         """The user's machines (their personal pool)."""
@@ -361,6 +369,7 @@ class ComputeService:
     def busy_until(self, connector: ConnectorRecord, *, now: datetime | None = None) -> datetime | None:
         """When a held-out machine may take work again (None when it may take it now)."""
         now = now or utcnow()
-        if connector.status != "busy" or connector.busy_until is None:
+        # By the timestamp alone: the status is what the connector last reported, and its next heartbeat overwrites it.
+        if connector.busy_until is None:
             return None
         return connector.busy_until if connector.busy_until > now else None
