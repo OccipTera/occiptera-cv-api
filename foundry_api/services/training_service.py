@@ -23,6 +23,7 @@ from cvf_core.domain.catalog import load_catalog
 from cvf_core.domain.state_machine import RunState
 from cvf_core.queue.messages import JobKind
 from foundry_api.activity import publish_run_end
+from foundry_api.compute.placement import Placement
 from foundry_api.config.container import Container
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.errors import TRAINING_FAILED
@@ -315,7 +316,7 @@ class TrainingService:
 
     async def start_training(
         self, job_id: str, model_id: str, epochs: int, batch_size: int, image_size: int,
-        version_id: str | None = None, owner_user_id: int | None = None,
+        version_id: str | None = None, owner_user_id: int | None = None, placement: Placement | None = None,
     ) -> str:
         """Record the run and queue it. It trains on a published version: the one named, or the newest ready one.
 
@@ -384,6 +385,7 @@ class TrainingService:
                 "imgsz": image_size,
             },
             attempt_id=run_id,
+            placement=placement,
         )
         return run_id
 

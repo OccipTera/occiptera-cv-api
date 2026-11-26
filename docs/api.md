@@ -18,6 +18,17 @@
 - **Limits**: `429` when you have too many runs or uploads in progress.
 
 
+## Compute
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/compute/machines` | Your machines | `compute_listMachines` |
+| PATCH | `/api/v1/compute/machines/{machine_id}` | Rename a machine or choose which workloads it may run | `compute_updateMachine` |
+| DELETE | `/api/v1/compute/machines/{machine_id}` | Remove a machine | `compute_removeMachine` |
+| POST | `/api/v1/compute/pairing-codes` | Create a pairing code for a machine | `compute_createPairingCode` |
+| GET | `/api/v1/compute/targets` | Where a workload can run, and why a machine cannot | `compute_targets` |
+| GET | `/api/v1/compute/workloads` | The workloads a machine may run | `compute_workloads` |
+
 ## Dataset
 
 | Method | Path | What it does | Operation id |
@@ -74,6 +85,7 @@
 | Method | Path | What it does | Operation id |
 |---|---|---|---|
 | GET | `/api/v1/jobs/{job_id}/runs` | List every background run of the job, newest first | `jobRuns_list` |
+| POST | `/api/v1/jobs/{job_id}/runs/{run_id}/retarget` | Move a waiting machine run to the cloud | `jobRuns_retarget` |
 
 ## Jobs
 
@@ -184,6 +196,10 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 
 | Code | HTTP | Meaning |
 |---|---|---|
+| `compute.machine_not_found` | 404 | The machine does not exist or is not yours. |
+| `compute.no_machines` | 409 | You have no machine paired yet. |
+| `compute.retarget_conflict` | 409 | The run was picked up on the machine before it could move. |
+| `compute.target_not_allowed` | 422 | This kind of run cannot go to that place. |
 | `connector.not_found` | 404 | The machine does not exist. |
 | `connector.pairing_code_invalid` | 400 | The pairing code is wrong, used or expired. |
 | `connector.revoked` | 401 | This machine was removed; pair it again. |

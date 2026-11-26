@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC
 from typing import Any
 
 from foundry_api.realtime.streams import StreamBackend
@@ -82,6 +83,7 @@ class EventPublisher:
         self._retention = retention_seconds
         self._last_card_percent: dict[str, float] = {}
         self._last_card_stage: dict[str, str] = {}
+        self._last_card_placement: dict[str, str] = {}
         # Called with (user_id, job_id) when a job reaches a terminal status; the
         # archive uses it to copy the stream to Blob Storage.
         self.on_terminal = None
@@ -151,7 +153,16 @@ class EventPublisher:
         if user_id is None:
             return
         pct = float(percent) if isinstance(percent, (int, float)) else None
+        # The run's place, when the event says so (a retarget): event data carries
+        # scalars only, so the producer sends the machine id flat ("" for the cloud).
+        placement_machine = data.get("placementMachineId")
+        placement = (
+            {"type": "machine", "machineId": placement_machine} if placement_machine
+            else {"type": "cloud"} if placement_machine == "" else None
+        )
         changed = bool(status) or (stage is not None and stage != self._last_card_stage.get(job_id))
+        if placement is not None and str(placement_machine) != self._last_card_placement.get(job_id):
+            changed = True  # the run moved places (a retarget to the cloud, or onto a machine)
         if pct is not None and abs(pct - self._last_card_percent.get(job_id, -100.0)) >= CARD_PERCENT_STEP:
             changed = True
         if not changed:
@@ -160,9 +171,12 @@ class EventPublisher:
             self._last_card_percent[job_id] = pct
         if stage is not None:
             self._last_card_stage[job_id] = str(stage)
+        if placement is not None:
+            self._last_card_placement[job_id] = str(placement_machine)
         if terminal:
             self._last_card_percent.pop(job_id, None)
             self._last_card_stage.pop(job_id, None)
+            self._last_card_placement.pop(job_id, None)
         name = str(event.get("event") or "")
         ended = terminal or archive_now or name.rsplit(".", 1)[-1] in ("completed", "failed", "cancelled")
         card = {k: v for k, v in {
@@ -171,6 +185,8 @@ class EventPublisher:
             # Which kind of work this is (tracking, training, ...), and whether it just ended: the web app shows
             # background work per kind and drops it from the card when it ends.
             "scope": event.get("scope"), "ended": True if ended else None,
+            # Where the run runs, when the event says so (a retarget): the card chip reads it.
+            "placement": placement,
         }.items() if v is not None}
         await self._backend.add(
             user_updates_key(self._prefix, user_id), {"d": json.dumps(card)}, self._user_maxlen
@@ -191,9 +207,9 @@ class EventPublisher:
 
 
 def _now_iso() -> str:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 __all__ = [

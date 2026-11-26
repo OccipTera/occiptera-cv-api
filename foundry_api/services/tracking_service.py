@@ -31,6 +31,7 @@ from cvf_core.settings.tunables import get_tunables
 from foundry_api import corrections
 from foundry_api.activity import publish_run_end
 from foundry_api.background import spawn
+from foundry_api.compute.placement import Placement
 from foundry_api.config.container import Container
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.draft_files import remove_object_masks
@@ -287,8 +288,11 @@ class TrackingService:
         objects: list[ObjectTrack],
         model_id: str = "-1",
         object_ids: list[int] | None = None,
+        placement: Placement | None = None,
     ) -> None:
-        """Background task: queue the run (the worker reports back through the worker API)."""
+        """Background task: queue the run (the worker reports back through the worker API).
+
+        ``placement`` says where it runs: the cloud (the default) or one of the user's machines."""
         job = self._jobs.get_live(job_id)
         if job is None:
             return
@@ -357,7 +361,7 @@ class TrackingService:
             # Durable dispatch: hand the request to the queue and
             # return. Progress, completion and failure arrive through the
             # worker API and the run listener below; this task holds no state.
-            await runs.start_run(job_id, JobKind.TRACKING_RUN, job.user_id, request_payload)
+            await runs.start_run(job_id, JobKind.TRACKING_RUN, job.user_id, request_payload, placement=placement)
 
         except Exception:  # noqa: BLE001
             logger.exception("Tracking job failed", extra={"job_id": job_id})
@@ -752,7 +756,9 @@ class TrackingService:
             job_id, [{"object_id": object_id, "start_frame": start_frame, "bbox": bbox}]
         )
 
-    async def start_reanchors(self, job_id: str, items: list[dict[str, Any]]) -> dict[str, Any]:
+    async def start_reanchors(
+        self, job_id: str, items: list[dict[str, Any]], placement: Placement | None = None,
+    ) -> dict[str, Any]:
         """Queue one operation that re-anchors every object in ``items``.
 
         Each item is ``{object_id, start_frame, bbox}``.
@@ -847,7 +853,7 @@ class TrackingService:
         }
         await self._objects.set_states(job_id, [item["object_id"] for item in prepared], TrackState.TRACKING)
         try:
-            run = await runs.start_run(job_id, JobKind.REANCHOR_RUN, job.user_id, request_payload)
+            run = await runs.start_run(job_id, JobKind.REANCHOR_RUN, job.user_id, request_payload, placement=placement)
         except Exception:
             await self._objects.set_states(job_id, [item["object_id"] for item in prepared], TrackState.TRACKED)
             raise

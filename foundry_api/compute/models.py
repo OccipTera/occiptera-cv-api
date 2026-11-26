@@ -73,6 +73,9 @@ class ConnectorRecord:
     status: str = "idle"            # idle | busy | paused | revoked (as last reported, or set by the server)
     busy_until: datetime | None = None   # set after repeated releases: no work until then
     preparing: dict[str, Any] = field(default_factory=dict)
+    # What the machine reported it is running (job and attempt ids), and how many runs in a row it gave back unstarted.
+    running: list[dict[str, Any]] = field(default_factory=list)
+    release_streak: int = 0
     created_at: datetime | None = None
     revoked_at: datetime | None = None
     etag: str | None = None
@@ -95,7 +98,8 @@ class ConnectorRecord:
             "capabilitiesJson": json.dumps(self.capabilities), "capabilitiesHash": self.capabilities_hash,
             "allowedKindsJson": "" if self.allowed_kinds is None else json.dumps(self.allowed_kinds),
             "lastSeenAt": _iso(self.last_seen_at), "status": self.status, "busyUntil": _iso(self.busy_until),
-            "preparingJson": json.dumps(self.preparing), "createdAt": _iso(self.created_at),
+            "preparingJson": json.dumps(self.preparing), "runningJson": json.dumps(self.running),
+            "releaseStreak": int(self.release_streak), "createdAt": _iso(self.created_at),
             "revokedAt": _iso(self.revoked_at),
         }
 
@@ -113,6 +117,7 @@ class ConnectorRecord:
             allowed_kinds=json.loads(allowed) if allowed else None,
             last_seen_at=_parse(e.get("lastSeenAt")), status=str(e.get("status") or "idle"),
             busy_until=_parse(e.get("busyUntil")), preparing=json.loads(e.get("preparingJson") or "{}"),
+            running=json.loads(e.get("runningJson") or "[]"), release_streak=int(e.get("releaseStreak") or 0),
             created_at=_parse(e.get("createdAt")), revoked_at=_parse(e.get("revokedAt")), etag=e.get("etag"),
         )
 

@@ -65,6 +65,9 @@ class Preferences(StrictRequest):
     class_palette: list[str] | None = Field(default=None, max_length=32)
     training_defaults: TrainingDefaults | None = None
     terminal_dock_collapsed: bool | None = None
+    # The remembered "where to run" choice per workload kind (the cloud, or one of
+    # the user's machines). Keys are offloadable kinds, values "cloud" or "machine".
+    compute_targets: dict[str, str] | None = None
 
     @field_validator("class_palette")
     @classmethod
@@ -73,6 +76,25 @@ class Preferences(StrictRequest):
 
         if value is not None and any(not re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in value):
             raise ValueError("class_palette entries must be #rrggbb colours")
+        return value
+
+    @field_validator("compute_targets")
+    @classmethod
+    def _compute_targets(cls, value: dict[str, str] | None) -> dict[str, str] | None:
+        if value is None:
+            return value
+        from cvf_core.domain import workloads
+        from cvf_core.queue.messages import JobKind
+
+        for kind, choice in value.items():
+            try:
+                job_kind = JobKind(kind)
+            except ValueError:
+                raise ValueError(f"computeTargets key {kind!r} is not a workload kind") from None
+            if not workloads.offloadable(job_kind):
+                raise ValueError(f"computeTargets key {kind!r} cannot run on a machine")
+            if choice not in ("cloud", "machine"):
+                raise ValueError(f"computeTargets[{kind}] must be 'cloud' or 'machine'")
         return value
 
 

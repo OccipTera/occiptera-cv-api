@@ -14,8 +14,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
 
 from cvf_core.domain.models import User
+from cvf_core.queue.messages import JobKind
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
+from foundry_api.compute.targets import (
+    ComputeTarget,
+    MachineNotFound,
+    NoMachines,
+    TargetNotAllowed,
+    resolve_placement,
+    to_http,
+)
 from foundry_api.dependencies import get_current_user, get_tracking_service
 from foundry_api.dispatch.service import RunConflict, RunLimitReached
 from foundry_api.services.tracking_service import ReanchorRefused
@@ -42,6 +51,8 @@ class StartReanchor(StrictRequest):
     """One or more objects to restart from a corrected box, as one operation."""
 
     items: list[ReanchorItem] = Field(min_length=1, max_length=MAX_ITEMS)
+    # Where the run goes: the cloud (the default) or one of the user's machines.
+    target: ComputeTarget | None = None
 
 
 class ReanchorOperation(CamelModel):
@@ -60,11 +71,26 @@ async def start_reanchor(
     user: User = Depends(get_current_user),
 ):
     service = get_tracking_service(request)
+    # Where the run goes: the request's target, else the saved choice for re-anchors
+    # (falling back to the tracking choice), else the cloud.
+    saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
+    compute_targets = saved.get("computeTargets") or {}
+    saved_choice = compute_targets.get(JobKind.REANCHOR_RUN.value) or compute_targets.get(JobKind.TRACKING_RUN.value)
     try:
+        placement = await resolve_placement(
+            JobKind.REANCHOR_RUN, body.target, user.user_id,
+            compute=request.app.state.container.services.get("compute"), saved=saved_choice,
+        )
+    except (TargetNotAllowed, MachineNotFound, NoMachines) as exc:
+        raise to_http(exc) from exc
+    try:
+        kwargs: dict = {}
+        if placement is not None and placement.type == "machine":
+            kwargs["placement"] = placement
         started = await service.start_reanchors(job_id, [
             {"object_id": i.object_id, "start_frame": i.start_frame, "bbox": i.bbox.model_dump()}
             for i in body.items
-        ])
+        ], **kwargs)
     except ReanchorRefused as exc:
         # Each cause has its own code (problem.py) and message; nothing else
         # from the service may surface as a 404 here.

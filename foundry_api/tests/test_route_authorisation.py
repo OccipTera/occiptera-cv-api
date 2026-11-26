@@ -59,9 +59,20 @@ def test_every_training_run_route_checks_that_the_caller_owns_the_run():
     missing = [
         f"{sorted(r.methods or [])} {r.path}"
         for r in _v1_routes()
-        if "{run_id}" in r.path and "/tracking-runs/" not in r.path and require_run_access not in _calls(r.dependant)
+        if "{run_id}" in r.path and "/tracking-runs/" not in r.path and "/jobs/{job_id}/runs/" not in r.path
+        and require_run_access not in _calls(r.dependant)
     ]
     assert not missing, "training-run routes without require_run_access:\n" + "\n".join(missing)
+
+
+def test_every_generic_job_run_route_checks_that_the_caller_owns_the_job():
+    """The generic run routes (``/jobs/{job_id}/runs/...``, any kind of run) are checked against the job's owner."""
+    missing = [
+        f"{sorted(r.methods or [])} {r.path}"
+        for r in _v1_routes()
+        if "/jobs/{job_id}/runs" in r.path and require_job_access not in _calls(r.dependant)
+    ]
+    assert not missing, "generic run routes without require_job_access:\n" + "\n".join(missing)
 
 
 def test_the_app_serves_only_versioned_internal_and_health_routes():
