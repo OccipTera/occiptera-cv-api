@@ -24,6 +24,7 @@ class RunSnapshot:
     lease_expires_at: datetime | None = None
     queued_at: datetime | None = None
     cancel_requested_at: datetime | None = None
+    placement_type: str = "cloud"
 
 
 class ActionKind(str, Enum):
@@ -87,8 +88,11 @@ def plan(
             # Re-sending is safe: a second message for the same attempt fails
             # its claim with 409 once the first has been claimed.
             if run.queued_at is not None and run.queued_at + requeue_after < now:
-                actions.append(Action(
-                    ActionKind.REQUEUE, run.job_id, run.attempt_id, RunState.QUEUED,
-                    "queued for too long without being claimed",
-                ))
+                # A machine run waits for the user's machine by design; only its line row can have been lost.
+                reason = (
+                    "queued on a machine: make sure its line row exists"
+                    if run.placement_type == "machine"
+                    else "queued for too long without being claimed"
+                )
+                actions.append(Action(ActionKind.REQUEUE, run.job_id, run.attempt_id, RunState.QUEUED, reason))
     return actions

@@ -51,8 +51,18 @@ class RunRecord:
     total_frames: int | None = None
     error: str | None = None
     result: dict[str, Any] = field(default_factory=dict)
+    # Where it runs. A row written before machines existed has none of these and reads as a cloud run.
+    placement_type: str = "cloud"
+    pool_id: str = ""
+    requested_machine_id: str = ""
+    connector_id: str = ""
+    runtime: str = ""
     # Set by the repository on read; used for the conditional update.
     etag: str | None = None
+
+    @property
+    def on_machine(self) -> bool:
+        return self.placement_type == "machine"
 
     @property
     def cancel_requested(self) -> bool:
@@ -81,6 +91,11 @@ class RunRecord:
             "totalFrames": -1 if self.total_frames is None else int(self.total_frames),
             "error": self.error or "",
             "resultJson": json.dumps(self.result),
+            "placementType": self.placement_type,
+            "poolId": self.pool_id,
+            "requestedMachineId": self.requested_machine_id,
+            "connectorId": self.connector_id,
+            "runtime": self.runtime,
         }
 
     @classmethod
@@ -110,5 +125,10 @@ class RunRecord:
             total_frames=opt_int(entity.get("totalFrames")),
             error=entity.get("error") or None,
             result=json.loads(entity.get("resultJson") or "{}"),
+            placement_type=str(entity.get("placementType") or "cloud"),
+            pool_id=str(entity.get("poolId") or ""),
+            requested_machine_id=str(entity.get("requestedMachineId") or ""),
+            connector_id=str(entity.get("connectorId") or ""),
+            runtime=str(entity.get("runtime") or ""),
             etag=entity.get("etag"),
         )

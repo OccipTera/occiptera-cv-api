@@ -150,6 +150,38 @@ class FakeRunRepository:
         return len(keys)
 
 
+class FakeLocalWorkRepository:
+    """In-memory ``LocalWork`` table (the waiting line of a pool's machine runs).
+
+    Rows are keyed by ``(poolId, rowKey)``. ``add`` is an upsert (the row key
+    comes from the run, so a repair write hits the same row) and
+    ``list_for_pool`` returns row-key order, like the real table.
+    """
+
+    def __init__(self) -> None:
+        self._rows: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def add(self, entity: dict[str, Any]) -> None:
+        key = (str(entity["PartitionKey"]), str(entity["RowKey"]))
+        self._rows[key] = copy.deepcopy(entity)
+
+    def get(self, pool_id: str, row_key: str) -> dict[str, Any] | None:
+        row = self._rows.get((str(pool_id), str(row_key)))
+        return copy.deepcopy(row) if row is not None else None
+
+    def list_for_pool(self, pool_id: str) -> list[dict[str, Any]]:
+        rows = [
+            copy.deepcopy(row)
+            for (pk, _rk), row in self._rows.items()
+            if pk == str(pool_id)
+        ]
+        rows.sort(key=lambda r: str(r.get("RowKey", "")))
+        return rows
+
+    def delete(self, pool_id: str, row_key: str) -> None:
+        self._rows.pop((str(pool_id), str(row_key)), None)
+
+
 class FakeVideoRepository:
     def __init__(self) -> None:
         self._rows: dict[str, dict[str, Any]] = {}
@@ -461,6 +493,7 @@ def build_fake_container(settings, blob_client=None, staging=None) -> "Container
 
 __all__ = [
     "FakeRunRepository",
+    "FakeLocalWorkRepository",
     "FakeJobRepository",
     "FakeReannotationRepository",
     "FakeReviewRepository",
