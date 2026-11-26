@@ -95,6 +95,11 @@ TABLE_JOB_RUNS = "JobRuns"
 TABLE_LOCAL_WORK = "LocalWork"
 # What happened, per user: the notification panel. PartitionKey = user id, RowKey = newest first.
 TABLE_NOTIFICATIONS = "Notifications"
+# Local compute: the pools (one personal pool per user), the paired machines
+# (connectors) and the one-time pairing codes.
+TABLE_COMPUTE_POOLS = "ComputePools"
+TABLE_CONNECTORS = "Connectors"
+TABLE_PAIRING_CODES = "PairingCodes"
 
 ALL_TABLES = (
     TABLE_TRACKING_JOBS,
@@ -115,6 +120,9 @@ ALL_TABLES = (
     TABLE_JOB_RUNS,
     TABLE_LOCAL_WORK,
     TABLE_NOTIFICATIONS,
+    TABLE_COMPUTE_POOLS,
+    TABLE_CONNECTORS,
+    TABLE_PAIRING_CODES,
 )
 
 
@@ -254,5 +262,8 @@ __all__ = [
     "TABLE_JOB_RUNS",
     "TABLE_LOCAL_WORK",
     "TABLE_NOTIFICATIONS",
+    "TABLE_COMPUTE_POOLS",
+    "TABLE_CONNECTORS",
+    "TABLE_PAIRING_CODES",
     "ALL_TABLES",
 ]

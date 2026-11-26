@@ -105,6 +105,10 @@ def build_container(
     user_identity_repo: UserIdentitiesRepository | None = None,
     log_archive_repo: LogArchiveRepository | None = None,
     run_repo: RunRepository | None = None,
+    local_work_repo: Any = None,
+    compute_pool_repo: Any = None,
+    connector_repo: Any = None,
+    pairing_code_repo: Any = None,
     job_queue: Any = None,
     stream_backend: Any = None,
     cache: Cache | None = None,
@@ -283,9 +287,63 @@ def build_container(
         from cvf_core.settings.tunables import get_tunables
         from foundry_api.dispatch.service import RunService
 
-        container.services["runs"] = RunService(
-            run_repo, job_queue, blob_client, get_tunables().job_requests_container
-        )
+        # Local compute: the pool wake-up. Redis when it is configured (the
+        # signal must reach other API replicas); in-process otherwise (the
+        # fallback re-read in the long poll covers the gap).
+        compute_signal: Any = None
+        if settings.compute_machines_enabled:
+            from foundry_api.compute.signal import PoolSignal, RedisPoolSignal
+
+            if settings.cache.enabled:
+                compute_signal = RedisPoolSignal(_redis_client_for(settings.cache))
+            else:
+                compute_signal = PoolSignal()
+
+        # The waiting line and the compute service need the table repositories;
+        # tests inject fakes, production builds them from the table factory.
+        if local_work_repo is not None or table_factory is not None:
+            from foundry_api.compute.line import LocalWorkLine
+            from foundry_api.storage.repositories.local_work_repository import LocalWorkRepository
+
+            line_repo = local_work_repo
+            if line_repo is None:
+                assert table_factory is not None  # the branch above guarantees one of the two
+                line_repo = LocalWorkRepository(table_factory)
+            line = LocalWorkLine(line_repo, signal=compute_signal.publish if compute_signal is not None else None)
+            container.services["runs"] = RunService(
+                run_repo, job_queue, blob_client, get_tunables().job_requests_container, line=line
+            )
+            container.services["compute_signal"] = compute_signal
+            if settings.compute_machines_enabled:
+                from foundry_api.compute.service import ComputeService
+                from foundry_api.storage.repositories.compute_pool_repository import ComputePoolRepository
+                from foundry_api.storage.repositories.connector_repository import ConnectorRepository
+                from foundry_api.storage.repositories.pairing_code_repository import PairingCodeRepository
+
+                # The repositories are built from the table factory only when a fake was not
+                # injected for them (tests); the factory itself is built lazily, so a test that
+                # injects all three never touches table storage settings.
+                def _compute_repo(injected, build):
+                    if injected is not None:
+                        return injected
+                    nonlocal table_factory
+                    if table_factory is None:
+                        table_factory = TableClientFactory(settings.storage)
+                    return build(table_factory)
+
+                container.services["compute"] = ComputeService(
+                    pool_repo=_compute_repo(compute_pool_repo, ComputePoolRepository),
+                    connector_repo=_compute_repo(connector_repo, ConnectorRepository),
+                    pairing_repo=_compute_repo(pairing_code_repo, PairingCodeRepository),
+                    runs=container.services["runs"],
+                    line=line,
+                    line_repo=line_repo,
+                )
+        else:
+            container.services["runs"] = RunService(
+                run_repo, job_queue, blob_client, get_tunables().job_requests_container
+            )
+            container.services["compute_signal"] = compute_signal
         container.job_queue = job_queue
         container.services["tracking"].register_run_listener()
         container.services["training"].register_run_listener()
@@ -294,6 +352,29 @@ def build_container(
         # One hook for every run that ends: the person is told.
         container.services["runs"].add_observer(container.services["notifications"].on_run_ended)
     return container
+
+
+def _redis_client_for(cache_settings):
+    """The async Redis client the pool signal publishes to (the cache's Redis)."""
+    import redis.asyncio as aioredis
+    from redis.backoff import NoBackoff
+    from redis.retry import Retry
+
+    from cvf_core.settings.tunables import get_tunables
+
+    t = get_tunables()
+    return aioredis.Redis(
+        host=cache_settings.host,
+        port=cache_settings.port,
+        db=cache_settings.db,
+        ssl=cache_settings.ssl,
+        password=cache_settings.password,
+        decode_responses=True,
+        max_connections=t.redis_pool_size,
+        socket_connect_timeout=t.redis_connect_timeout_seconds,
+        socket_timeout=t.redis_socket_timeout_seconds,
+        retry=Retry(NoBackoff(), retries=0),  # type: ignore[arg-type]
+    )
 
 
 def _build_job_queue(settings: Settings):
