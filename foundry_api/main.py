@@ -326,6 +326,12 @@ app.include_router(v1_realtime_router)
 from foundry_api.api.internal.worker import router as worker_router  # noqa: E402
 
 app.include_router(worker_router)
+# The artifact broker routes serve only machine runs, so they are mounted with
+# the rest of the local-compute surface (COMPUTE_MACHINES_ENABLED).
+if _DEFAULT_SETTINGS.compute_machines_enabled:
+    from foundry_api.api.internal.artifacts import router as artifacts_router  # noqa: E402
+
+    app.include_router(artifacts_router)
 app.include_router(v1_jobs_router)
 from foundry_api.api.v1.runs import router as v1_runs_router  # noqa: E402
 

@@ -339,6 +339,19 @@ def build_container(
                     line=line,
                     line_repo=line_repo,
                 )
+                # The artifact broker: what a run may read and write, and the signed links it is given.
+                from foundry_api.compute.artifact_links import LinkIssuer, MemoryLinkCounter, RedisLinkCounter
+                from foundry_api.compute.artifact_scope import ArtifactAccess
+
+                container.services["artifact_access"] = ArtifactAccess(
+                    container.services["runs"], container.services["job"], container.services.get("datasets"),
+                    disabled_mode=settings.auth.mode == "disabled",
+                )
+                container.services["artifact_links"] = LinkIssuer(
+                    blob_client,
+                    settings.blob_connector_account_url or settings.blob.public_account_url,
+                    RedisLinkCounter(_redis_client_for(settings.cache)) if settings.cache.enabled else MemoryLinkCounter(),
+                )
         else:
             container.services["runs"] = RunService(
                 run_repo, job_queue, blob_client, get_tunables().job_requests_container
