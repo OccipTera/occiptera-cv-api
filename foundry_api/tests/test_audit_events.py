@@ -28,7 +28,10 @@ def test_audit_writes_one_line_with_only_the_given_ids(caplog):
 
 
 def test_every_event_name_is_documented():
-    assert {"auth.signup", "auth.signin", "auth.suspended", "access.denied", "job.deleted", "upload.rejected"} == AUDIT_EVENTS
+    assert {
+        "auth.signup", "auth.signin", "auth.suspended", "access.denied", "job.deleted", "upload.rejected",
+        "compute.machine_paired", "compute.machine_removed", "compute.run_assigned", "compute.connector_rejected",
+    } == AUDIT_EVENTS
 
 
 def test_audit_never_raises(monkeypatch):

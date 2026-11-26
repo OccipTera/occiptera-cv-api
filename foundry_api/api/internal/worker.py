@@ -2,8 +2,8 @@
 
 Workers never touch Tables or Redis; every state change is validated here by
 the run state machine. Authentication is a shared secret (local/dev) compared
-in constant time, or (in the cloud) an Entra app token with the ``Worker`` role. Excluded
-from the public OpenAPI.
+in constant time, or (in the cloud) an Entra app token with the ``Worker`` role, or a run token: the one-run credential
+a worker on a user's machine holds (design 02 §6). Excluded from the public OpenAPI.
 """
 
 from __future__ import annotations
@@ -15,9 +15,17 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 
-from cvf_core.domain.state_machine import RunState
+from cvf_core.domain.state_machine import TERMINAL, RunState
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.compute.run_token import (
+    SUBJECT_PREFIX,
+    RunTokenClaims,
+    RunTokenInvalid,
+    looks_like_jwt,
+    mint_run_token,
+    verify_run_token,
+)
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.dispatch.service import LeaseLost, RunConflict, RunNotFound, RunService
 from foundry_api.progress import overall_percent
@@ -49,37 +57,81 @@ INTERNAL_PREFIX = "/internal/v1/worker/"
 router = APIRouter(prefix="/internal/v1/worker", include_in_schema=False, tags=["Worker"])
 
 
-async def require_worker(request: Request) -> None:
-    """Let a worker in: it presents the shared secret (local) or an Entra app token with the ``Worker`` role (cloud).
+async def require_worker(request: Request) -> RunTokenClaims | None:
+    """Let a worker in: the shared secret (local), an Entra app token with the ``Worker`` role (cloud), or a run token.
 
     The secret works only while ``WORKER_SHARED_SECRET`` is set, so a cloud deployment that leaves it unset accepts tokens
-    only. A person's token never passes: it lacks the role.
+    only. A person's token never passes: it lacks the role. A run token (machines enabled) returns its claims, and the
+    route must then call :func:`authorize_run` so the token only ever acts on its own run; the other two return ``None``.
     """
     container = request.app.state.container
     settings = container.settings
     secret = settings.worker_shared_secret
     header = request.headers.get("authorization", "")
     scheme, _, token = header.partition(" ")
+    machines = settings.compute_machines_enabled and bool(settings.run_token_signing_key)
     if scheme.lower() != "bearer" or not token:
-        if not secret and settings.auth.mode != "oidc":
+        if not secret and settings.auth.mode != "oidc" and not machines:
             raise HTTPException(status_code=503, detail="The worker API is not enabled.")
         raise HTTPException(status_code=401, detail="Unauthorized")
     if secret and hmac.compare_digest(token.encode(), secret.encode()):
-        return
+        return None
+    if machines and looks_like_jwt(token):
+        try:
+            return verify_run_token(settings.run_token_signing_key, token)
+        except RunTokenInvalid:
+            pass  # not ours (an Entra token is a JWT too), or expired: the checks below decide
     if settings.auth.mode == "oidc":
         from cvf_core.auth.claims import IdentityValidationError, validate_worker_bearer
         from foundry_api.config import auth_config_from_settings
 
         try:
             await validate_worker_bearer(header, auth_config_from_settings(settings.auth))
-            return
+            return None
         except IdentityValidationError:
             pass
         except Exception:  # noqa: BLE001 - a key-fetch or decoding failure is a refusal, never a 500
             logger.warning("Could not validate a worker token", exc_info=True)
-    elif not secret:
+    elif not secret and not machines:
         raise HTTPException(status_code=503, detail="The worker API is not enabled.")
     raise HTTPException(status_code=401, detail="Unauthorized")
+
+
+async def authorize_run(
+    claims: RunTokenClaims | None, service: RunService, job_id: str, attempt_id: str, body_worker_id: str,
+) -> tuple[str, RunRecord | None]:
+    """Who is acting, and on what lease: ``(worker id, run)``.
+
+    Without a run token (shared secret, Entra role) the caller is trusted as before and names itself in the body. With
+    one, the token is bound to a single run attempt and claim: the path must be its job and attempt, the token's ``try`` must
+    equal the run's claim count (so a token from an earlier try is dead), and the run's lease must be held by the token's
+    subject. The worker id then comes from the token and the body's is ignored, so a body cannot choose whose lease it acts on.
+    """
+    if claims is None:
+        return body_worker_id, None
+    if claims.job_id != job_id or claims.attempt_id != attempt_id:
+        raise HTTPException(status_code=403, detail="run token scope")
+    try:
+        run = await service.get(job_id, attempt_id)
+    except RunNotFound as exc:
+        raise HTTPException(status_code=401, detail="run token no longer valid") from exc
+    if run.state in TERMINAL:
+        raise HTTPException(status_code=401, detail="run token no longer valid")
+    if claims.try_number != run.dequeue_count or run.lease_owner != claims.subject or run.kind.value != claims.kind:
+        raise HTTPException(status_code=403, detail="run token scope")
+    return claims.subject, run
+
+
+def _fresh_token(request: Request, run: RunRecord, claims: RunTokenClaims | None) -> str | None:
+    """A token with a new expiry for the same run and claim, for a worker that authenticated with one."""
+    if claims is None:
+        return None
+    settings = request.app.state.container.settings
+    return mint_run_token(
+        settings.run_token_signing_key, connector_id=claims.subject.removeprefix(SUBJECT_PREFIX), job_id=run.job_id,
+        attempt_id=run.attempt_id, try_number=run.dequeue_count, kind=run.kind.value,
+        lifetime_seconds=get_tunables().dispatch_lease_seconds,
+    )
 
 
 def get_run_service(request: Request) -> RunService:
@@ -129,6 +181,8 @@ class RunView(CamelModel):
     lease_expires_at: str | None = None
     stage: str = ""
     progress: float = 0.0
+    # Only on a heartbeat answered to a run-token worker: the token to use from now on.
+    run_token: str | None = None
 
 
 class ClaimResponse(CamelModel):
@@ -161,11 +215,16 @@ def _guard(call):
     return runner
 
 
-@router.post("/jobs/{job_id}/attempts/{attempt_id}/claim", response_model=ClaimResponse,
-             dependencies=[Depends(require_worker)])
+@router.post("/jobs/{job_id}/attempts/{attempt_id}/claim", response_model=ClaimResponse)
 async def claim(job_id: str, attempt_id: str, body: ClaimRequest,
+                claims: RunTokenClaims | None = Depends(require_worker),
                 service: RunService = Depends(get_run_service)) -> ClaimResponse:
-    run = await _guard(service.claim)(job_id, attempt_id, body.worker_id, body.dequeue_count)
+    worker_id, held = await authorize_run(claims, service, job_id, attempt_id, body.worker_id)
+    if held is not None:
+        # The connector already claimed this run for the worker: this call only hands over the request.
+        run = held
+    else:
+        run = await _guard(service.claim)(job_id, attempt_id, worker_id, body.dequeue_count)
     request_doc = await _guard(service.read_request)(run)
     t = get_tunables()
     return ClaimResponse(
@@ -174,20 +233,23 @@ async def claim(job_id: str, attempt_id: str, body: ClaimRequest,
     )
 
 
-@router.post("/jobs/{job_id}/attempts/{attempt_id}/heartbeat", response_model=RunView,
-             dependencies=[Depends(require_worker)])
-async def heartbeat(job_id: str, attempt_id: str, body: HeartbeatRequest,
+@router.post("/jobs/{job_id}/attempts/{attempt_id}/heartbeat", response_model=RunView)
+async def heartbeat(job_id: str, attempt_id: str, body: HeartbeatRequest, request: Request,
+                    claims: RunTokenClaims | None = Depends(require_worker),
                     service: RunService = Depends(get_run_service)) -> RunView:
+    worker_id, _ = await authorize_run(claims, service, job_id, attempt_id, body.worker_id)
     run = await _guard(service.heartbeat)(
-        job_id, attempt_id, body.worker_id, stage=body.stage, progress=body.progress,
+        job_id, attempt_id, worker_id, stage=body.stage, progress=body.progress,
         current_frame=body.current_frame, total_frames=body.total_frames, details=body.details,
     )
-    return _view(run)
+    view = _view(run)
+    view.run_token = _fresh_token(request, run, claims)
+    return view
 
 
-@router.post("/jobs/{job_id}/attempts/{attempt_id}/events:batch", status_code=202,
-             dependencies=[Depends(require_worker)])
+@router.post("/jobs/{job_id}/attempts/{attempt_id}/events:batch", status_code=202)
 async def events_batch(job_id: str, attempt_id: str, body: EventsBatchRequest, request: Request,
+                       claims: RunTokenClaims | None = Depends(require_worker),
                        service: RunService = Depends(get_run_service)) -> dict[str, int]:
     """Ingest a worker's batched log/progress events into the job's stream.
 
@@ -195,8 +257,9 @@ async def events_batch(job_id: str, attempt_id: str, body: EventsBatchRequest, r
     by the publisher; with realtime disabled the batch is accepted and dropped
     so workers never fail because live updates are off.
     """
+    worker_id, _ = await authorize_run(claims, service, job_id, attempt_id, body.worker_id)
     run = await _guard(service.get)(job_id, attempt_id)
-    if run.lease_owner != body.worker_id:
+    if run.lease_owner != worker_id:
         raise HTTPException(status_code=409, detail="lease_lost")
     events = request.app.state.container.events
     accepted = 0
@@ -210,18 +273,20 @@ async def events_batch(job_id: str, attempt_id: str, body: EventsBatchRequest, r
     return {"accepted": accepted, "received": len(body.events)}
 
 
-@router.post("/jobs/{job_id}/attempts/{attempt_id}/complete", response_model=RunView,
-             dependencies=[Depends(require_worker)])
+@router.post("/jobs/{job_id}/attempts/{attempt_id}/complete", response_model=RunView)
 async def complete(job_id: str, attempt_id: str, body: CompleteRequest,
+                   claims: RunTokenClaims | None = Depends(require_worker),
                    service: RunService = Depends(get_run_service)) -> RunView:
-    return _view(await _guard(service.complete)(job_id, attempt_id, body.worker_id, body.result))
+    worker_id, _ = await authorize_run(claims, service, job_id, attempt_id, body.worker_id)
+    return _view(await _guard(service.complete)(job_id, attempt_id, worker_id, body.result))
 
 
-@router.post("/jobs/{job_id}/attempts/{attempt_id}/fail", response_model=RunView,
-             dependencies=[Depends(require_worker)])
+@router.post("/jobs/{job_id}/attempts/{attempt_id}/fail", response_model=RunView)
 async def fail(job_id: str, attempt_id: str, body: FailRequest,
+               claims: RunTokenClaims | None = Depends(require_worker),
                service: RunService = Depends(get_run_service)) -> RunView:
+    worker_id, _ = await authorize_run(claims, service, job_id, attempt_id, body.worker_id)
     return _view(await _guard(service.fail)(
-        job_id, attempt_id, body.worker_id, safe_message=body.safe_message,
+        job_id, attempt_id, worker_id, safe_message=body.safe_message,
         retryable=body.retryable, cancelled=body.cancelled,
     ))

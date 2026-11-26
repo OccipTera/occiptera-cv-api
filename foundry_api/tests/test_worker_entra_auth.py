@@ -41,7 +41,9 @@ def _token(key, **overrides) -> str:
 
 def _request(*, header: str | None, secret: str = "", mode: str = "oidc"):
     auth = AuthSettings(mode=mode, issuers=(ISSUER,), client_id=CLIENT_ID, dev_user="local-dev", require_production=False, jwks_host_override="")
-    settings = SimpleNamespace(worker_shared_secret=secret, auth=auth)
+    settings = SimpleNamespace(
+        worker_shared_secret=secret, auth=auth, compute_machines_enabled=False, run_token_signing_key="",
+    )
     app = SimpleNamespace(state=SimpleNamespace(container=SimpleNamespace(settings=settings)))
     return SimpleNamespace(app=app, headers={"authorization": header} if header is not None else {})
 
