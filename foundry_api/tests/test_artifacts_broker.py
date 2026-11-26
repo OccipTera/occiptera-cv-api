@@ -524,3 +524,24 @@ def test_no_artifacts_module_names_a_specific_kind():
         if pattern.search(line):
             offenders.append(f"{path.relative_to(ROOT)}:{line_no}: {line.strip()}")
     assert not offenders, "\n".join(offenders)
+
+
+def test_a_missing_dataset_repository_refuses_instead_of_failing(env):
+    """The owner fallback for a deleted job must close, not 500, when the dataset repository is not configured."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from foundry_api.compute.artifact_scope import ArtifactAccess
+
+    class NoJobs:
+        async def get_job(self, job_id):
+            return None
+
+    class BrokenDatasets:
+        async def list_for_user(self, user):
+            raise RuntimeError("dataset repository is not configured")
+
+    access = ArtifactAccess(runs=None, jobs=NoJobs(), datasets=BrokenDatasets())
+    entry = SimpleNamespace(owned_jobs={})
+    run = SimpleNamespace(user_id=1000)
+    assert asyncio.run(access._user_owns(run, entry, "9999")) is False

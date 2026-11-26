@@ -101,7 +101,11 @@ class ArtifactAccess:
             # A job deleted with its data kept (a published dataset still names it): the dataset's owner still has access.
             owned = False
             if self._datasets is not None:
-                for dataset in await self._datasets.list_for_user(user):
+                try:
+                    datasets = await self._datasets.list_for_user(user)
+                except RuntimeError:  # no dataset repository configured: nothing proves ownership, so refuse
+                    datasets = []
+                for dataset in datasets:
                     if job_id in dataset.get("sourceJobIds", []):
                         owned = True
                         break
