@@ -184,6 +184,10 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 
 | Code | HTTP | Meaning |
 |---|---|---|
+| `connector.not_found` | 404 | The machine does not exist. |
+| `connector.pairing_code_invalid` | 400 | The pairing code is wrong, used or expired. |
+| `connector.revoked` | 401 | This machine was removed; pair it again. |
+| `connector.update_required` | 426 | Update the connector. |
 | `dataset.file_not_found` | 404 | That dataset file does not exist. |
 | `dataset.folder_not_found` | 404 | That dataset folder does not exist. |
 | `dataset.not_found` | 404 | The dataset does not exist or is not yours. |
@@ -216,3 +220,5 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `version.in_use` | 409 | A model or another output uses this version. |
 | `version.not_found` | 404 | The version does not exist for this job. |
 | `video.not_found` | 404 | The job has no video. |
+| `worker.run_token_invalid` | 401 | The run token is invalid, expired or the run has ended. |
+| `worker.run_token_scope` | 403 | The run token does not cover this run. |

@@ -364,6 +364,17 @@ from foundry_api.api.v1.published import router as v1_published_router  # noqa: 
 
 app.include_router(v1_published_router)
 
+# Local compute: the pairing-code route is public (a signed-in user) and the
+# connector API authenticates with the connector's own credential; both are
+# mounted only when machines are enabled (COMPUTE_MACHINES_ENABLED). The auth
+# pipeline treats /connector/v1/ as non-user routes either way.
+if _DEFAULT_SETTINGS.compute_machines_enabled:
+    from foundry_api.api.connector.router import router as connector_router  # noqa: E402
+    from foundry_api.api.v1.compute import router as v1_compute_router  # noqa: E402
+
+    app.include_router(connector_router)
+    app.include_router(v1_compute_router)
+
 
 if __name__ == "__main__":
     import uvicorn

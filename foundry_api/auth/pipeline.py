@@ -70,6 +70,9 @@ DOCS_ROUTES: frozenset[str] = frozenset(
 # Worker-facing routes authenticate with their own credential
 # (``api.internal.worker.require_worker``), not a user token.
 INTERNAL_PREFIX = "/internal/v1/worker/"
+# Connector-facing routes authenticate with the connector's own credential
+# (``api.connector.auth.require_connector``), not a user token.
+CONNECTOR_PREFIX = "/connector/v1/"
 
 
 _TICKETED_VIDEO = re.compile(r"^/api/v1/jobs/[^/]+/video$")
@@ -82,7 +85,12 @@ def _is_ticketed_video(request: Any) -> bool:
 
 
 def _is_public(path: str) -> bool:
-    return path in PUBLIC_ROUTES or path in DOCS_ROUTES or path.startswith(INTERNAL_PREFIX)
+    return (
+        path in PUBLIC_ROUTES
+        or path in DOCS_ROUTES
+        or path.startswith(INTERNAL_PREFIX)
+        or path.startswith(CONNECTOR_PREFIX)
+    )
 
 
 def _container_auth_config(container: Any):

@@ -129,9 +129,22 @@ class Settings:
     # HMAC secret for short-lived video playback tickets (Q26). Empty means a
     # per-process random secret (local dev; tickets do not survive a restart).
     video_ticket_secret: str = ""
+    # Run on the user's own machines (the connector API, run tokens, machines). Off by default.
+    compute_machines_enabled: bool = False
+    # Signs the run tokens a connector's worker uses (HS256). At least 32 bytes; required when machines are enabled
+    # and AUTH_REQUIRE_PRODUCTION is set.
+    run_token_signing_key: str = ""
+    # The oldest connector version the server still hands work to.
+    connector_min_version: str = "0.1.0"
+    # The address a connector and its workers reach this API on (given to a machine when it pairs). Required to pair.
+    api_public_url: str = ""
+    # Blob account URL a connector is given links for (bundles). Empty = the API's own blob account.
+    blob_connector_account_url: str = ""
 
 
-def _check_production(storage, blob, cors_origins, worker_secret: str) -> None:
+def _check_production(
+    storage, blob, cors_origins, worker_secret: str, *, machines_enabled: bool = False, run_token_key: str = "",
+) -> None:
     """Refuse to start a production deployment with a development-grade setup.
 
     Runs only when ``AUTH_REQUIRE_PRODUCTION`` is set. Every message names the
@@ -154,6 +167,11 @@ def _check_production(storage, blob, cors_origins, worker_secret: str) -> None:
         problems.append("CORS_ORIGINS contains '*'; list the exact browser origins")
     if worker_secret and len(worker_secret) < 32:
         problems.append("WORKER_SHARED_SECRET is shorter than 32 characters")
+    if machines_enabled:
+        if not run_token_key:
+            problems.append("COMPUTE_MACHINES_ENABLED is set but RUN_TOKEN_SIGNING_KEY is empty")
+        elif len(run_token_key.encode("utf-8")) < 32:
+            problems.append("RUN_TOKEN_SIGNING_KEY is shorter than 32 bytes")
     if problems:
         raise ValueError(
             "AUTH_REQUIRE_PRODUCTION is set but this configuration is not production-safe:\n  - "
@@ -244,7 +262,11 @@ def load_settings(path: Path | None = None) -> Settings:
         )
 
     if require_production:
-        _check_production(storage, blob, cors_origins, os.environ.get("WORKER_SHARED_SECRET", ""))
+        _check_production(
+            storage, blob, cors_origins, os.environ.get("WORKER_SHARED_SECRET", ""),
+            machines_enabled=env_bool("COMPUTE_MACHINES_ENABLED", False),
+            run_token_key=os.environ.get("RUN_TOKEN_SIGNING_KEY", ""),
+        )
 
     return Settings(
         storage=storage,
@@ -265,6 +287,11 @@ def load_settings(path: Path | None = None) -> Settings:
         realtime_enabled=env_bool("REALTIME_ENABLED", False),
         realtime_backend="memory" if env_str("REALTIME_BACKEND", "redis").strip().lower() == "memory" else "redis",
         video_ticket_secret=os.environ.get("VIDEO_TICKET_SECRET", ""),
+        compute_machines_enabled=env_bool("COMPUTE_MACHINES_ENABLED", False),
+        run_token_signing_key=os.environ.get("RUN_TOKEN_SIGNING_KEY", ""),
+        api_public_url=os.environ.get("API_PUBLIC_URL", "").strip().rstrip("/"),
+        connector_min_version=env_str("CONNECTOR_MIN_VERSION", "0.1.0").strip() or "0.1.0",
+        blob_connector_account_url=os.environ.get("BLOB_CONNECTOR_ACCOUNT_URL", "").strip(),
     )
 
 

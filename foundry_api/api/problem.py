@@ -64,6 +64,12 @@ CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
     (422, "upload a video", "run.no_video", "Tracking needs a video."),
     (422, "at least one object", "run.no_objects", "Tracking needs at least one object."),
     (502, "queued", "run.queue_failed", "The run could not be queued."),
+    (400, "pairing code", "connector.pairing_code_invalid", "The pairing code is wrong, used or expired."),
+    (401, "connector revoked", "connector.revoked", "This machine was removed; pair it again."),
+    (426, "update required", "connector.update_required", "Update the connector."),
+    (404, "connector not found", "connector.not_found", "The machine does not exist."),
+    (401, "run token", "worker.run_token_invalid", "The run token is invalid, expired or the run has ended."),
+    (403, "run token scope", "worker.run_token_scope", "The run token does not cover this run."),
     (503, "dispatch", "dispatch.unavailable", "Work queues are not configured."),
     (503, "storage", "storage.unavailable", "Storage is temporarily unavailable."),
 )

@@ -8,7 +8,9 @@ separate sink; the call never raises, so auditing can't break a request.
 Events: ``auth.signup`` (first sign-in), ``auth.signin`` (a returning user, at most
 once per hour), ``auth.suspended`` (a suspended account tried to use the API),
 ``access.denied`` (a job the caller doesn't own, or that doesn't exist),
-``job.deleted``, ``upload.rejected``.
+``job.deleted``, ``upload.rejected``. Machines add ``compute.machine_paired``, ``compute.machine_removed``,
+``compute.run_assigned`` and ``compute.connector_rejected`` (a bad or revoked credential, or a scope violation): opaque
+ids and a reason code only, never a credential, token or link.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ logger = logging.getLogger("foundry.audit")
 
 AUDIT_EVENTS = frozenset({
     "auth.signup", "auth.signin", "auth.suspended", "access.denied", "job.deleted", "upload.rejected",
+    "compute.machine_paired", "compute.machine_removed", "compute.run_assigned", "compute.connector_rejected",
 })
 
 
