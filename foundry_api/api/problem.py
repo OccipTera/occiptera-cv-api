@@ -72,6 +72,7 @@ CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
     (401, "connector revoked", "connector.revoked", "This machine was removed; pair it again."),
     (426, "update required", "connector.update_required", "Update the connector."),
     (404, "connector not found", "connector.not_found", "The machine does not exist."),
+    (403, "worker.artifact_scope", "worker.artifact_scope", "The run asked for a blob outside what it may read or write."),
     (401, "run token", "worker.run_token_invalid", "The run token is invalid, expired or the run has ended."),
     (403, "run token scope", "worker.run_token_scope", "The run token does not cover this run."),
     (503, "dispatch", "dispatch.unavailable", "Work queues are not configured."),

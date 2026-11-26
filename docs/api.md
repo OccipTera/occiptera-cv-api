@@ -224,5 +224,6 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `version.in_use` | 409 | A model or another output uses this version. |
 | `version.not_found` | 404 | The version does not exist for this job. |
 | `video.not_found` | 404 | The job has no video. |
+| `worker.artifact_scope` | 403 | The run asked for a blob outside what it may read or write. |
 | `worker.run_token_invalid` | 401 | The run token is invalid, expired or the run has ended. |
 | `worker.run_token_scope` | 403 | The run token does not cover this run. |

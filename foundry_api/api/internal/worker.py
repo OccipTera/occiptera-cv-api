@@ -233,6 +233,32 @@ async def claim(job_id: str, attempt_id: str, body: ClaimRequest,
     )
 
 
+@router.get("/jobs/{job_id}/attempts/{attempt_id}/request", response_model=ClaimResponse)
+async def run_request(job_id: str, attempt_id: str,
+                      claims: RunTokenClaims | None = Depends(require_worker),
+                      service: RunService = Depends(get_run_service)) -> ClaimResponse:
+    """The run's request document and lease seconds, without claiming.
+
+    A worker on a user's machine already holds the run (the server claimed it
+    for the connector); this hands over the same body ``claim`` returns, minus
+    the run token. A caller without a run token may read the request only
+    while the run is in flight — a queued or ended run's request is not for it.
+    """
+    _, held = await authorize_run(claims, service, job_id, attempt_id, "")
+    if held is not None:
+        run = held
+    else:
+        run = await _guard(service.get)(job_id, attempt_id)
+        if run.state not in (RunState.STARTING, RunState.RUNNING, RunState.FINALIZING):
+            raise HTTPException(status_code=409, detail="The run is not in flight.")
+    request_doc = await _guard(service.read_request)(run)
+    t = get_tunables()
+    return ClaimResponse(
+        run=_view(run), request=request_doc,
+        lease_seconds=t.dispatch_lease_seconds, heartbeat_seconds=t.dispatch_heartbeat_seconds,
+    )
+
+
 @router.post("/jobs/{job_id}/attempts/{attempt_id}/heartbeat", response_model=RunView)
 async def heartbeat(job_id: str, attempt_id: str, body: HeartbeatRequest, request: Request,
                     claims: RunTokenClaims | None = Depends(require_worker),
