@@ -58,6 +58,7 @@ def build_assignment(
     api_public_url: str,
     signing_key: str,
     lease_seconds: int,
+    bundle_key: str = "",
 ) -> dict[str, Any]:
     """The assignment document for a claimed run.
 
@@ -89,7 +90,8 @@ def build_assignment(
             # No published bundle yet (a development checkout): the connector reports bundle_invalid.
             "version": str(bundle["version"]) if bundle else "0.0.0",
             "manifestSha256": str(bundle["manifestSha256"]) if bundle else "",
-            "bundleKey": "",
+            # The content key of this version's encrypted code layer: given only here, to the machine that was just assigned the run.
+            "bundleKey": bundle_key,
         },
         "gpuUuids": gpu_uuids,
         "limits": {
