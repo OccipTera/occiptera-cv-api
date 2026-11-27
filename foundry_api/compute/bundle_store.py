@@ -49,7 +49,8 @@ class BundleStore:
         if not _ROLE.fullmatch(role) or not _PLATFORM.fullmatch(platform):
             return None
         entry = bundle_for(role)
-        if entry is None or platform not in entry["platforms"]:
+        platforms = entry["platforms"] if entry is not None else None
+        if entry is None or not isinstance(platforms, list) or platform not in platforms:
             return None
         version = str(entry["version"])
         base = f"{role}/{version}/{platform}"
