@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from cvf_core.domain import workloads
 from cvf_core.domain.state_machine import RunState
@@ -33,6 +33,7 @@ from foundry_api.api.connector.schemas import (
 )
 from foundry_api.audit import audit
 from foundry_api.compute.assignment import build_assignment
+from foundry_api.compute.bundle_store import BundleUnavailable
 from foundry_api.compute.models import ConnectorRecord
 from foundry_api.compute.service import MachineNotFoundError, PairingCodeInvalid
 from foundry_api.compute.workloads import bundle_for
@@ -215,10 +216,23 @@ def build_router() -> APIRouter:
     # -- bundles ---------------------------------------------------------------------
 
     @router.get("/bundles/{role}")
-    async def bundle(role: str, request: Request,
+    async def bundle(role: str, request: Request, platform: str = Query(min_length=1, max_length=32),
                      connector: ConnectorRecord = Depends(require_connector)):
-        """The signed manifest and fresh links for a bundle (the artifact broker owns the links later)."""
-        raise HTTPException(status_code=404, detail="bundle not found")
+        """The signed manifest of the bundle a role runs and 30-minute links to its layers in the private store.
+
+        There is no public registry and no public URL: only a paired, active connector gets links. A connector that finds a link
+        expired mid-download asks again and carries on from the bytes it has.
+        """
+        store = request.app.state.container.services.get("bundle_store")
+        if store is None:
+            raise HTTPException(status_code=404, detail="bundle not found")
+        try:
+            found = await store.links_for(role, platform, connector.connector_id)
+        except BundleUnavailable as exc:
+            raise HTTPException(status_code=503, detail="The bundle store is not available right now.") from exc
+        if found is None:
+            raise HTTPException(status_code=404, detail="bundle not found")
+        return found
 
     # -- helpers ----------------------------------------------------------------------
 
@@ -263,6 +277,14 @@ def build_router() -> APIRouter:
                 if len(meeting) < descriptor.resources.gpus:
                     continue
             job_id, attempt_id = str(row["jobId"]), str(row["attemptId"])
+            # A published bundle's code key is fetched before the claim: a run is never handed out that the machine could not decrypt.
+            bundle_key = ""
+            store = request.app.state.container.services.get("bundle_store")
+            if store is not None:
+                try:
+                    bundle_key = await store.key_for(descriptor.runtime) or ""
+                except BundleUnavailable:
+                    continue
             try:
                 run = await runs.claim_for_connector(
                     job_id, attempt_id,
@@ -292,6 +314,7 @@ def build_router() -> APIRouter:
                 api_public_url=settings.api_public_url,
                 signing_key=settings.run_token_signing_key,
                 lease_seconds=get_tunables().dispatch_lease_seconds,
+                bundle_key=bundle_key,
             )
             return Assignment(**assignment)
         return None

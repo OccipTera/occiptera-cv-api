@@ -27,7 +27,8 @@ def test_a_valid_credential_passes_on_every_route(env):
     headers = _auth(body["credential"])
     assert client.post("/connector/v1/heartbeat", json=AUTHED_ROUTES[0][2], headers=headers).status_code == 200
     assert client.post("/connector/v1/assignments:next", json=AUTHED_ROUTES[1][2], headers=headers).status_code == 204
-    assert client.get("/connector/v1/bundles/tracking", headers=headers).status_code == 404  # no bundle yet, but authed
+    # No bundle yet, but authed.
+    assert client.get("/connector/v1/bundles/tracking", params={"platform": "win-x64"}, headers=headers).status_code == 404
 
 
 def _call(client, method, path, payload, headers=None):

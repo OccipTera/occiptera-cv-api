@@ -352,6 +352,10 @@ def build_container(
                     settings.blob_connector_account_url or settings.blob.public_account_url,
                     RedisLinkCounter(_redis_client_for(settings.cache)) if settings.cache.enabled else MemoryLinkCounter(),
                 )
+                # The private store of signed runtime bundles: what a connector downloads, and the key to each code layer.
+                from foundry_api.compute.bundle_store import BundleStore
+
+                container.services["bundle_store"] = BundleStore(blob_client, container.services["artifact_links"])
         else:
             container.services["runs"] = RunService(
                 run_repo, job_queue, blob_client, get_tunables().job_requests_container
