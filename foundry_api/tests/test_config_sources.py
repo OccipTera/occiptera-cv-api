@@ -29,16 +29,16 @@ def clean_env(monkeypatch):
     monkeypatch.setenv("CVF_SETTINGS_LOADED", "1")  # what conftest sets for every other test
 
 
-def write(tmp_path, settings, endpoint=""):
+def write(tmp_path, settings):
     path = tmp_path / "appsettings.json"
-    path.write_text(json.dumps({"appConfig": {"endpoint": endpoint, "label": "api"}, "settings": settings}), encoding="utf-8")
+    path.write_text(json.dumps({"settings": settings}), encoding="utf-8")
     return path
 
 
 def test_the_committed_defaults_file_is_valid_and_is_the_one_the_package_registers():
     path = Path(foundry_api.__file__).parent / "appsettings.json"
-    settings, section = read_defaults(path)
-    assert section["label"] == "api"
+    settings = read_defaults(path)
+    assert 'register_service(Path(__file__).parent / "appsettings.json", "api")' in Path(foundry_api.__file__).read_text(encoding="utf-8")
     assert settings["AUTH_MODE"] == "disabled"
     # Emulator values only: the file runs on a bare machine with Azurite and no sign-in.
     assert settings["AZURE_BLOB_ACCOUNT_URL"].startswith("http://127.0.0.1")
@@ -63,8 +63,11 @@ def test_the_environment_wins_over_the_file(clean_env, tmp_path):
 
 def test_the_store_wins_over_the_file_and_the_environment_wins_over_the_store(clean_env, tmp_path):
     path = write(tmp_path, {"AZURE_STORAGE_CONNECTION_STRING": CONNECTION, "AZURE_BLOB_CONNECTION_STRING": CONNECTION,
-                            "AUTH_MODE": "disabled", "CORS_ORIGINS": "http://localhost:5173"}, endpoint="https://example.azconfig.io")
+                            "AUTH_MODE": "disabled", "CORS_ORIGINS": "http://localhost:5173"})
     clean_env.setenv("CVF_SETTINGS_FILE", str(path))
+    clean_env.setenv("APP_CONFIG_ENDPOINT", "https://example.azconfig.io")
+    clean_env.setenv("APP_CONFIG_LABEL", "api")
+    clean_env.setenv("APP_CONFIG_CACHE_SECONDS", "0")
     clean_env.setenv("CORS_ORIGINS", "http://localhost:9999")
     items = [StoreItem("AUTH_MODE", "disabled"), StoreItem("CORS_ORIGINS", "https://app.example.net"), StoreItem("API_DOCS_ENABLED", "true")]
     apply_settings_sources(reader=lambda endpoint, label: items if label == "api" else [])
