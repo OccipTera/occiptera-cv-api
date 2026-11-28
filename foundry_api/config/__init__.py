@@ -21,15 +21,14 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from cvf_core.settings import (
     BlobSettings,
     StorageSettings,
+    ensure_settings_sources,
     env_bool,
     env_int,
-    ensure_settings_sources,
     env_str,
     load_blob_settings,
     load_storage_settings,
