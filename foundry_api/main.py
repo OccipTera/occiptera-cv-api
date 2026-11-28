@@ -133,10 +133,13 @@ async def lifespan(app: FastAPI):
         try:
             container.table_factory.ensure_tables()
             try:
-                # Copy rows from an old table layout to the new one (idempotent; the old tables are only read).
-                from foundry_api.storage.migrations import run_migrations
+                if settings.storage_migrations_enabled:
+                    # Copy rows from an old table layout to the new one (idempotent; the old tables are only read).
+                    from foundry_api.storage.migrations import run_migrations
 
-                await asyncio.to_thread(run_migrations, container.table_factory)
+                    await asyncio.to_thread(run_migrations, container.table_factory)
+                else:
+                    logger.info("Storage migrations are off (STORAGE_MIGRATIONS_ENABLED=false)")
             except Exception:  # noqa: BLE001 - a failed copy must not stop the API; reads fall back to the old table
                 logger.exception("Storage migration failed; continuing with the old tables as a fallback")
             # Repair the jobs the previous process left behind (Q30) BEFORE the
@@ -215,7 +218,9 @@ async def lifespan(app: FastAPI):
         from foundry_api.background import spawn
 
         lock_container = get_tunables().job_requests_container
-        lock_key = "locks/reconciler"
+        # One lease per queue prefix: an API with its own prefix (a developer's, on shared dev storage) must not take the lease of the
+        # deployed API, or neither reconciler would run for the other's runs. Without a prefix the key is the one used before.
+        lock_key = f"locks/{get_tunables().dispatch_queue_prefix}reconciler"
         lock_seconds = max(15, min(60, interval * 3))
 
         async def _reconcile_forever() -> None:

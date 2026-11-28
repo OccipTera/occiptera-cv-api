@@ -13,12 +13,18 @@ anyio==4.16.0 \
     #   fastapi
     #   starlette
     #   watchfiles
+azure-appconfiguration==1.10.0 \
+    --hash=sha256:10535c40b7279f13b26c856abed52c4d0136587e0dd6bdbd812bea061dcddd28 \
+    --hash=sha256:63e2d8e2463cfd405bc5a4dad876c01e9bfbdf4dc3f6ee8eec79d665153899d1
+    # via -r requirements_api.txt
 azure-core==1.41.0 \
     --hash=sha256:522b4011e8180b1a3dcd2024396a4e7fe9ac37fb8597db47163d230b5efe892d \
     --hash=sha256:f46ff5dfcd230f25cf1c19e8a34b8dc08a337b2503e268bb600a16c00db8ad5a
     # via
+    #   azure-appconfiguration
     #   azure-data-tables
     #   azure-identity
+    #   azure-keyvault-secrets
     #   azure-storage-blob
     #   azure-storage-queue
 azure-data-tables==12.7.0 \
@@ -28,6 +34,10 @@ azure-data-tables==12.7.0 \
 azure-identity==1.27.0 \
     --hash=sha256:6a4c50e25e8e9a47b324a95ad024897e56cb3c6241e0094e93b126a2bf71edc5 \
     --hash=sha256:92fd2a93c0d2f777dac6c04e5fd7d5734f6643582b983544ef66b4575844e46d
+    # via -r requirements_api.txt
+azure-keyvault-secrets==4.12.0 \
+    --hash=sha256:435ea0abb5280baaad9553da7a19e73e1b581048783b852210352bfcb0316aff \
+    --hash=sha256:ec5ff84ee0a045094e62d38e9b962769003e60fe7396d8dcf1ac4c78e7d010c6
     # via -r requirements_api.txt
 azure-storage-blob==12.31.1 \
     --hash=sha256:0d6e5b860a1357efc602db04cfa7c9950ac86126edcf7db89320cde281555fe5 \
@@ -527,7 +537,9 @@ isodate==0.7.2 \
     --hash=sha256:28009937d8031054830160fce6d409ed342816b543597cece116d966c6d99e15 \
     --hash=sha256:4cd1aa0f43ca76f4a6c6c0292a85f40b35ec2e43e315b59f06e6d32171a953e6
     # via
+    #   azure-appconfiguration
     #   azure-data-tables
+    #   azure-keyvault-secrets
     #   azure-storage-blob
     #   azure-storage-queue
 msal==1.39.0 \
@@ -1256,9 +1268,11 @@ typing-extensions==4.16.0 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
     # via
     #   anyio
+    #   azure-appconfiguration
     #   azure-core
     #   azure-data-tables
     #   azure-identity
+    #   azure-keyvault-secrets
     #   azure-storage-blob
     #   azure-storage-queue
     #   fastapi

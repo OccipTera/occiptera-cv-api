@@ -212,6 +212,7 @@ class RunService:
             placement_type=MACHINE if on_machine else CLOUD,
             pool_id=placement.pool_id if on_machine else "",
             requested_machine_id=placement.machine_id if on_machine else "",
+            queue_prefix=get_tunables().dispatch_queue_prefix,
         )
         created = await asyncio.to_thread(self._repo.create, run.to_entity())
         if not created:  # astronomically unlikely, but never overwrite
@@ -435,7 +436,9 @@ class RunService:
         t = get_tunables()
         now = now or utcnow()
         rows = await asyncio.to_thread(self._repo.list_active)
-        runs = [RunRecord.from_entity(r) for r in rows]
+        # Only the runs this API created: another API on the same tables (a developer's, with its own queue prefix) owns the rest, and
+        # re-sending one of its runs from here would put the message on the wrong queues.
+        runs = [r for r in (RunRecord.from_entity(row) for row in rows) if r.queue_prefix == t.dispatch_queue_prefix]
         actions = plan(
             [
                 RunSnapshot(
