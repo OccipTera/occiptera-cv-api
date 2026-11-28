@@ -223,7 +223,7 @@ def test_without_redis_the_api_has_no_cache_keeps_streams_in_memory_and_runs_one
     assert "secrets: enableRedis ?" in main or "secrets: concat(enableRedis ?" in main
 
 
-def test_machines_are_off_by_default_and_their_signing_key_comes_only_from_key_vault():
+def test_machines_are_off_by_default_and_their_signing_key_comes_from_the_deploy_secret():
     main = _read_infra("main.bicep")
     if "enableMachines" not in main:
         pytest.skip("this infrastructure checkout predates machines")
@@ -231,9 +231,10 @@ def test_machines_are_off_by_default_and_their_signing_key_comes_only_from_key_v
     assert "{ name: 'COMPUTE_MACHINES_ENABLED', value: 'true' }" in main
     assert "{ name: 'RUN_TOKEN_SIGNING_KEY', secretRef: 'run-token-key' }" in main
     assert "{ name: 'RUN_TOKEN_SIGNING_KEY', value:" not in main
-    for env in ("dev", "prod"):
+    # Dev has machines on (the hosted environment the connector is tested against); prod stays off until it is released.
+    for env, state in (("dev", "true"), ("prod", "false")):
         params = _read_infra(f"parameters/{env}.bicepparam")
-        assert "param enableMachines = false" in params
+        assert f"param enableMachines = {state}" in params
         assert "readEnvironmentVariable('RUN_TOKEN_SIGNING_KEY', '')" in params
 
 
