@@ -24,6 +24,8 @@ _AZURITE_CONNECTION_STRING = (
     "BlobEndpoint=http://azurite:10000/devstoreaccount1;"
     "TableEndpoint=http://azurite:10002/devstoreaccount1;"
 )
+# Tests never read the service's appsettings.json or a settings store: the loaded marker makes core treat the process as already done.
+os.environ["CVF_SETTINGS_LOADED"] = "1"
 os.environ.setdefault("AZURE_STORAGE_CONNECTION_STRING", _AZURITE_CONNECTION_STRING)
 os.environ.setdefault("AZURE_BLOB_CONNECTION_STRING", _AZURITE_CONNECTION_STRING)
 
