@@ -156,6 +156,10 @@ def build_router() -> APIRouter:
         deadline = loop.time() + _poll_seconds(request)
         signal = request.app.state.container.services.get("compute_signal")
         while True:
+            # A poll whose client has gone (a connector that was stopped or lost its connection while this request was held) must not claim
+            # work: the run would be claimed for a connector that can never start it, and wait for its lease to run out.
+            if await request.is_disconnected():
+                return Response(status_code=204)
             assignment = await _take_next(service, runs, request, connector, body)
             if assignment is not None:
                 return assignment
