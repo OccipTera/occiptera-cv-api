@@ -87,3 +87,17 @@ def fake_container(tmp_path, monkeypatch):
         yield container
     finally:
         worker.stop()
+
+
+@pytest.fixture(autouse=True)
+def _no_release_data(monkeypatch):
+    """The shipped bundles.yaml names the bundle that is really published; no test depends on it.
+
+    A test that needs release data points ``workloads.BUNDLES_PATH`` at its own file (and clears the cache) after this runs.
+    """
+    from foundry_api.compute import workloads
+
+    monkeypatch.setattr(workloads, "BUNDLES_PATH", workloads.BUNDLES_PATH.with_name("no-release-data.yaml"))
+    workloads._release_data.cache_clear()
+    yield
+    workloads._release_data.cache_clear()
