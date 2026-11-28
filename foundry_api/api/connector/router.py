@@ -100,6 +100,7 @@ def build_router() -> APIRouter:
             pool_id=paired.pool_id,
             credential=paired.credential,
             api_base_url=settings.api_public_url,
+            web_url=settings.web_app_url if settings.web_app_url.startswith("https://") else None,
         )
 
     # -- heartbeat ---------------------------------------------------------------
