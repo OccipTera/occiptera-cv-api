@@ -137,6 +137,8 @@ class Settings:
     connector_min_version: str = "0.1.0"
     # The address a connector and its workers reach this API on (given to a machine when it pairs). Required to pair.
     api_public_url: str = ""
+    # The address of the web app, given to a connector when it pairs so its tray can open it. An https address; empty = not given.
+    web_app_url: str = ""
     # Blob account URL a connector is given links for (bundles). Empty = the API's own blob account.
     blob_connector_account_url: str = ""
     # Copy rows from an old table layout to the new one at start-up. Off for a developer's API with unmerged code on shared dev
@@ -290,6 +292,7 @@ def load_settings() -> Settings:
         compute_machines_enabled=env_bool("COMPUTE_MACHINES_ENABLED", False),
         run_token_signing_key=os.environ.get("RUN_TOKEN_SIGNING_KEY", ""),
         api_public_url=os.environ.get("API_PUBLIC_URL", "").strip().rstrip("/"),
+        web_app_url=os.environ.get("WEB_APP_URL", "").strip(),
         connector_min_version=env_str("CONNECTOR_MIN_VERSION", "0.1.0").strip() or "0.1.0",
         blob_connector_account_url=os.environ.get("BLOB_CONNECTOR_ACCOUNT_URL", "").strip(),
         storage_migrations_enabled=env_bool("STORAGE_MIGRATIONS_ENABLED", True),

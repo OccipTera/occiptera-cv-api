@@ -165,3 +165,17 @@ def test_repairing_an_already_paired_machine_creates_a_new_connector(env):
     assert second["connectorId"] != first["connectorId"]
     assert second["poolId"] == first["poolId"]
     assert fakes["connector_repo"].get(first["poolId"], first["connectorId"]) is not None  # the old one stays
+
+
+def test_the_pairing_answer_carries_the_web_address_only_when_it_is_a_configured_https_address(env):
+    import dataclasses
+
+    client, container, _ = env
+    assert pair_machine(client).get("webUrl") is None
+
+    container.settings = dataclasses.replace(container.settings, web_app_url="https://app.example.com")
+    assert pair_machine(client)["webUrl"] == "https://app.example.com"
+
+    # An address that is not https is never handed to a connector.
+    container.settings = dataclasses.replace(container.settings, web_app_url="http://app.example.com")
+    assert pair_machine(client).get("webUrl") is None

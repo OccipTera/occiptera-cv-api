@@ -29,6 +29,7 @@ class PairResponse(CamelModel):
     pool_id: str
     credential: str
     api_base_url: str
+    web_url: str | None = None
 
 
 class Gpu(StrictRequest):
