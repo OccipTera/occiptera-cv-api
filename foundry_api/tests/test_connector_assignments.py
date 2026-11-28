@@ -366,3 +366,24 @@ def test_no_credential_or_token_leaks_into_logs_or_audit(env, caplog):
     assert "cvfc_" not in everything
     assert not JWT_SHAPE.search(everything)
     assert "leak-check-tail" not in everything
+
+
+def test_a_poll_whose_client_has_gone_does_not_claim_work(env, monkeypatch):
+    from starlette.requests import Request
+
+    client, container, fakes = env
+    body = pair_machine(client)
+    run = start_machine_run(container, JobKind.TRACKING_RUN, body["poolId"], job="1001")
+
+    async def gone(self) -> bool:
+        return True
+
+    monkeypatch.setattr(Request, "is_disconnected", gone)
+    res = client.post("/connector/v1/assignments:next", json=offer(), headers=_auth(body["credential"]))
+    assert res.status_code == 204
+    monkeypatch.undo()
+
+    # The run is still waiting, and a connector that is still there takes it.
+    res = client.post("/connector/v1/assignments:next", json=offer(), headers=_auth(body["credential"]))
+    assert res.status_code == 200
+    assert res.json()["attemptId"] == run.attempt_id
