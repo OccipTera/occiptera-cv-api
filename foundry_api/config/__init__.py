@@ -2,9 +2,9 @@
 
 Single source of truth for every tunable the API needs. Values are layered (lowest first):
 
-1. ``settings.json`` (committed defaults, **no secrets**) — the baseline.
-2. The environment's App Configuration store (``APP_CONFIG_ENDPOINT``), then the local profile files (``CVF_PROFILE``): merged into
-   the process environment by core (``cvf_core.settings.source``) the first time a setting is read.
+1. ``foundry_api/appsettings.json`` (committed defaults, **no secrets**), registered with core when the package is imported.
+2. The environment's App Configuration store (its endpoint is in that file or ``APP_CONFIG_ENDPOINT``; keys labelled ``api`` and the
+   shared keys): both are merged into the process environment by core (``cvf_core.settings.source``) the first time a setting is read.
 3. Environment variables — override everything above (12-factor: env wins).
 
 The Azure Table connection string (which embeds the account key) is **never**
@@ -32,14 +32,11 @@ from cvf_core.settings import (
     ensure_settings_sources,
     env_str,
     load_blob_settings,
-    load_json_defaults,
     load_storage_settings,
 )
 
 if TYPE_CHECKING:
     from cvf_core.auth.claims import AuthConfig
-
-_DEFAULT_SETTINGS_PATH = Path(__file__).parent / "settings.json"
 
 
 @dataclass(frozen=True)
@@ -185,25 +182,21 @@ def _check_production(
         )
 
 
-def load_settings(path: Path | None = None) -> Settings:
-    """Build the ``Settings`` object from the defaults file + environment."""
-    # Merge the settings store and the profile files into the environment first (once per process; a no-op without a profile or a
-    # store). The reads below, including the direct ones, then see the merged values.
+def load_settings() -> Settings:
+    """Build the ``Settings`` object from the defaults file, the store and the environment."""
+    # Merge the defaults file and the settings store into the environment first (once per process; a no-op when nothing is
+    # registered and no store is named). The reads below, including the direct ones, then see the merged values.
     ensure_settings_sources()
-    defaults = load_json_defaults(path or _DEFAULT_SETTINGS_PATH)
-    cache_cfg = defaults.get("cache", {}) if isinstance(defaults, dict) else {}
 
-    storage = load_storage_settings(defaults)
-    blob = load_blob_settings(defaults)
+    storage = load_storage_settings()
+    blob = load_blob_settings()
 
     cache = CacheSettings(
-        enabled=env_bool("CACHE_ENABLED", bool(cache_cfg.get("enabled", False))),
-        host=env_str("REDIS_HOST", str(cache_cfg.get("host", "127.0.0.1"))),
-        port=env_int("REDIS_PORT", int(cache_cfg.get("port", 6379))),
-        db=env_int("REDIS_DB", int(cache_cfg.get("db", 0))),
-        default_ttl_seconds=env_int(
-            "CACHE_DEFAULT_TTL_SECONDS", int(cache_cfg.get("defaultTtlSeconds", 300))
-        ),
+        enabled=env_bool("CACHE_ENABLED", False),
+        host=env_str("REDIS_HOST", "127.0.0.1"),
+        port=env_int("REDIS_PORT", 6379),
+        db=env_int("REDIS_DB", 0),
+        default_ttl_seconds=env_int("CACHE_DEFAULT_TTL_SECONDS", 300),
         ssl=env_bool("REDIS_SSL", False),
         password=os.environ.get("REDIS_PASSWORD") or None,
     )
@@ -215,25 +208,24 @@ def load_settings(path: Path | None = None) -> Settings:
     # ``disabled`` (local dev, no Azure dependency). ``oidc`` requires an
     # issuer + client id; refuse to start misconfigured rather than silently
     # running open.
-    auth_cfg = defaults.get("auth", {}) if isinstance(defaults, dict) else {}
-    auth_mode = env_str("AUTH_MODE", str(auth_cfg.get("mode", "disabled"))).strip().lower()
+    auth_mode = env_str("AUTH_MODE", "disabled").strip().lower()
     if auth_mode not in {"disabled", "oidc"}:
         raise ValueError("AUTH_MODE must be 'disabled' or 'oidc'")
     auth_issuers = tuple(
         o.strip()
         for o in env_str(
-            "AUTH_ISSUERS", str(auth_cfg.get("issuers", ""))
+            "AUTH_ISSUERS", ""
         ).split(",")
         if o.strip()
     )
-    auth_client_id = env_str("AUTH_CLIENT_ID", str(auth_cfg.get("clientId", "")))
+    auth_client_id = env_str("AUTH_CLIENT_ID", "")
     if auth_mode == "oidc" and (not auth_issuers or not auth_client_id):
         raise ValueError(
             f"AUTH_MODE={auth_mode} requires AUTH_ISSUERS and AUTH_CLIENT_ID."
         )
 
     require_production = env_bool(
-        "AUTH_REQUIRE_PRODUCTION", bool(auth_cfg.get("requireProduction", False))
+        "AUTH_REQUIRE_PRODUCTION", False
     )
     # Production deployments set AUTH_REQUIRE_PRODUCTION=true so a
     # misconfigured environment cannot silently run with auth disabled:
@@ -248,10 +240,10 @@ def load_settings(path: Path | None = None) -> Settings:
         mode=auth_mode,
         issuers=auth_issuers,
         client_id=auth_client_id,
-        dev_user=env_str("AUTH_DEV_USER", str(auth_cfg.get("devUser", "local-dev"))),
+        dev_user=env_str("AUTH_DEV_USER", "local-dev"),
         require_production=require_production,
         jwks_host_override=env_str(
-            "AUTH_JWKS_HOST_OVERRIDE", str(auth_cfg.get("jwksHostOverride", ""))
+            "AUTH_JWKS_HOST_OVERRIDE", ""
         ).strip(),
         api_audience=env_str("AUTH_API_AUDIENCE", "").strip(),
         required_scope=env_str("AUTH_REQUIRED_SCOPE", "access_as_user").strip(),
