@@ -57,6 +57,10 @@ class RunRecord:
     requested_machine_id: str = ""
     connector_id: str = ""
     runtime: str = ""
+    # The dispatch queue prefix (DISPATCH_QUEUE_PREFIX) of the API that created the run. Several APIs can share one set of tables
+    # (the deployed one and a developer's own): each reconciler repairs only the runs it created, because it re-sends messages to
+    # its own queues. A row written before this field existed reads as "", the unprefixed deployed API's.
+    queue_prefix: str = ""
     # Set by the repository on read; used for the conditional update.
     etag: str | None = None
 
@@ -96,6 +100,7 @@ class RunRecord:
             "requestedMachineId": self.requested_machine_id,
             "connectorId": self.connector_id,
             "runtime": self.runtime,
+            "queuePrefix": self.queue_prefix,
         }
 
     @classmethod
@@ -130,5 +135,6 @@ class RunRecord:
             requested_machine_id=str(entity.get("requestedMachineId") or ""),
             connector_id=str(entity.get("connectorId") or ""),
             runtime=str(entity.get("runtime") or ""),
+            queue_prefix=str(entity.get("queuePrefix") or ""),
             etag=entity.get("etag"),
         )

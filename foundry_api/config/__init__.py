@@ -1,9 +1,11 @@
 """Centralized application settings.
 
-Single source of truth for every tunable the API needs. Values are layered:
+Single source of truth for every tunable the API needs. Values are layered (lowest first):
 
 1. ``settings.json`` (committed defaults, **no secrets**) — the baseline.
-2. Environment variables — override the file (12-factor: env wins).
+2. The environment's App Configuration store (``APP_CONFIG_ENDPOINT``), then the local profile files (``CVF_PROFILE``): merged into
+   the process environment by core (``cvf_core.settings.source``) the first time a setting is read.
+3. Environment variables — override everything above (12-factor: env wins).
 
 The Azure Table connection string (which embeds the account key) is **never**
 stored in the JSON file. It is read from the environment variable named by
@@ -27,6 +29,7 @@ from cvf_core.settings import (
     StorageSettings,
     env_bool,
     env_int,
+    ensure_settings_sources,
     env_str,
     load_blob_settings,
     load_json_defaults,
@@ -140,6 +143,9 @@ class Settings:
     api_public_url: str = ""
     # Blob account URL a connector is given links for (bundles). Empty = the API's own blob account.
     blob_connector_account_url: str = ""
+    # Copy rows from an old table layout to the new one at start-up. Off for a developer's API with unmerged code on shared dev
+    # tables (STORAGE_MIGRATIONS_ENABLED=false): only the deployed API moves the data.
+    storage_migrations_enabled: bool = True
 
 
 def _check_production(
@@ -181,6 +187,9 @@ def _check_production(
 
 def load_settings(path: Path | None = None) -> Settings:
     """Build the ``Settings`` object from the defaults file + environment."""
+    # Merge the settings store and the profile files into the environment first (once per process; a no-op without a profile or a
+    # store). The reads below, including the direct ones, then see the merged values.
+    ensure_settings_sources()
     defaults = load_json_defaults(path or _DEFAULT_SETTINGS_PATH)
     cache_cfg = defaults.get("cache", {}) if isinstance(defaults, dict) else {}
 
@@ -292,6 +301,7 @@ def load_settings(path: Path | None = None) -> Settings:
         api_public_url=os.environ.get("API_PUBLIC_URL", "").strip().rstrip("/"),
         connector_min_version=env_str("CONNECTOR_MIN_VERSION", "0.1.0").strip() or "0.1.0",
         blob_connector_account_url=os.environ.get("BLOB_CONNECTOR_ACCOUNT_URL", "").strip(),
+        storage_migrations_enabled=env_bool("STORAGE_MIGRATIONS_ENABLED", True),
     )
 
 
