@@ -378,10 +378,10 @@ def test_a_poll_whose_client_has_gone_does_not_claim_work(env, monkeypatch):
     async def gone(self) -> bool:
         return True
 
-    monkeypatch.setattr(Request, "is_disconnected", gone)
-    res = client.post("/connector/v1/assignments:next", json=offer(), headers=_auth(body["credential"]))
-    assert res.status_code == 204
-    monkeypatch.undo()
+    with monkeypatch.context() as patched:
+        patched.setattr(Request, "is_disconnected", gone)
+        res = client.post("/connector/v1/assignments:next", json=offer(), headers=_auth(body["credential"]))
+        assert res.status_code == 204
 
     # The run is still waiting, and a connector that is still there takes it.
     res = client.post("/connector/v1/assignments:next", json=offer(), headers=_auth(body["credential"]))
