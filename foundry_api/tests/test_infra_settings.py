@@ -235,3 +235,19 @@ def test_machines_are_off_by_default_and_their_signing_key_comes_only_from_key_v
         params = _read_infra(f"parameters/{env}.bicepparam")
         assert "param enableMachines = false" in params
         assert "readEnvironmentVariable('RUN_TOKEN_SIGNING_KEY', '')" in params
+
+
+# -- the settings store and the API's own defaults ----------------------------------------------------------------------
+
+
+def test_the_stores_api_label_overrides_every_default_of_the_apis_settings_file():
+    """A default made for a bare machine (Azurite, no sign-in) must not survive in the deployed environment: the store's api set
+    names every key of foundry_api/appsettings.json, except the Redis address, which only matters when the cache is on."""
+    import json
+
+    main = _read_infra("main.bicep")
+    block = main[main.index("var appConfigApi"): main.index("var appConfigWorker")]
+    store_keys = set(re.findall(r"^\s+([A-Z][A-Z0-9_]+):", block, flags=re.M))
+    defaults = json.loads((REPO / "foundry_api" / "appsettings.json").read_text(encoding="utf-8"))["settings"]
+    leaking = sorted(set(defaults) - store_keys - {"REDIS_HOST", "REDIS_PORT"})
+    assert not leaking, f"main.bicep's appConfigApi must set (or clear) these defaults of appsettings.json: {leaking}"
