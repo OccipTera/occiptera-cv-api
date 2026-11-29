@@ -105,3 +105,21 @@ def test_the_http_answers_are_the_ones_the_code_table_maps():
     for exc, status, code in cases:
         http = to_http(exc)
         assert http.status_code == status and code_for(status, http.detail) == code
+
+
+def test_a_saved_machine_id_places_the_run_on_that_machine():
+    machines = [machine(), machine("AG2", "PL2")]
+    assert run(JobKind.TRACKING_RUN, None, machines, saved="machine:AG2") == Placement(MACHINE, "PL2", "AG2")
+
+
+def test_a_saved_machine_id_that_was_removed_falls_back_to_any_machine():
+    assert run(JobKind.TRACKING_RUN, None, [machine()], saved="machine:GONE") == Placement(MACHINE, "PL1", "")
+
+
+def test_a_saved_machine_id_with_no_machines_left_falls_back_to_the_cloud():
+    assert run(JobKind.TRACKING_RUN, None, [], saved="machine:GONE") == Placement()
+
+
+def test_a_saved_value_that_is_not_understood_reads_as_the_cloud():
+    assert run(JobKind.TRACKING_RUN, None, [machine()], saved="machine:") == Placement()
+    assert run(JobKind.TRACKING_RUN, None, [machine()], saved="gpu") == Placement()

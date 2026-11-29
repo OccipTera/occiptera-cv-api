@@ -48,12 +48,24 @@ def to_http(exc: Exception) -> HTTPException:
     raise exc
 
 
+def parse_saved(saved: str | None) -> tuple[str, str | None]:
+    """A remembered choice as ``(type, machine id)``: ``cloud``, ``machine`` (any machine) or ``machine:<id>``.
+
+    Anything else reads as the cloud, so an old or odd stored value never fails a start.
+    """
+    if saved == MACHINE:
+        return MACHINE, None
+    if saved and saved.startswith(MACHINE + ":") and len(saved) > len(MACHINE) + 1:
+        return MACHINE, saved[len(MACHINE) + 1:]
+    return CLOUD, None
+
+
 async def resolve_placement(
     kind: JobKind, target: ComputeTarget | None, user_id: int, *, compute: Any, saved: str | None = None,
 ) -> Placement:
     """The placement for a run about to start.
 
-    1. The request's target; with none, the user's saved choice for this kind (``saved``: ``"cloud"`` or ``"machine"``);
+    1. The request's target; with none, the user's saved choice for this kind (``saved``: ``"cloud"``, ``"machine"`` or ``"machine:<id>"``);
        with none, the cloud.
     2. A machine for a kind whose declaration does not list ``machine``: :class:`TargetNotAllowed`.
     3. A machine id that is not one of the user's active machines: :class:`MachineNotFound`.
@@ -64,15 +76,22 @@ async def resolve_placement(
     cloud: the user did not ask for it this time, so it must not fail the start.
     """
     explicit = target is not None
-    wanted = target.type if target is not None else (saved if saved in (CLOUD, MACHINE) else CLOUD)
+    saved_type, saved_id = parse_saved(saved)
+    wanted = target.type if target is not None else saved_type
     if wanted == CLOUD:
         return Placement()
-    machine_id = target.machine_id if target is not None else None
+    machine_id = target.machine_id if target is not None else saved_id
     try:
         return await _machine_placement(kind, machine_id, user_id, compute)
     except (TargetNotAllowed, MachineNotFound, NoMachines):
         if explicit:
             raise
+        if machine_id:
+            # The remembered machine was removed or no longer takes this kind: any other machine of the user's will do.
+            try:
+                return await _machine_placement(kind, None, user_id, compute)
+            except (TargetNotAllowed, MachineNotFound, NoMachines):
+                pass
         return Placement()
 
 
@@ -100,5 +119,5 @@ async def _machine_placement(kind: JobKind, machine_id: str | None, user_id: int
 
 
 __all__ = [
-    "ComputeTarget", "MachineNotFound", "NoMachines", "TargetNotAllowed", "resolve_placement", "to_http",
+    "ComputeTarget", "MachineNotFound", "NoMachines", "TargetNotAllowed", "parse_saved", "resolve_placement", "to_http",
 ]
