@@ -66,7 +66,8 @@ class Preferences(StrictRequest):
     training_defaults: TrainingDefaults | None = None
     terminal_dock_collapsed: bool | None = None
     # The remembered "where to run" choice per workload kind (the cloud, or one of
-    # the user's machines). Keys are offloadable kinds, values "cloud" or "machine".
+    # the user's machines). Keys are offloadable kinds, values "cloud", "machine" (any of
+    # them) or "machine:<id>" (one machine).
     compute_targets: dict[str, str] | None = None
 
     @field_validator("class_palette")
@@ -93,8 +94,8 @@ class Preferences(StrictRequest):
                 raise ValueError(f"computeTargets key {kind!r} is not a workload kind") from None
             if not workloads.offloadable(job_kind):
                 raise ValueError(f"computeTargets key {kind!r} cannot run on a machine")
-            if choice not in ("cloud", "machine"):
-                raise ValueError(f"computeTargets[{kind}] must be 'cloud' or 'machine'")
+            if choice not in ("cloud", "machine") and not (choice.startswith("machine:") and 1 <= len(choice) - 8 <= 64):
+                raise ValueError(f"computeTargets[{kind}] must be 'cloud', 'machine' or 'machine:<id>'")
         return value
 
 

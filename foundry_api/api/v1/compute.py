@@ -26,6 +26,7 @@ from foundry_api.api.connector.auth import get_compute_service
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.compute.models import ConnectorRecord
 from foundry_api.compute.service import MachineNotFoundError
+from foundry_api.compute.targets import parse_saved
 from foundry_api.compute.workloads import min_vram_mb
 from foundry_api.dependencies import get_current_user
 
@@ -311,8 +312,8 @@ async def targets(
     minimum = request.app.state.container.settings.connector_min_version
     saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
     default = saved.get("computeTargets", {}).get(job_kind.value)
-    if default not in ("cloud", "machine"):
-        default = "cloud"
+    saved_type, saved_id = parse_saved(default)
+    default = "cloud" if saved_type == "cloud" else "machine"
     machine_targets = []
     for connector in await service.list_machines(user.user_id):
         if connector.revoked:
@@ -322,6 +323,9 @@ async def targets(
             type="machine", machine_id=connector.connector_id, name=connector.name,
             available=reason is None, reason=reason,
         ))
+    # A remembered machine that was removed since reads as "any of my machines".
+    if saved_id and any(t.machine_id == saved_id for t in machine_targets):
+        default = f"machine:{saved_id}"
     return TargetsOut(default=default, targets=[TargetOut(type="cloud", available=True), *machine_targets])
 
 

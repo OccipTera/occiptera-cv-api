@@ -378,6 +378,18 @@ def test_targets_default_is_the_saved_choice_for_the_kind(env):
     assert client.get("/api/v1/compute/targets", params={"kind": "training.run"}).json()["default"] == "cloud"
 
 
+def test_targets_default_names_a_remembered_machine_while_it_exists(env):
+    client, _, _ = env
+    paired = pair_machine(client, name="Desk PC")
+    saved = f"machine:{paired['connectorId']}"
+    assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": saved}}).status_code == 200
+    body = client.get("/api/v1/compute/targets", params={"kind": "tracking.run"}).json()
+    assert body["default"] == saved
+    # An id that is not one of the user's machines reads as any machine.
+    client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": "machine:GONE"}})
+    assert client.get("/api/v1/compute/targets", params={"kind": "tracking.run"}).json()["default"] == "machine"
+
+
 def test_targets_for_an_unknown_kind_is_422(env):
     client, _, _ = env
     assert client.get("/api/v1/compute/targets", params={"kind": "nope.run"}).status_code == 422
@@ -548,6 +560,10 @@ def test_compute_targets_preference_is_validated(env):
     assert client.get("/api/v1/me/preferences").json()["computeTargets"] == {"tracking.run": "machine"}
     # Invalid: a kind that never runs on a machine.
     assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"media.probe": "machine"}}).status_code == 422
+    # Valid: one named machine.
+    assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": "machine:AG01"}}).status_code == 200
+    # Invalid: a machine id that is empty.
+    assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": "machine:"}}).status_code == 422
     # Invalid: a value that is not cloud/machine.
     assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": "gpu"}}).status_code == 422
     # Invalid: an unknown kind.
