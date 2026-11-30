@@ -20,6 +20,7 @@ from cvf_core.domain import workloads
 from cvf_core.domain.state_machine import TERMINAL, RunState
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
+from foundry_api.activity import KIND_NAMES
 from foundry_api.api.connector.auth import get_compute_service, require_connector
 from foundry_api.api.connector.schemas import (
     Assignment,
@@ -32,7 +33,6 @@ from foundry_api.api.connector.schemas import (
     ReleaseRequest,
     StoppedRequest,
 )
-from foundry_api.activity import KIND_NAMES
 from foundry_api.audit import audit
 from foundry_api.compute.assignment import build_assignment
 from foundry_api.compute.bundle_store import BundleUnavailable
