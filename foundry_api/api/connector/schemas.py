@@ -63,6 +63,18 @@ class HeartbeatRequest(StrictRequest):
     capabilities: dict[str, Any] = {}
 
 
+class ConnectorRunInfo(CamelModel):
+    """One run this connector holds, as the heartbeat answer names it (for the connector's window)."""
+
+    attempt_id: str
+    kind: str
+    job_name: str | None = None
+    percent: float | None = None
+    stage: str | None = None
+    current_frame: int | None = None
+    total_frames: int | None = None
+
+
 class HeartbeatResponse(CamelModel):
     min_connector_version: str
     # The long-poll window the server holds for work (the connector's next poll).
@@ -72,6 +84,7 @@ class HeartbeatResponse(CamelModel):
     message: str | None = None
     kinds: list[str] = []
     bundles: dict[str, str] = {}
+    runs: list[ConnectorRunInfo] = []
 
 
 class FreeGpu(StrictRequest):
@@ -112,6 +125,7 @@ class Assignment(CamelModel):
 
 
 __all__ = [
+    "ConnectorRunInfo",
     "Assignment",
     "FreeGpu",
     "Gpu",

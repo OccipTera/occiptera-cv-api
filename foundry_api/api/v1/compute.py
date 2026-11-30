@@ -87,6 +87,7 @@ class MachineGpu(CamelModel):
     name: str
     vram_mb: int
     free_vram_mb: int
+    disabled: bool = False
 
 
 class MachineCurrentRun(CamelModel):
@@ -151,6 +152,7 @@ def _machine_view(connector: ConnectorRecord, service, minimum: str, run_kinds: 
             name=str(g.get("name") or ""),
             vram_mb=int(g.get("vramMb") or 0),
             free_vram_mb=int(g.get("freeVramMb") or 0),
+            disabled=g.get("disabled") is True,
         )
         for g in capabilities.get("gpus") or []
         if isinstance(g, dict)
@@ -281,12 +283,12 @@ def _machine_target_reason(connector: ConnectorRecord, kind: JobKind, service, m
         return "workload_not_allowed"
     descriptor = workloads.descriptor(kind)
     if descriptor.resources is not None and descriptor.resources.gpus > 0:
-        gpus = [
-            g for g in (connector.capabilities or {}).get("gpus") or []
-            if isinstance(g, dict) and int(g.get("freeVramMb") or 0) >= descriptor.resources.min_vram_mb
-        ]
-        if len(gpus) < descriptor.resources.gpus:
-            return "not_enough_vram"
+        reported = [g for g in (connector.capabilities or {}).get("gpus") or [] if isinstance(g, dict)]
+        enabled = [g for g in reported if g.get("disabled") is not True]
+        fitting = [g for g in enabled if int(g.get("freeVramMb") or 0) >= descriptor.resources.min_vram_mb]
+        if len(fitting) < descriptor.resources.gpus:
+            # Every GPU turned off on the machine is a different answer from "no GPU has the memory".
+            return "gpus_disabled" if reported and not enabled else "not_enough_vram"
     return None
 
 
@@ -301,7 +303,8 @@ async def targets(
 
     ``default`` is the choice remembered for this workload (``cloud`` when none
     was saved). A machine's ``reason`` when it is not available: ``offline``,
-    ``paused``, ``not_enough_vram``, ``update_required`` or ``workload_not_allowed``.
+    ``paused``, ``not_enough_vram``, ``gpus_disabled`` (every GPU was turned off on the machine),
+    ``update_required`` or ``workload_not_allowed``.
     """
     job_kind = _kind_from_query(kind)
     container = request.app.state.container

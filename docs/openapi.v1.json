@@ -1544,6 +1544,11 @@
       },
       "MachineGpu": {
         "properties": {
+          "disabled": {
+            "default": false,
+            "title": "Disabled",
+            "type": "boolean"
+          },
           "freeVramMb": {
             "title": "Freevrammb",
             "type": "integer"
@@ -3962,7 +3967,7 @@
     },
     "/api/v1/compute/targets": {
       "get": {
-        "description": "The data behind the \"where to run\" picker for one workload.\n\n``default`` is the choice remembered for this workload (``cloud`` when none\nwas saved). A machine's ``reason`` when it is not available: ``offline``,\n``paused``, ``not_enough_vram``, ``update_required`` or ``workload_not_allowed``.",
+        "description": "The data behind the \"where to run\" picker for one workload.\n\n``default`` is the choice remembered for this workload (``cloud`` when none\nwas saved). A machine's ``reason`` when it is not available: ``offline``,\n``paused``, ``not_enough_vram``, ``gpus_disabled`` (every GPU was turned off on the machine),\n``update_required`` or ``workload_not_allowed``.",
         "operationId": "compute_targets",
         "parameters": [
           {

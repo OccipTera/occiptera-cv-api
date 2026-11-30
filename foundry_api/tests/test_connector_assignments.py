@@ -387,3 +387,82 @@ def test_a_poll_whose_client_has_gone_does_not_claim_work(env, monkeypatch):
     res = client.post("/connector/v1/assignments:next", json=offer(), headers=_auth(body["credential"]))
     assert res.status_code == 200
     assert res.json()["attemptId"] == run.attempt_id
+
+
+# -- the heartbeat names the runs the connector holds ---------------------------
+
+
+def _claim(client, container, body, job="1001", kind=JobKind.TRACKING_RUN):
+    run = start_machine_run(container, kind, body["poolId"], job=job)
+    res = client.post("/connector/v1/assignments:next", json=offer(), headers=_auth(body["credential"]))
+    assert res.status_code == 200 and res.json()["attemptId"] == run.attempt_id
+    return run
+
+
+def _beat(client, body, running, **extra):
+    return client.post(
+        "/connector/v1/heartbeat",
+        json={"connectorVersion": "0.1.0", "status": "busy", "running": running, **extra},
+        headers=_auth(body["credential"]),
+    )
+
+
+def test_the_heartbeat_names_the_connectors_own_run(env):
+    client, container, _ = env
+    body = pair_machine(client)
+    run = _claim(client, container, body)
+    res = _beat(client, body, [{"jobId": "1001", "attemptId": run.attempt_id}])
+    assert res.status_code == 200
+    runs = res.json()["runs"]
+    assert len(runs) == 1
+    assert runs[0]["attemptId"] == run.attempt_id
+    assert runs[0]["kind"] == "tracking"
+    assert "percent" in runs[0] and "jobName" in runs[0]
+
+
+def test_the_heartbeat_leaves_out_another_connectors_run(env):
+    client, container, _ = env
+    mine = pair_machine(client, name="Mine")
+    other = pair_machine(client, name="Other")
+    run = _claim(client, container, other)
+    res = _beat(client, mine, [{"jobId": "1001", "attemptId": run.attempt_id}, {"jobId": "9", "attemptId": "nope"}])
+    assert res.status_code == 200
+    assert res.json()["runs"] == []
+
+
+def test_the_heartbeat_leaves_out_a_run_that_has_ended(env):
+    client, container, _ = env
+    body = pair_machine(client)
+    run = _claim(client, container, body)
+    runs = container.services["runs"]
+    worker = f"connector:{body['connectorId']}"
+    asyncio.run(runs.heartbeat("1001", run.attempt_id, worker))
+    asyncio.run(runs.complete("1001", run.attempt_id, worker, {}))
+    assert asyncio.run(runs.get("1001", run.attempt_id)).state is RunState.COMPLETED
+    res = _beat(client, body, [{"jobId": "1001", "attemptId": run.attempt_id}])
+    assert res.json()["runs"] == []
+
+
+def test_the_heartbeat_names_at_most_eight_runs(env):
+    client, container, _ = env
+    body = pair_machine(client)
+    running = []
+    for n in range(10):
+        run = _claim(client, container, body, job=str(2000 + n))
+        running.append({"jobId": str(2000 + n), "attemptId": run.attempt_id})
+    res = _beat(client, body, running)
+    assert len(res.json()["runs"]) == 8
+
+
+def test_the_wait_for_the_runtime_is_logged_once_per_attempt(env, caplog):
+    client, container, _ = env
+    body = pair_machine(client)
+    run = _claim(client, container, body)
+    preparing = {"role": "tracking", "version": "1.0", "doneMb": 10, "totalMb": 100}
+    with caplog.at_level("INFO", logger="foundry_api.api.connector.router"):
+        for _ in range(3):
+            _beat(client, body, [{"jobId": "1001", "attemptId": run.attempt_id}], preparing=preparing)
+        _beat(client, body, [{"jobId": "1001", "attemptId": run.attempt_id}])
+    lines = [r.getMessage() for r in caplog.records if "connector.run_waited_for_runtime" in r.getMessage()]
+    assert len(lines) == 1
+    assert run.attempt_id in lines[0] and body["connectorId"] in lines[0] and "role=tracking" in lines[0]
