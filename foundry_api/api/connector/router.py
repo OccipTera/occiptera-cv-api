@@ -17,12 +17,13 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from cvf_core.domain import workloads
-from cvf_core.domain.state_machine import RunState
+from cvf_core.domain.state_machine import TERMINAL, RunState
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.api.connector.auth import get_compute_service, require_connector
 from foundry_api.api.connector.schemas import (
     Assignment,
+    ConnectorRunInfo,
     HeartbeatRequest,
     HeartbeatResponse,
     OfferRequest,
@@ -31,6 +32,7 @@ from foundry_api.api.connector.schemas import (
     ReleaseRequest,
     StoppedRequest,
 )
+from foundry_api.activity import KIND_NAMES
 from foundry_api.audit import audit
 from foundry_api.compute.assignment import build_assignment
 from foundry_api.compute.bundle_store import BundleUnavailable
@@ -39,6 +41,7 @@ from foundry_api.compute.service import MachineNotFoundError, PairingCodeInvalid
 from foundry_api.compute.workloads import bundle_for
 from foundry_api.dispatch.runs import RunRecord, utcnow
 from foundry_api.dispatch.service import RunConflict, RunNotFound, RunService
+from foundry_api.progress import overall_percent
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +80,63 @@ def _poll_seconds(request: Request) -> float:
 
 def _heartbeat_seconds(request: Request) -> int:
     return int(get_tunables().dispatch_heartbeat_seconds)
+
+
+MAX_RUNS_IN_ANSWER = 8
+JOB_NAME_CHARS = 80
+# Attempts whose wait for the runtime was already logged (bounded: the oldest half goes when it is full).
+_WAITED_LOGGED: dict[str, None] = {}
+_WAITED_LOGGED_MAX = 512
+
+
+def _log_waited_for_runtime(connector: ConnectorRecord, role: str, attempt_id: str) -> None:
+    """Measurement: a claimed run whose machine is still downloading its runtime. Once per attempt."""
+    if attempt_id in _WAITED_LOGGED:
+        return
+    if len(_WAITED_LOGGED) >= _WAITED_LOGGED_MAX:
+        for key in list(_WAITED_LOGGED)[: _WAITED_LOGGED_MAX // 2]:
+            del _WAITED_LOGGED[key]
+    _WAITED_LOGGED[attempt_id] = None
+    logger.info(
+        "connector.run_waited_for_runtime connector_id=%s role=%s attempt_id=%s",
+        connector.connector_id, role, attempt_id,
+    )
+
+
+async def _run_infos(request: Request, connector: ConnectorRecord, body: HeartbeatRequest) -> list[ConnectorRunInfo]:
+    """The runs this connector holds, named for its window.
+
+    Built only from what the machine says it is running, one point read each. A run
+    that is not this connector's, is finished or cannot be read is left out silently
+    (ids must not be probe-able).
+    """
+    runs = request.app.state.container.services.get("runs")
+    jobs = request.app.state.container.services.get("job")
+    if runs is None:
+        return []
+    infos: list[ConnectorRunInfo] = []
+    for item in body.running[:MAX_RUNS_IN_ANSWER]:
+        try:
+            run = await runs.get(item.job_id, item.attempt_id)
+            if run.connector_id != connector.connector_id or run.pool_id != connector.pool_id or run.state in TERMINAL:
+                continue
+            name = None
+            if jobs is not None:
+                job = await jobs.get_job(run.job_id)
+                if job is not None:
+                    name = jobs.display_name(job)[:JOB_NAME_CHARS]
+            infos.append(ConnectorRunInfo(
+                attempt_id=run.attempt_id,
+                kind=KIND_NAMES.get(run.kind, run.kind.value),
+                job_name=name,
+                percent=overall_percent(run.state, run.stage, run.progress),
+                stage=run.stage or None,
+                current_frame=run.current_frame,
+                total_frames=run.total_frames,
+            ))
+        except Exception:  # noqa: BLE001 - a lookup that fails drops that entry only
+            continue
+    return infos
 
 
 def build_router() -> APIRouter:
@@ -123,6 +183,11 @@ def build_router() -> APIRouter:
             bundle = bundle_for(workloads.descriptor(kind).runtime)
             if bundle is not None:
                 bundles[workloads.descriptor(kind).runtime] = str(bundle["version"])
+        run_infos = await _run_infos(request, connector, body)
+        preparing = body.preparing
+        if run_infos and preparing is not None and preparing.total_mb > 0 and preparing.done_mb < preparing.total_mb:
+            for info in run_infos:
+                _log_waited_for_runtime(updated, preparing.role, info.attempt_id)
         return HeartbeatResponse(
             min_connector_version=minimum,
             poll_seconds=int(_poll_seconds(request)),
@@ -132,6 +197,7 @@ def build_router() -> APIRouter:
             message="update_required" if service.update_required(updated, minimum) else None,
             kinds=kinds,
             bundles=bundles,
+            runs=run_infos,
         )
 
     # -- work ---------------------------------------------------------------------

@@ -204,7 +204,7 @@ def test_a_paired_machine_appears_online_with_its_gpus(env):
     assert machine["name"] == "Desk PC"
     assert machine["online"] is True
     assert machine["status"] == "idle"
-    assert machine["gpus"] == [{"name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]
+    assert machine["gpus"] == [{"name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000, "disabled": False}]
     assert machine["currentRun"] is None
 
 
@@ -568,3 +568,54 @@ def test_compute_targets_preference_is_validated(env):
     assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": "gpu"}}).status_code == 422
     # Invalid: an unknown kind.
     assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"nope.run": "cloud"}}).status_code == 422
+
+
+def _beat_gpus(client, paired, gpus):
+    client.post("/connector/v1/heartbeat", json={
+        "connectorVersion": "0.1.0", "status": "idle", "capabilities": {"gpus": gpus},
+    }, headers={"Authorization": f"Connector {paired['credential']}"})
+
+
+def _target(client, kind="tracking.run"):
+    return [t for t in client.get("/api/v1/compute/targets", params={"kind": kind}).json()["targets"] if t["type"] == "machine"][0]
+
+
+def test_machines_report_a_disabled_gpu(env):
+    client, _, _ = env
+    paired = pair_machine(client)
+    _beat_gpus(client, paired, [
+        {"name": "A", "vramMb": 24576, "freeVramMb": 21000, "disabled": True},
+        {"name": "B", "vramMb": 24576, "freeVramMb": 21000},
+        {"name": "C", "vramMb": 24576, "freeVramMb": 21000, "disabled": "yes"},
+    ])
+    gpus = client.get("/api/v1/compute/machines").json()["items"][0]["gpus"]
+    assert [g["disabled"] for g in gpus] == [True, False, False]
+
+
+def test_targets_reason_is_gpus_disabled_when_every_gpu_is_off(env):
+    client, _, _ = env
+    paired = pair_machine(client)
+    _beat_gpus(client, paired, [{"name": "A", "vramMb": 24576, "freeVramMb": 21000, "disabled": True}])
+    machine = _target(client)
+    assert machine["available"] is False and machine["reason"] == "gpus_disabled"
+
+
+def test_a_disabled_gpu_that_would_fit_does_not_hide_not_enough_vram(env):
+    client, _, _ = env
+    paired = pair_machine(client)
+    _beat_gpus(client, paired, [
+        {"name": "Small", "vramMb": 8192, "freeVramMb": 4096},
+        {"name": "Big", "vramMb": 24576, "freeVramMb": 21000, "disabled": True},
+    ])
+    machine = _target(client)
+    assert machine["available"] is False and machine["reason"] == "not_enough_vram"
+
+
+def test_a_machine_with_an_enabled_gpu_that_fits_is_available_beside_a_disabled_one(env):
+    client, _, _ = env
+    paired = pair_machine(client)
+    _beat_gpus(client, paired, [
+        {"name": "Off", "vramMb": 24576, "freeVramMb": 21000, "disabled": True},
+        {"name": "On", "vramMb": 24576, "freeVramMb": 21000},
+    ])
+    assert _target(client)["available"] is True
