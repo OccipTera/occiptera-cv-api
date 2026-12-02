@@ -4,4 +4,4 @@
 -r requirements_core.txt
 pytest==9.2.0
 # The test client (starlette.testclient) and the in-process stand-in for the media worker use these.
-httpx==0.28.1
+httpx==0.29.0
