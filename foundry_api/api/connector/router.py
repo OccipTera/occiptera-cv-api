@@ -163,6 +163,19 @@ def build_router() -> APIRouter:
             web_url=settings.web_app_url if settings.web_app_url.startswith("https://") else None,
         )
 
+    @router.post("/unpair", status_code=204)
+    async def unpair(request: Request, connector: ConnectorRecord = Depends(require_connector)):
+        """The machine removes itself. Only the caller: its identity is the credential, there is no id to send.
+
+        Revoking is idempotent in the service; a second call with the same credential is already refused as revoked (401).
+        """
+        service = get_compute_service(request)
+        try:
+            await service.revoke(connector.pool_id, connector.connector_id)
+        except MachineNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="connector not found") from exc
+        return Response(status_code=204)
+
     # -- heartbeat ---------------------------------------------------------------
 
     @router.post("/heartbeat", response_model=HeartbeatResponse)
