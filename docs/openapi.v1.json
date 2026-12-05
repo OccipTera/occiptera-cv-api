@@ -1318,16 +1318,12 @@
           "media": {
             "anyOf": [
               {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
+                "$ref": "#/components/schemas/WorkspaceMedia"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Media"
+            ]
           },
           "objects": {
             "anyOf": [
@@ -3767,6 +3763,85 @@
           "needs"
         ],
         "title": "WorkloadOut",
+        "type": "object"
+      },
+      "WorkspaceMedia": {
+        "description": "Where the workspace reads the job's video and what it needs to map time to frames. API paths, not storage links.",
+        "properties": {
+          "displayHeight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displayheight"
+          },
+          "displayWidth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displaywidth"
+          },
+          "frameTableState": {
+            "enum": [
+              "ready",
+              "pending",
+              "failed"
+            ],
+            "title": "Frametablestate",
+            "type": "string"
+          },
+          "frameTableUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frametableurl"
+          },
+          "scrubUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scruburl"
+          },
+          "vfr": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vfr"
+          },
+          "videoUrl": {
+            "title": "Videourl",
+            "type": "string"
+          }
+        },
+        "required": [
+          "videoUrl",
+          "frameTableState"
+        ],
+        "title": "WorkspaceMedia",
         "type": "object"
       }
     }
@@ -7017,7 +7092,7 @@
         ]
       },
       "get": {
-        "description": "The video's bytes, for the owner only. The ``<video>`` element cannot\nsend a bearer token, so it presents the short-lived ticket instead; the\nownership check runs either way, so a ticket for a foreign job is a 404.\n\nStreams in chunks (200 for the whole file, 206 for a range) \u2014 the file is\nnever read into memory at once.",
+        "description": "The video's bytes, for the owner only. The ``<video>`` element cannot\nsend a bearer token, so it presents the short-lived ticket instead; the\nticket names its user, whose ownership of the job is checked on every read.\n\nOne request answers at most ``video_range_max_bytes`` (8 MiB by default): a missing or longer range\n(``bytes=N-``) is a 206 with the exact ``Content-Range``, and the player asks again as it goes. A 200 is sent\nonly when the file fits. ``ETag``, ``Last-Modified`` and ``If-Range`` are supported.",
         "operationId": "jobs_getVideo",
         "parameters": [
           {
@@ -7037,6 +7112,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -7046,6 +7122,38 @@
               "description": "A playback ticket from POST /video-ticket",
               "title": "Ticket"
             }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Range"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Range"
+            }
           }
         ],
         "responses": {
@@ -7053,10 +7161,10 @@
             "content": {
               "video/mp4": {}
             },
-            "description": "Successful Response"
+            "description": "The whole file, when it is no larger than one answer's cap."
           },
           "206": {
-            "description": "A byte range of the video."
+            "description": "A byte range of the video, never more than the cap."
           },
           "404": {
             "description": "No video for this job, or the ticket is invalid."
@@ -7083,7 +7191,7 @@
     },
     "/api/v1/jobs/{job_id}/video-ticket": {
       "post": {
-        "description": "A ticket that lets the ``<video>`` element (which cannot send a bearer\ntoken) read this job's video for a few seconds.",
+        "description": "A ticket that lets the ``<video>`` element (which cannot send a bearer\ntoken) read this job's video, as you, until it expires.",
         "operationId": "jobs_createVideoTicket",
         "parameters": [
           {
@@ -7444,6 +7552,67 @@
         "summary": "Renew the upload (its expiry and limits)",
         "tags": [
           "Video uploads"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/video/frames": {
+      "get": {
+        "description": "The time of every frame of the job's video, for the owner only: gzip JSON\n``{\"v\":1,\"timescale\",\"firstPts\",\"count\",\"runs\":[[frames,ticks]],\"keyframes\",\"rotation\"}``.",
+        "operationId": "jobs_getFrameTable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cache key of the video, as in media.frameTableUrl",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cache key of the video, as in media.frameTableUrl",
+              "title": "V"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "The frame table, sent with Content-Encoding: gzip."
+          },
+          "404": {
+            "description": "No frame table for this video (code video.frame_table_missing)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The video's frame table",
+        "tags": [
+          "Jobs"
         ]
       }
     },

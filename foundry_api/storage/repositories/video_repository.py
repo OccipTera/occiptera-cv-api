@@ -17,7 +17,7 @@ from foundry_api.storage.table_client import (
 # A video can be larger than 2 GiB. The SDK sends a plain int as Edm.Int32, so
 # these columns are written as Edm.Int64, and it reads an Int64 column back as an
 # ``EntityProperty``. Both are handled here, so callers only ever see plain ints.
-_INT64_COLUMNS = ("sizeBytes",)
+_INT64_COLUMNS = ("sizeBytes", "bitRate")
 
 
 def _to_table(entity: dict[str, Any]) -> dict[str, Any]:

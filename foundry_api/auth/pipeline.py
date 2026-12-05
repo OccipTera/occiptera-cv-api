@@ -80,7 +80,8 @@ _TICKETED_VIDEO = re.compile(r"^/api/v1/jobs/[^/]+/video$")
 
 def _is_ticketed_video(request: Any) -> bool:
     """A video read that carries a playback ticket. The ``<video>`` element cannot send a bearer token, so the ticket (signed, bound to
-    one job and one video, short-lived, issued only to the owner) is its credential; the route verifies it and refuses anything else."""
+    one job, video and user, short-lived, issued only to the owner) is its credential; ``require_video_access`` verifies it and that
+    the user still owns the job, and refuses anything else."""
     return request.method in ("GET", "HEAD") and bool(request.query_params.get("ticket")) and bool(_TICKETED_VIDEO.match(request.url.path))
 
 

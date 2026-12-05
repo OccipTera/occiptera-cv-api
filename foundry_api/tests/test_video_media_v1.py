@@ -150,7 +150,7 @@ def test_an_expired_ticket_is_refused(client):
     _give_job_a_video(container, job_id)
     # Issue the ticket further back than its lifetime: it is over.
     stale = pt.issue(
-        container.settings.video_ticket_secret, job_id, "abc.mp4",
+        container.settings.video_ticket_secret, job_id, "abc.mp4", container.services["job"].get_live(job_id).user_id,
         now=datetime.now(timezone.utc) - timedelta(seconds=pt.TICKET_TTL_SECONDS + 60),
     )
     res = test_client.get(f"/api/v1/jobs/{job_id}/video", params={"ticket": stale})

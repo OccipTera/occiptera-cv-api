@@ -42,6 +42,7 @@ CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
     (404, "tracked dataset", "reanchor.no_dataset", "The job has no tracked dataset to re-anchor from."),
     (404, "is not part of this job", "reanchor.object_not_found", "An object in the request is not part of the job."),
     (404, "dataset", "dataset.not_found", "The job has no dataset (yet)."),
+    (404, "frame table", "video.frame_table_missing", "There is no frame table for the job's video (yet)."),
     (404, "no video", "video.not_found", "The job has no video."),
     (404, "object", "object.not_found", "An object in the request is not part of the job."),
     (404, "issue", "quality.issue_not_found", "A flagged frame in the request does not exist."),

@@ -29,6 +29,8 @@ from cvf_core.blob.client import BlobStorageError
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.audit import audit
+from foundry_api.dispatch.service import REFRESH_ATTEMPT_PREFIX
+from foundry_api.services.frame_table_service import FrameTableService, probe_columns
 from foundry_api.storage import entities
 
 logger = logging.getLogger(__name__)
@@ -53,6 +55,7 @@ REASONS = {
     "upload.probe_failed": "The video could not be checked. Please try again.",
     "upload.processing_unavailable": "Video processing is not available right now.",
     "upload.quota_exceeded": "Too many uploads are in progress. Finish or cancel one and try again.",
+    "media.bad_index": "The video's index is damaged or not supported.",
     "upload.not_found": "Upload not found.",
     "upload.expired": "This upload has expired. Please start it again.",
     "upload.already_complete": "This upload is already complete.",
@@ -286,6 +289,7 @@ class VideoUploadService:
         for container, key in (
             (self._staging_container, self.staging_key(job_id, video_id)),
             (self._video_container, keys.video_key(job_id, video_id)),
+            (self._video_container, keys.frame_table_key(job_id, video_id)),
         ):
             try:
                 await asyncio.to_thread(self._blob.delete, container, key)
@@ -365,6 +369,10 @@ class VideoUploadService:
             runs.add_listener(JobKind.MEDIA_PROBE, _ProbeListener(self))
 
     async def on_probe_completed(self, run) -> None:
+        if run.attempt_id.startswith(REFRESH_ATTEMPT_PREFIX):
+            # Not an upload: only the frame table and the probe's facts of the job's current video change.
+            await FrameTableService(self._c).apply_refresh(run)
+            return
         video_id = str(run.result.get("video_id") or "")
         job_id = run.job_id
         row = await self._row(video_id)
@@ -392,6 +400,9 @@ class VideoUploadService:
                 await asyncio.to_thread(
                     self._blob.delete, self._video_container, keys.scrub_key(job_id, old_video)
                 )
+                await asyncio.to_thread(
+                    self._blob.delete, self._video_container, keys.frame_table_key(job_id, old_video)
+                )
             except Exception:  # noqa: BLE001 - cleanup only
                 logger.warning("Could not retire previous video %s for job %s", old_video, job_id, exc_info=True)
 
@@ -411,11 +422,16 @@ class VideoUploadService:
             # How the timeline preview sprite is laid out ("" when the video has none).
             "scrub": json.dumps(meta["scrub"], separators=(",", ":")) if isinstance(meta.get("scrub"), dict) else "",
         })
+        ready.update(probe_columns(meta, job_id, video_id))
         await asyncio.to_thread(self._c.video_repo.upsert, ready)
         await self._c.cache.delete("video:list")
         await self._publish(job, video_id, "upload.ready", "Video ready.", "info", STATUS_READY)
 
     async def on_probe_failed(self, run) -> None:
+        if run.attempt_id.startswith(REFRESH_ATTEMPT_PREFIX):
+            # The video passed its check long ago: a failed refresh never rejects or removes it.
+            await FrameTableService(self._c).refresh_failed(run)
+            return
         video_id = run.attempt_id.removeprefix("probe-")
         row = await self._find_by_prefix(run.job_id, video_id)
         if row is None:
