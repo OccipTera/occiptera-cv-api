@@ -125,8 +125,8 @@ class Settings:
     # Where the realtime streams live: "redis" (default, needed for more than one API replica and to survive a restart) or
     # "memory" (this process only: one replica, events are lost on a restart; no Redis needed).
     realtime_backend: str = "redis"
-    # HMAC secret for short-lived video playback tickets (Q26). Empty means a
-    # per-process random secret (local dev; tickets do not survive a restart).
+    # HMAC secret for short-lived video playback tickets (Q26). At least 32 bytes and required when
+    # AUTH_REQUIRE_PRODUCTION is set. Empty means a per-process random secret (local dev; tickets do not survive a restart).
     video_ticket_secret: str = ""
     # Run on the user's own machines (the connector API, run tokens, machines). Off by default.
     compute_machines_enabled: bool = False
@@ -148,6 +148,7 @@ class Settings:
 
 def _check_production(
     storage, blob, cors_origins, worker_secret: str, *, machines_enabled: bool = False, run_token_key: str = "",
+    video_ticket_secret: str = "",
 ) -> None:
     """Refuse to start a production deployment with a development-grade setup.
 
@@ -171,6 +172,10 @@ def _check_production(
         problems.append("CORS_ORIGINS contains '*'; list the exact browser origins")
     if worker_secret and len(worker_secret) < 32:
         problems.append("WORKER_SHARED_SECRET is shorter than 32 characters")
+    if not video_ticket_secret:
+        problems.append("VIDEO_TICKET_SECRET is empty; every replica and restart needs the same secret to verify playback tickets")
+    elif len(video_ticket_secret.encode("utf-8")) < 32:
+        problems.append("VIDEO_TICKET_SECRET is shorter than 32 bytes")
     if machines_enabled:
         if not run_token_key:
             problems.append("COMPUTE_MACHINES_ENABLED is set but RUN_TOKEN_SIGNING_KEY is empty")
@@ -268,6 +273,7 @@ def load_settings() -> Settings:
             storage, blob, cors_origins, os.environ.get("WORKER_SHARED_SECRET", ""),
             machines_enabled=env_bool("COMPUTE_MACHINES_ENABLED", False),
             run_token_key=os.environ.get("RUN_TOKEN_SIGNING_KEY", ""),
+            video_ticket_secret=os.environ.get("VIDEO_TICKET_SECRET", ""),
         )
 
     return Settings(

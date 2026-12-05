@@ -7,13 +7,16 @@ and one video, valid for TICKET_TTL_SECONDS:
 
     base64url(payload).base64url(hmac_sha256(secret, payload))
 
-The payload is ``job_id|video_file|expires_at``. The signature makes it
-impossible to mint a ticket for a job you do not own or to extend the
-lifetime; the route re-checks ownership anyway, so a ticket for a deleted or
-reassigned job is a 404 like any other foreign job.
+The payload is ``job_id|video_file|expires_at``. A ticket is only issued after
+an ownership check, and for a ``<video>`` request (no sign-in) it is the only
+authorisation: the route checks that the job still exists but does not re-check
+who owns it. Whoever holds a valid ticket can read that video until it expires,
+and whoever holds the secret can mint one, so the secret must be random and
+private.
 
 The signing secret comes from ``Settings.video_ticket_secret``
-(``VIDEO_TICKET_SECRET``). When it is empty (local development) a per-process
+(``VIDEO_TICKET_SECRET``). A production start (``AUTH_REQUIRE_PRODUCTION``)
+requires at least 32 bytes. When it is empty (local development) a per-process
 random secret is used: tickets do not survive a restart, which is fine because
 the client asks for a fresh one whenever the player fails.
 """
