@@ -2685,6 +2685,22 @@
         "title": "ReviewFrame",
         "type": "object"
       },
+      "ReviewFrames": {
+        "properties": {
+          "frames": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewFrame"
+            },
+            "title": "Frames",
+            "type": "array"
+          }
+        },
+        "required": [
+          "frames"
+        ],
+        "title": "ReviewFrames",
+        "type": "object"
+      },
       "SaveOverrides": {
         "additionalProperties": false,
         "description": "The changed frames only: ``{\"000007\": {\"1\": [x, y, w, h], \"2\": null}}``.\n\nA box is ``[x, y, w, h]`` in video pixels (the same shape ``GET .../frames/{n}`` returns).\n``null`` removes the reviewer's edit for that object on that frame, so the box found by\ntracking is used again.",
@@ -5136,7 +5152,7 @@
     },
     "/api/v1/jobs/{job_id}/dataset/files/content": {
       "get": {
-        "description": "The file's bytes with its real content type and a safe download name. Large\nfiles and unsupported types are refused. Pictures shown on a page are read from here too, with the user's sign-in.",
+        "description": "The file's bytes with its real content type and a safe download name. Large\nfiles and unsupported types are refused. Pictures shown on a page are read from here too, with the user's sign-in.\n\nCaching: a 200 carries the file's ``ETag``; a request that presents it back as\n``If-None-Match`` gets ``304`` without reading the file again. The ``v`` query\nparameter (the ETag the picture URL carries) marks the response ``immutable``\nfor a year; without it, or with a stale one, the browser revalidates after 60 s.",
         "operationId": "dataset_getFile",
         "parameters": [
           {
@@ -5158,6 +5174,38 @@
               "title": "Path",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-None-Match"
+            }
           }
         ],
         "responses": {
@@ -5168,6 +5216,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "304": {
+            "description": "The file has not changed since the ETag the client sent."
           },
           "413": {
             "description": "The file is too large to preview."
@@ -5808,6 +5859,73 @@
         "summary": "Get a re-anchor operation",
         "tags": [
           "Re-anchors"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/review/frames": {
+      "get": {
+        "description": "The frames that exist in ``[from, from + count)``, in order; each element is\nexactly what ``GET .../frames/{n}`` returns for that frame. A range over the end\nyields only the frames that exist; ``from`` at or past the frame count yields none.",
+        "operationId": "review_getFrames",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First frame index (0-based).",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "description": "First frame index (0-based).",
+              "minimum": 0,
+              "title": "From",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many frames to ask for (at most REVIEW_BATCH_MAX_FRAMES).",
+            "in": "query",
+            "name": "count",
+            "required": true,
+            "schema": {
+              "description": "How many frames to ask for (at most REVIEW_BATCH_MAX_FRAMES).",
+              "minimum": 1,
+              "title": "Count",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewFrames"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A range of frames: each one's boxes, the reviewer's edits and a link to its image",
+        "tags": [
+          "Review"
         ]
       }
     },

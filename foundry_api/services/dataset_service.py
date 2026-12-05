@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from PIL import Image
 
 from cvf_core.blob import keys
-from cvf_core.blob.client import BlobStorageError
+from cvf_core.blob.client import BlobRangeError, BlobStorageError
 from cvf_core.domain.models import TrackingJobStatus
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.config.container import Container
@@ -269,16 +270,46 @@ class DatasetService:
         """The API path that serves one previewable dataset file, or None when it does not exist.
 
         Pictures are not handed out as storage links: they are read through the content route, which needs the user's sign-in.
+        The ``v`` parameter carries the file's ETag, so the browser can cache the picture (the content route
+        answers ``immutable`` when the browser presents that ETag back).
         """
         try:
-            resolved = self.read_file_meta(job_id, path)
+            etag = self.file_etag(job_id, path)
         except ValueError:
             return None
-        if resolved is None:
+        if etag is None:
             return None
         from urllib.parse import quote
 
-        return f"/api/v1/jobs/{job_id}/dataset/files/content?path={quote(path, safe='/')}"
+        return f"/api/v1/jobs/{job_id}/dataset/files/content?path={quote(path, safe='/')}&v={quote(etag)}"
+
+    def image_paths_for(self, job_id: str, paths: list[str]) -> list[str | None]:
+        """The API paths for many dataset files, in the same order; None where a file does not exist.
+
+        Reads the files' properties concurrently (at most 8 at a time): one storage call per file.
+        """
+        if not paths:
+            return []
+        with ThreadPoolExecutor(max_workers=min(8, len(paths))) as pool:
+            return list(pool.map(lambda path: self.image_path_for(job_id, path), paths))
+
+    def file_etag(self, job_id: str, path: str) -> str | None:
+        """The ETag of a previewable dataset file (unquoted), or None when it is missing or not an allowed path."""
+        if not job_id or any(part in job_id for part in ("/", "\\", "..")):
+            return None
+        relative = PurePosixPath(path.replace("\\", "/"))
+        if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+            return None
+        if relative.parts[0] not in DATASET_ENTRIES:
+            return None
+        if PREVIEW_MEDIA_TYPES.get(Path(relative.name).suffix.lower()) is None:
+            raise ValueError("File type not previewable")
+        if self._c.blob_client is None:
+            raise BlobStorageError("Blob storage is not configured")
+        props = self._c.blob_client.get_properties(
+            self._c.settings.blob.dataset_container, keys.dataset_key(job_id, relative.as_posix())
+        )
+        return props["etag"] if props is not None else None
 
     def read_file_meta(self, job_id: str, path: str) -> int | None:
         """Size of a previewable dataset file, or None when it is missing or not an allowed path."""
@@ -295,8 +326,14 @@ class DatasetService:
             raise BlobStorageError("Blob storage is not configured")
         return self._c.blob_client.get_size(self._c.settings.blob.dataset_container, keys.dataset_key(job_id, relative.as_posix()))
 
-    def read_file(self, job_id: str, path: str) -> tuple[bytes, str, str] | None:
-        """Read one bounded, previewable dataset Blob without staging siblings."""
+    def read_file(self, job_id: str, path: str) -> tuple[bytes, str, str, str | None] | None:
+        """Read one bounded, previewable dataset Blob without staging siblings.
+
+        One storage call (``open_range_stream``). Raises ``ValueError`` when the file
+        is too large to preview (the route answers 413) and returns ``None`` for a
+        path that is not part of the job's dataset. The ETag is unquoted; it is None
+        for an empty file, which the route serves without an ETag header.
+        """
         if not job_id or any(part in job_id for part in ("/", "\\", "..")):
             return None
         relative = PurePosixPath(path.replace("\\", "/"))
@@ -311,16 +348,19 @@ class DatasetService:
         container = self._c.settings.blob.dataset_container
         if self._c.blob_client is None:
             raise BlobStorageError("Blob storage is not configured")
-        size = self._c.blob_client.get_size(container, key)
-        if size is None:
+        try:
+            stream = self._c.blob_client.open_range_stream(
+                container, key, 0, get_tunables().dataset_preview_max_bytes + 1
+            )
+        except FileNotFoundError:
             return None
-        if size > get_tunables().dataset_preview_max_bytes:
+        except BlobRangeError as exc:
+            if exc.size == 0:
+                return b"", media_type, relative.name, None
+            raise
+        if stream.size > get_tunables().dataset_preview_max_bytes:
             raise ValueError("File exceeds the preview size limit")
-        return (
-            self._c.blob_client.download_bytes(container, key),
-            media_type,
-            relative.name,
-        )
+        return b"".join(stream.chunks), media_type, relative.name, stream.etag
 
 
 __all__ = ["DatasetService"]

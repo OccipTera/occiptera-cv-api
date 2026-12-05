@@ -10,11 +10,12 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from pydantic import Field
 
 from cvf_core.blob.client import BlobStorageError
 from cvf_core.domain.models import User
+from cvf_core.settings.tunables import get_tunables
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user, get_dataset_service, get_review_service
@@ -30,6 +31,10 @@ class ReviewFrame(CamelModel):
     boxes: list[dict[str, Any]]
     overrides: dict[str, Any]
     image_url: str | None = None
+
+
+class ReviewFrames(CamelModel):
+    frames: list[ReviewFrame]
 
 
 class SaveOverrides(StrictRequest):
@@ -69,6 +74,38 @@ async def get_frame(
     except BlobStorageError as exc:
         raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
     return ReviewFrame(frame=frame_index, boxes=data["boxes"], overrides=data["overrides"], image_url=image)
+
+
+@router.get("/frames", response_model=ReviewFrames, operation_id="review_getFrames",
+            summary="A range of frames: each one's boxes, the reviewer's edits and a link to its image")
+async def get_frames(
+    job_id: str,
+    request: Request,
+    frame_from: Annotated[int, Query(alias="from", ge=0, description="First frame index (0-based).")],
+    count: Annotated[int, Query(ge=1, description="How many frames to ask for (at most REVIEW_BATCH_MAX_FRAMES).")],
+    user: User = Depends(get_current_user),
+) -> ReviewFrames:
+    """The frames that exist in ``[from, from + count)``, in order; each element is
+    exactly what ``GET .../frames/{n}`` returns for that frame. A range over the end
+    yields only the frames that exist; ``from`` at or past the frame count yields none."""
+    limit = get_tunables().review_batch_max_frames
+    if count > limit:
+        raise HTTPException(status_code=422, detail=f"A review batch may not exceed {limit} frames.")
+    review = get_review_service(request)
+    datasets = get_dataset_service(request)
+    try:
+        data = await asyncio.to_thread(review.get_frames, job_id, frame_from, count)
+        images = await asyncio.to_thread(
+            datasets.image_paths_for, job_id, [f"previews/{entry['frame']:06d}.jpg" for entry in data]
+        )
+    except KeyError:
+        raise _dataset_missing() from None
+    except BlobStorageError as exc:
+        raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
+    return ReviewFrames(frames=[
+        ReviewFrame(frame=entry["frame"], boxes=entry["boxes"], overrides=entry["overrides"], image_url=image)
+        for entry, image in zip(data, images)
+    ])
 
 
 @router.get("/overrides", operation_id="review_getOverrides",

@@ -53,6 +53,7 @@ def test_another_users_job_is_404_on_every_endpoint(env):
     seed(c, "9999", USER_ID_BASE + 3)
     for res in (
         client.get("/api/v1/jobs/9999/review/frames/0"),
+        client.get("/api/v1/jobs/9999/review/frames", params={"from": 0, "count": 1}),
         client.get("/api/v1/jobs/9999/review/overrides"),
         client.put("/api/v1/jobs/9999/review/overrides", json={"frames": {}}),
     ):

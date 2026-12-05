@@ -153,6 +153,7 @@ def test_every_error_is_problem_json_with_a_code_and_trace_id_and_no_stack_trace
 
 CODED = [
     ("GET", "/api/v1/jobs/missing-job", None, 404, "job.not_found"),
+    ("GET", "/api/v1/jobs/missing-job/review/frames?from=0&count=1", None, 404, "job.not_found"),
     ("PATCH", f"/api/v1/jobs/{JOB}", {"datasetPath": "x"}, 428, "precondition.required"),
     ("PATCH", f"/api/v1/jobs/{JOB}", {"datasetPath": "x"}, 412, "precondition.failed"),
     ("GET", f"/api/v1/jobs/{JOB}/dataset", None, 404, "dataset.not_found"),
