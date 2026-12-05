@@ -71,3 +71,14 @@ def test_only_uploads_still_in_progress_are_listed(repo):
     names = {row["RowKey"] for row in video_repo.list_in_progress()}
     assert sending in names
     assert all(row["status"] == "uploading" for row in video_repo.list_in_progress())
+
+
+def test_a_size_over_two_gib_is_stored_and_read_back_as_an_int(repo):
+    video_repo, created = repo
+    job = f"jq-{uuid.uuid4().hex[:8]}"
+    name = _add(video_repo, created, job, "uploading")
+    video_repo.upsert({"PartitionKey": "videos", "RowKey": name, "sizeBytes": 3_187_318_281})
+    rows = [video_repo.get(name), video_repo.list_for_job(job)[0]]
+    rows += [r for r in video_repo.list_in_progress() if r["RowKey"] == name]
+    rows += [r for r in video_repo.list() if r["RowKey"] == name]
+    assert [r["sizeBytes"] for r in rows] == [3_187_318_281] * 4
