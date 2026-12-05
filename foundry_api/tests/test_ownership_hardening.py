@@ -204,6 +204,7 @@ def test_production_refuses_docs(monkeypatch):
     monkeypatch.setenv("AZURE_TABLE_ACCOUNT_URL", "https://cvfprod.table.core.windows.net")
     monkeypatch.setenv("AZURE_BLOB_ACCOUNT_URL", "https://cvfprod.blob.core.windows.net")
     monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
+    monkeypatch.setenv("VIDEO_TICKET_SECRET", "v" * 32)
     from foundry_api.config import load_settings
 
     with pytest.raises(ValueError, match="API_DOCS_ENABLED"):

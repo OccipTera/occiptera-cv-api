@@ -11,8 +11,9 @@ How the API decides who is calling and what they may touch. Settings live in
 | `disabled` | Local development only. Every request is the fixed local user (`AUTH_DEV_USER`). The API logs a warning at start. |
 | `oidc` | The browser signs in with OpenID Connect (authorisation code + PKCE) and sends a bearer token. The API validates it against the issuer's signing keys. |
 
-`AUTH_REQUIRE_PRODUCTION=true` makes the API refuse to start with auth off, and
-with interactive docs on. Set it in every deployed environment.
+`AUTH_REQUIRE_PRODUCTION=true` makes the API refuse to start with auth off, with
+interactive docs on, and without a `VIDEO_TICKET_SECRET` of at least 32 bytes (it
+signs the video playback tickets). Set it in every deployed environment.
 
 ## What a token must satisfy (oidc)
 

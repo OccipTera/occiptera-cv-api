@@ -48,6 +48,7 @@ def test_require_production_accepts_oidc(monkeypatch):
     monkeypatch.setenv("AZURE_TABLE_ACCOUNT_URL", "https://cvfprod.table.core.windows.net")
     monkeypatch.setenv("AZURE_BLOB_ACCOUNT_URL", "https://cvfprod.blob.core.windows.net")
     monkeypatch.setenv("CORS_ORIGINS", "https://app.example.com")
+    monkeypatch.setenv("VIDEO_TICKET_SECRET", "v" * 32)
     settings = load_settings()
     assert settings.auth.mode == "oidc"
     assert settings.auth.require_production is True
