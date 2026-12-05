@@ -12,7 +12,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from cvf_core.settings.tunables import get_tunables
 from foundry_api import dependencies  # noqa: F401  (re-exported for route use)
-from foundry_api.api.hardening import BodySizeLimitMiddleware, RateLimitMiddleware, SecurityHeadersMiddleware
+from foundry_api.api.hardening import (
+    BodySizeLimitMiddleware,
+    RateLimitMiddleware,
+    SecurityHeadersMiddleware,
+    UnhandledErrorMiddleware,
+)
 from foundry_api.api.problem import install_problem_handlers, internal_error_response, problem_response
 from foundry_api.auth.pipeline import AuthPipelineMiddleware
 from foundry_api.config import load_settings
@@ -27,6 +32,16 @@ _DEFAULT_SETTINGS = load_settings()
 os.makedirs(Path(_DEFAULT_SETTINGS.upload_dir) / "staging", exist_ok=True)
 
 logger = logging.getLogger(__name__)
+
+
+def _unhandled_response(method: str, path: str, exc: Exception):
+    """Last-resort 500: log the details server-side, return a generic body.
+
+    No exception text or traceback ever reaches the client.
+    """
+    trace_id = new_trace_id()
+    logger.error("Unhandled error on %s %s [traceId=%s]", method, path, trace_id, exc_info=exc)
+    return internal_error_response(trace_id)
 
 
 # Initialize the FastAPI app. The interactive docs + schema are only mounted
@@ -62,6 +77,12 @@ app.add_middleware(
     max_bytes=_TUNABLES.max_request_body_bytes,
     exempt=lambda path: bool(_BLOCK_UPLOAD_PATH.match(path)),
 )
+# Inside the security-header and CORS layers, so a 500 carries their headers
+# and the browser can read the problem body.
+app.add_middleware(
+    UnhandledErrorMiddleware,
+    respond=lambda scope, exc: _unhandled_response(scope["method"], scope["path"], exc),
+)
 app.add_middleware(SecurityHeadersMiddleware)
 
 # CORS is outermost so 401/403/413/429 responses still carry the CORS headers
@@ -93,20 +114,8 @@ async def table_store_unavailable_handler(request: Request, exc: ServiceRequestE
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
-    """Last-resort 500: log the details server-side, return a generic body.
-
-    Without this, only the server's default handler runs; this guarantees
-    that no exception text or traceback ever reaches the client.
-    """
-    trace_id = new_trace_id()
-    logger.error(
-        "Unhandled error on %s %s [traceId=%s]",
-        request.method,
-        request.url.path,
-        trace_id,
-        exc_info=exc,
-    )
-    return internal_error_response(trace_id)
+    """The same 500 for an error raised outside ``UnhandledErrorMiddleware``."""
+    return _unhandled_response(request.method, request.url.path, exc)
 
 
 # Dependency providers live in foundry_api.dependencies (imported above) so the

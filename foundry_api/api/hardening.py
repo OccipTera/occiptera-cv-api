@@ -1,5 +1,7 @@
 """Platform hardening middleware.
 
+* ``UnhandledErrorMiddleware`` — answers an unhandled error inside the CORS and
+  security-header layers, so the browser can read the 500.
 * ``SecurityHeadersMiddleware`` — nosniff, referrer policy, HSTS over TLS and
   ``Cache-Control: no-store`` on responses that do not set their own caching.
 * ``BodySizeLimitMiddleware`` — rejects oversized request bodies with a 413
@@ -16,6 +18,7 @@ from collections import defaultdict, deque
 from typing import Callable
 
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from foundry_api.api.problem import problem_response
@@ -23,6 +26,40 @@ from foundry_api.api.problem import problem_response
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Never rate limited: orchestrator probes.
 UNLIMITED_PATHS = frozenset({"/", "/health/live", "/health/ready", "/frames/health"})
+
+
+class UnhandledErrorMiddleware:
+    """Turns an exception nothing else handled into a response.
+
+    Starlette's own catch-all runs outside every user middleware, so its 500
+    carries no CORS headers and a cross-origin browser cannot read it. Register
+    this inside ``CORSMiddleware`` and ``SecurityHeadersMiddleware``. Once a
+    response has started it cannot be replaced, so the error is re-raised.
+    """
+
+    def __init__(self, app: ASGIApp, respond: Callable[[Scope, Exception], Response]) -> None:
+        self.app = app
+        self.respond = respond
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        started = False
+
+        async def tracking_send(message: Message) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, receive, tracking_send)
+        except Exception as exc:
+            if started:
+                raise
+            await self.respond(scope, exc)(scope, receive, send)
 
 
 class SecurityHeadersMiddleware:

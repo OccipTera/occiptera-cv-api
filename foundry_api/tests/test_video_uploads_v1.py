@@ -10,6 +10,8 @@ from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from cvf_core.queue.job_queue import InMemoryJobQueue
 from foundry_api.dispatch.service import RunService
 from foundry_api.storage import entities
+from foundry_api.storage.repositories.video_repository import VideoRepository
+from foundry_api.tests.fakes.sdk_table import SdkTableFactory
 
 JOB = "1001"
 SIZE = 5_000
@@ -86,6 +88,25 @@ def test_asking_again_for_the_same_file_resumes_the_same_upload(env):
     assert again.status_code == 200
     assert again.json()["uploadId"] == first["uploadId"] and again.json()["resumed"] is True
     assert create(client, size=SIZE + 1).json()["uploadId"] != first["uploadId"]
+
+
+def test_a_file_over_two_gib_can_be_created_resumed_and_read(env):
+    """Through the real repository and the SDK's type conversion, which the in-memory fake skips."""
+    client, c = env
+    c.video_repo = VideoRepository(SdkTableFactory())
+    size = 3_187_318_281
+
+    first = create(client, size=size)
+    assert first.status_code == 201, first.text
+    uid = first.json()["uploadId"]
+    again = create(client, size=size)
+    assert again.status_code == 200 and again.json()["uploadId"] == uid
+
+    status = client.get(f"/api/v1/jobs/{JOB}/video-uploads/{uid}")
+    assert status.status_code == 200
+    assert status.json()["sizeBytes"] == size and type(status.json()["sizeBytes"]) is int
+    # The quota sum reads the large row too.
+    assert create(client, name="b.mp4", size=size).status_code == 201
 
 
 @pytest.mark.parametrize(
