@@ -8,6 +8,8 @@
   problem response, both by ``Content-Length`` and while streaming.
 * ``RateLimitMiddleware`` — per-user (else per-IP) sliding-window limits with
   separate read and command budgets; 429 + ``Retry-After`` when exceeded.
+  Video reads made with a playback ticket have their own, larger budget per
+  user, because the player asks for the video in many small ranges.
   State is per process; a Redis-backed limiter is the intended replacement.
 """
 
@@ -22,6 +24,8 @@ from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from foundry_api.api.problem import problem_response
+from foundry_api.auth.pipeline import ticketed_video_job_id
+from foundry_api.services import playback_ticket
 
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 # Never rate limited: orchestrator probes.
@@ -158,12 +162,36 @@ class BodySizeLimitMiddleware:
         await response(scope, receive, send)
 
 
+# Longer than any ticket the API issues, and the same cap the video route puts on its query parameter.
+_MAX_TICKET_LENGTH = 2048
+
+
+def _ticket_holder(request) -> int | None:
+    """The user a ticketed video read is counted against: the one a genuine, unexpired ticket for that job names.
+
+    Only the signature is checked here (no storage read), so a refused request costs nothing more. A missing, forged,
+    expired or other job's ticket gives ``None``: that request stays under the ordinary read limit of its address, so
+    it can neither use the larger video budget nor spend another user's. Ownership is still checked by the route.
+    """
+    job_id = ticketed_video_job_id(request)
+    if job_id is None:
+        return None
+    token = request.query_params["ticket"]
+    if len(token) > _MAX_TICKET_LENGTH:
+        return None
+    secret = request.app.state.container.settings.video_ticket_secret
+    ticket = playback_ticket.verify(secret, token, job_id)
+    return ticket.user_id if ticket else None
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """Registered *inside* the auth middleware so the caller id is known."""
 
-    def __init__(self, app: ASGIApp, read_per_minute: int, write_per_minute: int) -> None:
+    def __init__(self, app: ASGIApp, read_per_minute: int, write_per_minute: int, video_per_minute: int | None = None) -> None:
         super().__init__(app)
-        self._limits = {"read": read_per_minute, "write": write_per_minute}
+        # Without a video limit of its own, ticketed video is held to the read limit, never left open.
+        video = read_per_minute if video_per_minute is None else video_per_minute
+        self._limits = {"read": read_per_minute, "write": write_per_minute, "video": video}
         self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
         self._window = 60.0
         # Memory is bounded: a key is dropped the moment its window empties, and
@@ -176,11 +204,14 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if path in UNLIMITED_PATHS or request.method == "OPTIONS":
             return await call_next(request)
         bucket = "read" if request.method in READ_METHODS else "write"
+        user_id = getattr(request.state, "user_id", None)
+        holder = _ticket_holder(request)
+        if holder is not None:
+            bucket, user_id = "video", holder
         limit = self._limits[bucket]
         if limit <= 0:
             return await call_next(request)
 
-        user_id = getattr(request.state, "user_id", None)
         who = f"u:{user_id}" if user_id is not None else f"ip:{request.client.host if request.client else '-'}"
         retry_after = self._check(who, bucket, limit)
         if retry_after is not None:

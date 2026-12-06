@@ -75,14 +75,22 @@ INTERNAL_PREFIX = "/internal/v1/worker/"
 CONNECTOR_PREFIX = "/connector/v1/"
 
 
-_TICKETED_VIDEO = re.compile(r"^/api/v1/jobs/[^/]+/video$")
+_TICKETED_VIDEO = re.compile(r"^/api/v1/jobs/([^/]+)/video$")
+
+
+def ticketed_video_job_id(request: Any) -> str | None:
+    """The job id when this is a video read that carries a playback ticket, else ``None``."""
+    if request.method not in ("GET", "HEAD") or not request.query_params.get("ticket"):
+        return None
+    match = _TICKETED_VIDEO.match(request.url.path)
+    return match.group(1) if match else None
 
 
 def _is_ticketed_video(request: Any) -> bool:
     """A video read that carries a playback ticket. The ``<video>`` element cannot send a bearer token, so the ticket (signed, bound to
     one job, video and user, short-lived, issued only to the owner) is its credential; ``require_video_access`` verifies it and that
     the user still owns the job, and refuses anything else."""
-    return request.method in ("GET", "HEAD") and bool(request.query_params.get("ticket")) and bool(_TICKETED_VIDEO.match(request.url.path))
+    return ticketed_video_job_id(request) is not None
 
 
 def _is_public(path: str) -> bool:
@@ -160,4 +168,5 @@ __all__ = [
     "PUBLIC_ROUTES",
     "UserSuspendedError",
     "resolve_request_user",
+    "ticketed_video_job_id",
 ]

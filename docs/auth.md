@@ -50,7 +50,8 @@ an older client working.
 ## Hardening already in place
 
 - Security headers on every response; request-body size cap; per-user (else per-IP)
-  rate limits on reads and writes (`RATE_LIMIT_*`).
+  rate limits on reads and writes (`RATE_LIMIT_*`); video reads made with a playback ticket have
+  their own limit per user (`RATE_LIMIT_VIDEO_PER_MINUTE`).
 - CORS limited to `CORS_ORIGINS` with an explicit list of methods and headers.
 - Interactive docs off unless `API_DOCS_ENABLED` (default on only with auth disabled).
 - `last_login` is written at most once per hour per user; resolved users are cached for
