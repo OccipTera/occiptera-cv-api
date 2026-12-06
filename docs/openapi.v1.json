@@ -3810,6 +3810,16 @@
             ],
             "title": "Frametableurl"
           },
+          "playback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspacePlayback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scrubUrl": {
             "anyOf": [
               {
@@ -3842,6 +3852,49 @@
           "frameTableState"
         ],
         "title": "WorkspaceMedia",
+        "type": "object"
+      },
+      "WorkspacePlayback": {
+        "description": "The playback copy of the job's video: its state, and what the player needs to know about it.",
+        "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "none",
+              "pending",
+              "ready",
+              "failed",
+              "skipped"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "WorkspacePlayback",
         "type": "object"
       }
     }

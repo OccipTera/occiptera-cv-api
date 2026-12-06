@@ -31,6 +31,7 @@ from cvf_core.settings.tunables import get_tunables
 from foundry_api.audit import audit
 from foundry_api.dispatch.service import REFRESH_ATTEMPT_PREFIX
 from foundry_api.services.frame_table_service import FrameTableService, probe_columns
+from foundry_api.services.playback_service import PlaybackService
 from foundry_api.storage import entities
 
 logger = logging.getLogger(__name__)
@@ -367,6 +368,7 @@ class VideoUploadService:
         runs = self._c.services.get("runs")
         if runs is not None:
             runs.add_listener(JobKind.MEDIA_PROBE, _ProbeListener(self))
+            PlaybackService(self._c).register_run_listener()
 
     async def on_probe_completed(self, run) -> None:
         if run.attempt_id.startswith(REFRESH_ATTEMPT_PREFIX):
@@ -426,6 +428,8 @@ class VideoUploadService:
         await asyncio.to_thread(self._c.video_repo.upsert, ready)
         await self._c.cache.delete("video:list")
         await self._publish(job, video_id, "upload.ready", "Video ready.", "info", STATUS_READY)
+        # The probe's facts are on the row now: decide the playback copy (refresh runs decide in apply_refresh).
+        await PlaybackService(self._c).decide(job_id, video_id)
 
     async def on_probe_failed(self, run) -> None:
         if run.attempt_id.startswith(REFRESH_ATTEMPT_PREFIX):
