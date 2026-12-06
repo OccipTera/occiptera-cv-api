@@ -59,6 +59,18 @@ def test_deleting_a_job_keeps_its_datasets_and_models_and_training_still_starts(
     assert client.post(f"/api/v1/datasets/{dataset_id}/versions/{version['versionId']}/exports", json={"format": "yolo"}).status_code == 202
 
 
+def test_deleting_a_job_keeps_the_source_video_but_not_the_playback_copy(env):
+    client, container = env
+    _published(client, container)
+    container.blob_client.upload_bytes(
+        b"copy-bytes", container.settings.blob.video_container, keys.playback_copy_key(JOB, "clip.mp4"))
+    assert client.delete(f"/api/v1/jobs/{JOB}").status_code == 200
+    kept = container.blob_client.exists(container.settings.blob.dataset_version_container, f"{JOB}/source/clip.mp4")
+    assert kept, "the source video is copied next to the versions"
+    assert not container.blob_client.exists(
+        container.settings.blob.video_container, keys.playback_copy_key(JOB, "clip.mp4"))
+
+
 def test_deleting_a_job_without_keeping_removes_its_datasets(env):
     client, container = env
     version = _published_version(client, container)

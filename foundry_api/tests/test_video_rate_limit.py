@@ -48,6 +48,12 @@ def test_a_genuine_ticket_gets_the_video_limit():
     assert client.head(url).status_code == 429
 
 
+def test_a_playback_ticket_gets_the_video_limit_too():
+    client = _client()
+    ticket = playback_ticket.issue(SECRET, "1001", "clip.mp4", 7, rendition="playback")
+    assert _codes(client, f"/api/v1/jobs/1001/video?ticket={ticket}", 5) == [200, 200, 200, 200, 429]
+
+
 def test_the_limit_is_per_user_across_their_jobs_and_tickets():
     client = _client()
     assert _codes(client, _url(job="1001"), 3) == [200] * 3

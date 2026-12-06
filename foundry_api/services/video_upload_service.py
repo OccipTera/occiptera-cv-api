@@ -291,6 +291,7 @@ class VideoUploadService:
             (self._staging_container, self.staging_key(job_id, video_id)),
             (self._video_container, keys.video_key(job_id, video_id)),
             (self._video_container, keys.frame_table_key(job_id, video_id)),
+            (self._video_container, keys.playback_copy_key(job_id, video_id)),
         ):
             try:
                 await asyncio.to_thread(self._blob.delete, container, key)
@@ -405,8 +406,18 @@ class VideoUploadService:
                 await asyncio.to_thread(
                     self._blob.delete, self._video_container, keys.frame_table_key(job_id, old_video)
                 )
+                await asyncio.to_thread(
+                    self._blob.delete, self._video_container, keys.playback_copy_key(job_id, old_video)
+                )
             except Exception:  # noqa: BLE001 - cleanup only
                 logger.warning("Could not retire previous video %s for job %s", old_video, job_id, exc_info=True)
+            # The replaced video's row keeps its facts but no playback state: the new video is a new
+            # row, and nothing may carry the old copy's "ready" over to it.
+            old_row = await self._row(old_video)
+            if old_row is not None:
+                entity = {**old_row, "playbackState": "none", "playbackKey": "", "playbackEtag": "", "playbackReason": ""}
+                entity.pop("etag", None)
+                await asyncio.to_thread(self._c.video_repo.upsert, entity)
 
         ready = entities.video_to_entity(
             video_id, size_bytes=int(meta.get("sizeBytes") or row.get("sizeBytes") or 0),

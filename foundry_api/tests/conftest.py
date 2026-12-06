@@ -28,6 +28,10 @@ _AZURITE_CONNECTION_STRING = (
 os.environ["CVF_SETTINGS_LOADED"] = "1"
 os.environ.setdefault("AZURE_STORAGE_CONNECTION_STRING", _AZURITE_CONNECTION_STRING)
 os.environ.setdefault("AZURE_BLOB_CONNECTION_STRING", _AZURITE_CONNECTION_STRING)
+# The whole suite is one user making thousands of writes inside a minute: the rate limit
+# would refuse the later tests with 429. The limiter itself is covered by its own tests.
+os.environ.setdefault("RATE_LIMIT_WRITE_PER_MINUTE", "1000000")
+os.environ.setdefault("RATE_LIMIT_READ_PER_MINUTE", "1000000")
 
 
 @pytest.fixture()

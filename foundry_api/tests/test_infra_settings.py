@@ -83,7 +83,7 @@ def _job_modules() -> dict[str, list[str]]:
     return found
 
 
-def test_all_three_workers_have_a_job_on_the_queues_the_dispatcher_uses():
+def test_all_four_worker_jobs_are_on_the_queues_the_dispatcher_uses():
     from cvf_core.queue.messages import QUEUE_FOR_KIND
 
     def queues_of(*kinds):
@@ -92,9 +92,10 @@ def test_all_three_workers_have_a_job_on_the_queues_the_dispatcher_uses():
     from cvf_core.queue.messages import JobKind
 
     jobs = _job_modules()
-    assert set(jobs) == {"mediaJob", "trackingJob", "trainingJob"}
+    assert set(jobs) == {"mediaJob", "trackingJob", "trainingJob", "playbackJob"}
     wanted = {
         "mediaJob": queues_of(JobKind.MEDIA_PROBE, JobKind.QUALITY_RUN, JobKind.DATASET_PREPARE),
+        "playbackJob": queues_of(JobKind.MEDIA_PLAYBACK),
         "trackingJob": queues_of(JobKind.TRACKING_RUN, JobKind.REANCHOR_RUN),
         "trainingJob": queues_of(JobKind.TRAINING_RUN),
     }

@@ -44,6 +44,7 @@ CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
     (404, "dataset", "dataset.not_found", "The job has no dataset (yet)."),
     (404, "frame table", "video.frame_table_missing", "There is no frame table for the job's video (yet)."),
     (404, "no video", "video.not_found", "The job has no video."),
+    (409, "playback copy", "video.playback_not_ready", "The playback copy of this video is not ready yet."),
     (404, "object", "object.not_found", "An object in the request is not part of the job."),
     (404, "issue", "quality.issue_not_found", "A flagged frame in the request does not exist."),
     (422, "job name must be", "job.bad_name", "A job's name must be 1 to 80 characters."),

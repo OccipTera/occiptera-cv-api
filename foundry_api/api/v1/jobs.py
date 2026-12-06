@@ -14,7 +14,7 @@ import hashlib
 import json
 import logging
 import os
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -367,10 +367,23 @@ async def get_video(
     granted = getattr(request.state, "playback_ticket", None)  # set by require_video_access once verified
     if granted is None or not job.video_file or container.blob_client is None:
         raise HTTPException(status_code=404, detail="No video for this job.")
+    key, media_type = blob_keys.video_key(job_id, job.video_file), _media_type_for(job.video_file)
+    if granted.rendition == playback_ticket.RENDITION_PLAYBACK:
+        # The copy's own key, re-checked on every read: the row must still say the copy is ready,
+        # and the job's video must still be the ticket's video (require_video_access checked that).
+        video_id = blob_keys.normalize_video_id(job.video_file)
+        row = await asyncio.to_thread(container.video_repo.get, video_id)
+        if (
+            row is None
+            or row.get("playbackState") != "ready"
+            or row.get("playbackKey") != blob_keys.playback_copy_key(job_id, video_id)
+        ):
+            raise HTTPException(status_code=404, detail="No video for this job.")
+        key, media_type = blob_keys.playback_copy_key(job_id, video_id), "video/mp4"
     return await video_response(
-        container.blob_client, container.settings.blob.video_container, blob_keys.video_key(job_id, job.video_file),
+        container.blob_client, container.settings.blob.video_container, key,
         range_header=range_header, if_range=if_range, cap=get_tunables().video_range_max_bytes,
-        media_type=_media_type_for(job.video_file), max_age=granted.seconds_left(),
+        media_type=media_type, max_age=granted.seconds_left(),
     )
 
 
@@ -437,6 +450,13 @@ async def get_frame_table(
 class VideoTicket(CamelModel):
     ticket: str
     expires_in: int
+    rendition: str
+
+
+class VideoTicketRequest(StrictRequest):
+    """The optional body of POST /video-ticket: which rendition of the video the ticket reads."""
+
+    rendition: Literal["source", "playback"] | None = None
 
 
 @router.post(
@@ -448,18 +468,34 @@ class VideoTicket(CamelModel):
 async def create_video_ticket(
     job_id: str,
     request: Request,
+    body: VideoTicketRequest | None = None,
     job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> VideoTicket:
     """A ticket that lets the ``<video>`` element (which cannot send a bearer
-    token) read this job's video, as you, until it expires."""
+    token) read this job's video, as you, until it expires.
+
+    ``{"rendition": "playback"}`` asks for the smaller playback copy; it is
+    issued only while the copy is ready (409 ``video.playback_not_ready``
+    otherwise). No body, or ``source``, reads the uploaded video as today.
+    """
     if not job.video_file:
         raise HTTPException(status_code=404, detail="No video for this job.")
+    rendition = (body.rendition if body is not None else None) or playback_ticket.RENDITION_SOURCE
     container = request.app.state.container
+    if rendition == playback_ticket.RENDITION_PLAYBACK:
+        video_id = blob_keys.normalize_video_id(job.video_file)
+        row = await asyncio.to_thread(container.video_repo.get, video_id)
+        if (
+            row is None
+            or row.get("playbackState") != "ready"
+            or row.get("playbackKey") != blob_keys.playback_copy_key(job_id, video_id)
+        ):
+            raise HTTPException(status_code=409, detail="The playback copy of this video is not ready yet.")
     token = playback_ticket.issue(
-        container.settings.video_ticket_secret, job_id, job.video_file, user.user_id
+        container.settings.video_ticket_secret, job_id, job.video_file, user.user_id, rendition=rendition
     )
-    return VideoTicket(ticket=token, expires_in=playback_ticket.TICKET_TTL_SECONDS)
+    return VideoTicket(ticket=token, expires_in=playback_ticket.TICKET_TTL_SECONDS, rendition=rendition)
 
 
 @router.get(

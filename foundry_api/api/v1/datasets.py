@@ -205,7 +205,8 @@ async def delete_video(
     try:
         await get_video_service(request).delete_video(job.video_file)
         # The record may be gone already; remove the files by their known names too.
-        for key in (blob_keys.video_key(job_id, job.video_file), blob_keys.thumbnail_key(job_id, job.video_file)):
+        for key in (blob_keys.video_key(job_id, job.video_file), blob_keys.thumbnail_key(job_id, job.video_file),
+                    blob_keys.playback_copy_key(job_id, job.video_file)):
             await asyncio.to_thread(container.blob_client.delete, bucket, key)
     except BlobStorageError as exc:
         raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
