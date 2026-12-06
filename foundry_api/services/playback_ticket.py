@@ -75,6 +75,8 @@ class PlaybackTicket:
 def issue(secret: str, job_id: str, video_file: str, user_id: int, now: datetime | None = None,
           rendition: str = RENDITION_SOURCE) -> str:
     """A ticket for ``user_id`` to read one job's video, valid for ``TICKET_TTL_SECONDS``."""
+    if rendition not in _RENDITIONS:
+        raise ValueError("unknown rendition")
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     expires = moment + timedelta(seconds=TICKET_TTL_SECONDS)
     payload = f"{job_id}|{video_file}|{int(user_id)}|{rendition}|{expires.isoformat()}".encode()

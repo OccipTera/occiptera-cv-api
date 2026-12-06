@@ -102,3 +102,13 @@ def test_the_application_uses_the_tunable():
 
     configured = next(m for m in main.app.user_middleware if m.cls is RateLimitMiddleware)
     assert configured.kwargs["video_per_minute"] == 6000
+
+
+def test_the_application_passes_the_read_and_write_tunables():
+    from cvf_core.settings.tunables import get_tunables
+    from foundry_api import main
+
+    configured = next(m for m in main.app.user_middleware if m.cls is RateLimitMiddleware)
+    tunables = get_tunables()
+    assert configured.kwargs["read_per_minute"] == tunables.rate_limit_read_per_minute
+    assert configured.kwargs["write_per_minute"] == tunables.rate_limit_write_per_minute
