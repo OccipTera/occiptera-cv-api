@@ -266,7 +266,8 @@ def test_v1_frame_has_boxes_overrides_and_an_image_link(review_client):
     client, _ = review_client
     body = client.get(f"{V1}/frames/0").json()
     assert body["frame"] == 0 and len(body["boxes"]) == 2 and body["overrides"] == {}
-    assert body["imageUrl"] == "/api/v1/jobs/job-a/dataset/files/content?path=previews/000000.jpg"
+    # The picture URL pins the file's ETag so the browser can cache it (``v`` changes when the file does).
+    assert body["imageUrl"].startswith("/api/v1/jobs/job-a/dataset/files/content?path=previews/000000.jpg&v=")
     assert client.get(f"{V1}/frames/999").status_code == 400
     assert client.get(f"{V1}/frames/-1").status_code == 422
 

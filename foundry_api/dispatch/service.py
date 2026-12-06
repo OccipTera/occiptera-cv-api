@@ -39,6 +39,10 @@ from foundry_api.dispatch.runs import RunRecord, utcnow
 logger = logging.getLogger(__name__)
 
 _WRITE_RETRIES = 4
+# Attempt ids of the probes that only rebuild a passed video's frame table. They are background upkeep: one in
+# progress must not refuse the check of a newly uploaded video.
+REFRESH_ATTEMPT_PREFIX = "refresh-"
+
 # Table cell limit headroom for the run result / heartbeat details document.
 MAX_DETAILS_BYTES = 24_000
 
@@ -196,7 +200,8 @@ class RunService:
         elif kind in USER_LIMITED_KINDS:
             await self.ensure_capacity(user_id)
         for existing in await self.list_for_job(job_id):
-            if existing.kind is kind and existing.state not in TERMINAL:
+            if (existing.kind is kind and existing.state not in TERMINAL
+                    and not existing.attempt_id.startswith(REFRESH_ATTEMPT_PREFIX)):
                 raise RunConflict(f"A {kind.value} run is already in progress for this job.")
 
         # Training reuses its own run id so the two records share one key.

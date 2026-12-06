@@ -66,6 +66,7 @@ app.add_middleware(
     RateLimitMiddleware,
     read_per_minute=_TUNABLES.rate_limit_read_per_minute,
     write_per_minute=_TUNABLES.rate_limit_write_per_minute,
+    video_per_minute=_TUNABLES.rate_limit_video_per_minute,
 )
 app.add_middleware(AuthPipelineMiddleware)
 # Video block uploads (``.../video-uploads/{id}/blocks/{n}``) carry one block,

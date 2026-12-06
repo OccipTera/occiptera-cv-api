@@ -13,7 +13,7 @@ from pathlib import PurePosixPath
 from typing import Annotated, Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 
 from cvf_core.blob import keys as blob_keys
 from cvf_core.blob.client import BlobStorageError
@@ -114,20 +114,60 @@ async def list_files(
     )
 
 
+def _etag_matches(header: str, etag: str) -> bool:
+    """True when the client's ``If-None-Match`` list contains the ETag (or ``*``).
+
+    A weak ``W/`` prefix and quotes are ignored, as RFC 9110 allows.
+    """
+    wanted = {part.strip().removeprefix("W/").strip('"') for part in header.split(",")}
+    return "*" in wanted or etag in wanted
+
+
+def _cache_control(etag: str | None, v: str | None) -> str:
+    """``immutable`` for a year when the picture URL's ``v`` is the file's current ETag, else revalidate after 60 s."""
+    if v is not None and v == etag:
+        return "private, max-age=31536000, immutable"
+    return "private, max-age=60"
+
+
 @router.get("/dataset/files/content", operation_id="dataset_getFile",
             summary="Read one small dataset file (image, text, JSON or XML)",
-            responses={413: {"description": "The file is too large to preview."},
+            responses={304: {"description": "The file has not changed since the ETag the client sent."},
+                       413: {"description": "The file is too large to preview."},
                        415: {"description": "That kind of file cannot be previewed."}})
 async def get_file(
     job_id: str,
     request: Request,
     path: Annotated[str, Query(min_length=1, max_length=300)],
+    v: str | None = None,
+    if_none_match: Annotated[str | None, Header(alias="If-None-Match")] = None,
     user: User = Depends(get_current_user),
 ) -> Response:
     """The file's bytes with its real content type and a safe download name. Large
-    files and unsupported types are refused. Pictures shown on a page are read from here too, with the user's sign-in."""
+    files and unsupported types are refused. Pictures shown on a page are read from here too, with the user's sign-in.
+
+    Caching: a 200 carries the file's ``ETag``; a request that presents it back as
+    ``If-None-Match`` gets ``304`` without reading the file again. The ``v`` query
+    parameter (the ETag the picture URL carries) marks the response ``immutable``
+    for a year; without it, or with a stale one, the browser revalidates after 60 s.
+    """
+    service = get_dataset_service(request)
+    if if_none_match is not None:
+        try:
+            etag = await asyncio.to_thread(service.file_etag, job_id, path)
+        except ValueError as exc:
+            raise HTTPException(status_code=415, detail=str(exc)) from exc
+        except BlobStorageError as exc:
+            raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
+        if etag is None:
+            raise HTTPException(status_code=404, detail="File not found.")
+        if _etag_matches(if_none_match, etag):
+            return Response(
+                status_code=304,
+                headers={"ETag": f'"{etag}"', "Cache-Control": _cache_control(etag, v)},
+            )
     try:
-        resolved = await asyncio.to_thread(get_dataset_service(request).read_file, job_id, path)
+        resolved = await asyncio.to_thread(service.read_file, job_id, path)
     except ValueError as exc:
         status = 413 if "size limit" in str(exc) else 415
         raise HTTPException(status_code=status, detail=str(exc)) from exc
@@ -135,16 +175,15 @@ async def get_file(
         raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
     if resolved is None:
         raise HTTPException(status_code=404, detail="File not found.")
-    content, media_type, filename = resolved
-    return Response(
-        content=content,
-        media_type=media_type,
-        headers={
-            "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}",
-            "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "private, max-age=60",
-        },
-    )
+    content, media_type, filename, etag = resolved
+    headers = {
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(filename)}",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": _cache_control(etag, v),
+    }
+    if etag is not None:
+        headers["ETag"] = f'"{etag}"'
+    return Response(content=content, media_type=media_type, headers=headers)
 
 
 @router.delete("/video", status_code=204, operation_id="video_delete", summary="Remove the job's video",

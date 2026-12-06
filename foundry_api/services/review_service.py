@@ -35,10 +35,33 @@ from foundry_api.config.container import Container
 
 OVERRIDES_KEY = f"review/{OVERRIDES_FILENAME}"
 
-# Parsed review indexes by job, valid while the blob's ETag is unchanged. An index
-# is a few hundred KB for a long video, so only a handful are kept.
-_INDEX_CACHE: "OrderedDict[str, tuple[str | None, dict[str, Any]]]" = OrderedDict()
-_INDEX_CACHE_MAX = 16
+
+class _JobDocs:
+    """One job's two review documents, each valid while its blob's ETag is unchanged.
+
+    Callers must never mutate a cached document in place: replace a part (assign
+    a newly parsed value) rather than edit the cached one, so a cached answer
+    stays correct for every later request.
+    """
+
+    __slots__ = ("index_etag", "index", "overrides_etag", "overrides")
+
+    def __init__(self) -> None:
+        self.index_etag: str | None = None
+        self.index: dict[str, Any] | None = None
+        self.overrides_etag: str | None = None
+        self.overrides: dict[str, dict[str, Any]] = {}
+
+
+# Parsed review documents by job (the index and the overrides document), an LRU of
+# at most 256 jobs. Each part is valid while its blob's ETag is unchanged: one
+# get_properties per read, a download only when the ETag changed. Requests run in
+# threads, so the cache is guarded by a lock — never held during a storage call.
+# An index is a few hundred KB for a long video, so only a limited number of jobs
+# are kept.
+_DOCS_CACHE: "OrderedDict[str, _JobDocs]" = OrderedDict()
+_DOCS_CACHE_MAX = 256
+_DOCS_CACHE_LOCK = threading.Lock()
 
 _write_locks: dict[str, threading.Lock] = {}
 _write_locks_guard = threading.Lock()
@@ -99,6 +122,19 @@ class ReviewService:
     # Storage (no staging). Older datasets have no index: they fall back to staging
     # the dataset and reading the masks, as before.
 
+    def _docs(self, job_id: str) -> _JobDocs:
+        """The job's cache entry (created on first use); most recently used last."""
+        with _DOCS_CACHE_LOCK:
+            docs = _DOCS_CACHE.get(job_id)
+            if docs is None:
+                docs = _JobDocs()
+                _DOCS_CACHE[job_id] = docs
+            else:
+                _DOCS_CACHE.move_to_end(job_id)
+            while len(_DOCS_CACHE) > _DOCS_CACHE_MAX:
+                _DOCS_CACHE.popitem(last=False)
+            return docs
+
     def _read_index(self, job_id: str) -> dict[str, Any] | None:
         blob = self._c.blob_client
         if blob is None:
@@ -106,24 +142,50 @@ class ReviewService:
         container = self._c.settings.blob.dataset_container
         key = keys.dataset_key(job_id, INDEX_KEY)
         props = blob.get_properties(container, key)
-        if props is None:
-            return None
-        cached = _INDEX_CACHE.get(job_id)
-        if cached is not None and cached[0] == props.get("etag"):
-            _INDEX_CACHE.move_to_end(job_id)
-            return cached[1]
-        try:
-            index = json.loads(blob.download_bytes(container, key))
-        except (FileNotFoundError, ValueError):
-            return None
-        if not isinstance(index, dict) or index.get("version") != INDEX_VERSION:
-            return None
-        _INDEX_CACHE[job_id] = (props.get("etag"), index)
-        while len(_INDEX_CACHE) > _INDEX_CACHE_MAX:
-            _INDEX_CACHE.popitem(last=False)
+        etag = props["etag"] if props is not None else None
+        docs = self._docs(job_id)
+        with _DOCS_CACHE_LOCK:
+            if docs.index_etag == etag:
+                return docs.index
+        index = None
+        if etag is not None:
+            try:
+                parsed = json.loads(blob.download_bytes(container, key))
+            except (FileNotFoundError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict) and parsed.get("version") == INDEX_VERSION:
+                index = parsed
+        with _DOCS_CACHE_LOCK:
+            docs.index_etag = etag
+            docs.index = index
         return index
 
     def _read_overrides_doc(self, job_id: str) -> dict[str, dict[str, Any]]:
+        """The overrides document, cached while its blob's ETag is unchanged."""
+        blob = self._blob
+        container = self._c.settings.blob.dataset_container
+        key = keys.dataset_key(job_id, OVERRIDES_KEY)
+        props = blob.get_properties(container, key)
+        etag = props["etag"] if props is not None else None
+        docs = self._docs(job_id)
+        with _DOCS_CACHE_LOCK:
+            if docs.overrides_etag == etag:
+                return docs.overrides
+        data: dict[str, dict[str, Any]] = {}
+        if etag is not None:
+            try:
+                parsed = json.loads(blob.download_bytes(container, key))
+            except (FileNotFoundError, ValueError):
+                parsed = None
+            if isinstance(parsed, dict):
+                data = parsed
+        with _DOCS_CACHE_LOCK:
+            docs.overrides_etag = etag
+            docs.overrides = data
+        return data
+
+    def _read_overrides_doc_direct(self, job_id: str) -> dict[str, dict[str, Any]]:
+        """The stored document straight from storage, never the cache: a write merges the latest."""
         try:
             data = json.loads(self._blob.download_bytes(
                 self._c.settings.blob.dataset_container, keys.dataset_key(job_id, OVERRIDES_KEY)
@@ -137,7 +199,7 @@ class ReviewService:
         blob = self._blob
         container = self._c.settings.blob.dataset_container
         with _writer_lock(blob, get_tunables().job_requests_container, job_id):
-            merged = merge_box_overrides(self._read_overrides_doc(job_id), frames)
+            merged = merge_box_overrides(self._read_overrides_doc_direct(job_id), frames)
             blob.upload_bytes(
                 json.dumps(merged, indent=2).encode("utf-8"), container,
                 keys.dataset_key(job_id, OVERRIDES_KEY), "application/json",
@@ -292,6 +354,42 @@ class ReviewService:
     def get_frame_boxes(self, job_id: str, frame: int) -> list[dict[str, Any]]:
         return self._boxes(job_id, frame)
 
+    def _frames(self, job_id: str, first: int, count: int) -> tuple[int, list[dict[str, Any]]]:
+        """``(frame_count, the frames that exist in [first, first + count), in order)``.
+
+        One batch reads the review index once and the overrides document once (the
+        legacy path stages the dataset once), not once per frame.
+        """
+        index = self._read_index(job_id)
+        if index is not None:
+            frame_count = int(index.get("frameCount") or 0)
+            overrides_doc = self._read_overrides_doc(job_id)
+            frames_map = index.get("frames") or {}
+            return frame_count, [
+                {"frame": frame, "boxes": list(frames_map.get(f"{frame:06d}", [])),
+                 "overrides": overrides_doc.get(f"{frame:06d}", {})}
+                for frame in range(max(first, 0), min(first + count, frame_count))
+            ]
+        dataset_dir = self._dataset.dataset_dir_for(job_id)
+        if dataset_dir is None:
+            raise KeyError("dataset")
+        frame_count = self._dataset.frame_count(dataset_dir)
+        overrides_doc = load_box_overrides(dataset_dir)
+        return frame_count, [
+            {"frame": frame, "boxes": frame_boxes(dataset_dir, frame),
+             "overrides": overrides_doc.get(f"{frame:06d}", {})}
+            for frame in range(max(first, 0), min(first + count, frame_count))
+        ]
+
+    def get_frames(self, job_id: str, first: int, count: int) -> list[dict[str, Any]]:
+        """The frames that exist in ``[first, first + count)``, in order.
+
+        Each entry is what ``get_frame`` returns for that frame, plus its ``frame``
+        number. A range over the end yields only the frames that exist; ``first``
+        at or past the frame count yields none.
+        """
+        return self._frames(job_id, first, count)[1]
+
     def get_frame(self, job_id: str, frame: int) -> dict[str, Any]:
         """Combined base boxes + that frame's overrides (Issue 10C).
 
@@ -299,9 +397,10 @@ class ReviewService:
         with one round-trip. Datasets with a review index answer from two small
         documents; older ones stage the dataset and read the masks.
         """
-        boxes = self._boxes(job_id, frame)
-        overrides = self.get_box_overrides(job_id).get(f"{frame:06d}", {})
-        return {"boxes": boxes, "overrides": overrides}
+        frame_count, frames = self._frames(job_id, frame, 1)
+        if not frames:
+            raise ValueError(f"Frame {frame} is out of range (0-{frame_count - 1}).")
+        return {"boxes": frames[0]["boxes"], "overrides": frames[0]["overrides"]}
 
     @staticmethod
     def review_cache_key(job_id: str) -> str:

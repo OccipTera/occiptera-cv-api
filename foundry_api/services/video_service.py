@@ -115,6 +115,15 @@ class VideoService:
             logging.getLogger(__name__).warning(
                 "Failed to delete video blob %s: %s", blob_key, exc
             )
+        if job_id:
+            table_key = keys.frame_table_key(job_id, vid)
+            try:
+                await asyncio.to_thread(self._blob.delete, self._video_container, table_key)
+            except BlobStorageError as exc:
+                orphaned.append(table_key)
+                import logging
+
+                logging.getLogger(__name__).warning("Failed to delete frame table %s: %s", table_key, exc)
         await asyncio.to_thread(self._video_repo.delete, vid)
         if job_id:
             self._staging.unstage_video(job_id, vid)

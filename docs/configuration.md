@@ -60,7 +60,18 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `MEDIA_MAX_DIMENSION` | int | `8192` | ≥ 16 and ≤ 65536 | Largest accepted width or height in pixels. |
 | `MEDIA_MAX_FRAMES` | int | `2000000` | ≥ 1 and ≤ 1e+08 | Most frames accepted in one video. |
 | `MEDIA_PROBE_TIMEOUT_SECONDS` | int | `120` | ≥ 5 and ≤ 3600 | Time limit for each ffprobe / ffmpeg call. |
+| `VIDEO_RANGE_MAX_BYTES` | int | `8388608` | ≥ 1.04858e+06 and ≤ 6.71089e+07 | Most bytes the video route answers an open-ended range (bytes=N-) with; the browser asks again as it plays. |
+| `REVIEW_BATCH_MAX_FRAMES` | int | `64` | ≥ 1 and ≤ 64 | Most frames one review batch request returns. |
+| `PLAYBACK_COPY_ENABLED` | bool | `false` | — | Make smaller playback copies of heavy videos (costs compute and storage). Off: the player uses the source. |
+| `PLAYBACK_COPY_MAX_HEIGHT` | int | `1080` | ≥ 144 and ≤ 4320 | A video taller than this gets a playback copy, and the copy is at most this tall. |
+| `PLAYBACK_COPY_MAX_BITRATE` | int | `12000000` | ≥ 100000 and ≤ 1e+09 | A video with a higher bit rate (bits per second) than this gets a playback copy. |
+| `PLAYBACK_COPY_MAX_KEYFRAME_SECONDS` | float | `2.0` | ≥ 0.1 and ≤ 600 | A video with a longer gap between keyframes than this gets a playback copy. |
+| `PLAYBACK_COPY_CRF` | int | `23` | ≥ 15 and ≤ 40 | x264 quality of the playback copy (lower is better and bigger). |
+| `PLAYBACK_COPY_MAXRATE` | int | `8000000` | ≥ 500000 and ≤ 1e+08 | Highest bit rate (bits per second) of the playback copy. |
+| `PLAYBACK_COPY_DISK_BUDGET_BYTES` | int | `6442450944` | ≥ 1.04858e+08 and ≤ 1.07374e+11 | Largest playback copy the job's disk allows; long videos get a lower bit rate to fit it. |
+| `PLAYBACK_COPY_TIMEOUT_SECONDS` | int | `14400` | ≥ 60 and ≤ 86400 | Time limit for encoding one playback copy. |
 | `MAX_REQUEST_BODY_BYTES` | int | `10485760` | ≥ 0 and ≤ 1.07374e+09 | Largest accepted request body (all API requests are JSON; videos upload straight to blob). 0 disables. |
 | `RATE_LIMIT_READ_PER_MINUTE` | int | `1200` | ≥ 0 and ≤ 1e+06 | Per-user (else per-IP) read requests allowed per minute. 0 disables the limit. |
 | `RATE_LIMIT_WRITE_PER_MINUTE` | int | `600` | ≥ 0 and ≤ 1e+06 | Per-user (else per-IP) command requests (POST/PUT/PATCH/DELETE) allowed per minute. 0 disables the limit. |
+| `RATE_LIMIT_VIDEO_PER_MINUTE` | int | `6000` | ≥ 0 and ≤ 1e+06 | Per-user requests per minute to the video route made with a playback ticket (each seek takes several). 0 disables the limit. |
 | `ALLOWED_VIDEO_EXTENSIONS` | csv | `.mp4,.webm,.mov` | — | Comma-separated video file extensions accepted for upload. |

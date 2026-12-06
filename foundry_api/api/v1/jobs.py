@@ -12,22 +12,25 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
-from fastapi.responses import StreamingResponse
 from pydantic import Field
 from pydantic.alias_generators import to_camel
 
 from cvf_core.blob import keys as blob_keys
-from cvf_core.blob.client import BlobStorageError
+from cvf_core.blob.client import BlobRangeError, BlobStorageError
+from cvf_core.domain.frame_table import FrameTable, FrameTableError
 from cvf_core.domain.models import BoundingBox, ObjectTrack, Reanchor, TrackingJob, User
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.activity import activity_for
 from foundry_api.api.pagination import decode_cursor, encode_cursor
 from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.api.video_stream import video_response
 from foundry_api.application.annotations import (
     AnnotationsRejected,
     ClassSpec,
@@ -56,19 +59,38 @@ from foundry_api.errors import STORAGE_UNAVAILABLE
 from foundry_api.naming import clean_name
 from foundry_api.progress import eta_seconds, overall_percent
 from foundry_api.services import playback_ticket
+from foundry_api.services.frame_table_service import FrameTableService, FrameTableState
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.workflow import WorkflowFacts, derive_workflow
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["Jobs"])
+logger = logging.getLogger(__name__)
 
 ALLOWED_INCLUDES = frozenset({"classes", "objects", "workflow", "video", "media", "quality"})
 MAX_CLASSES = 200
 MAX_OBJECTS = 2000
+# Far above the gzip table of the longest accepted video (about 0.2 MB for 105,000 uneven frames).
+_FRAME_TABLE_MAX_BYTES = 16 * 1024 * 1024
 
 
 # --------------------------------------------------------------------------
 # Models
 # --------------------------------------------------------------------------
+
+class WorkspaceMedia(CamelModel):
+    """Where the workspace reads the job's video and what it needs to map time to frames. API paths, not storage links."""
+
+    video_url: str
+    scrub_url: str | None = None
+    # Present once the table is ready. Use it as given: its query changes with the video, so a cached table is not reused.
+    frame_table_url: str | None = None
+    # The size the video is shown at (rotation applied), which boxes are measured in.
+    display_width: int | None = None
+    display_height: int | None = None
+    vfr: bool | None = None  # the frames do not all last the same time
+    # ready: read frameTableUrl. pending: being built, read the workspace again. failed: there is none for this video.
+    frame_table_state: FrameTableState
+
 
 class JobWorkspace(CamelModel):
     """Aggregate returned by ``GET /api/v1/jobs/{jobId}``."""
@@ -78,7 +100,7 @@ class JobWorkspace(CamelModel):
     objects: list[dict[str, Any]] | None = None
     workflow: dict[str, Any] | None = None
     video: dict[str, Any] | None = None
-    media: dict[str, str] | None = None
+    media: WorkspaceMedia | None = None
     quality: dict[str, Any] | None = None
     # Present when both classes and objects were requested: send it as If-Match on PUT /annotations.
     annotations_etag: str | None = None
@@ -293,36 +315,6 @@ async def get_thumbnail(job_id: str, request: Request, job: TrackingJob = Depend
 # Media: the video and its timeline sprite, streamed through the API (Q26)
 # --------------------------------------------------------------------------
 
-_MEDIA_CHUNK = 1024 * 1024
-
-
-def _parse_range(range_header: str | None, total: int) -> tuple[int, int] | None:
-    """``(start, end)`` half-open for a satisfiable ``bytes=a-b`` range.
-
-    ``None`` means the whole file. Raises 416 for an unsatisfiable range.
-    """
-    if not range_header or not range_header.startswith("bytes="):
-        return None
-    spec = range_header[6:].split(",")[0].strip()
-    if "-" not in spec:
-        raise HTTPException(status_code=416, headers={"Content-Range": f"bytes */{total}"})
-    start_raw, _, end_raw = spec.partition("-")
-    if start_raw == "":  # suffix range: the last N bytes
-        if not end_raw.isdigit() or int(end_raw) == 0:
-            raise HTTPException(status_code=416, headers={"Content-Range": f"bytes */{total}"})
-        start, end = max(0, total - int(end_raw)), total
-    else:
-        if not start_raw.isdigit():
-            raise HTTPException(status_code=416, headers={"Content-Range": f"bytes */{total}"})
-        start = int(start_raw)
-        # HTTP ranges are inclusive: bytes=100-199 is 100 bytes.
-        end = int(end_raw) + 1 if end_raw.isdigit() and end_raw != "" else total
-        end = min(end, total)
-    if start >= total or start >= end:
-        raise HTTPException(status_code=416, headers={"Content-Range": f"bytes */{total}"})
-    return start, end
-
-
 def _media_type_for(video_file: str) -> str:
     extension = os.path.splitext(video_file)[1].lower()
     return {
@@ -337,8 +329,8 @@ def _media_type_for(video_file: str) -> str:
     summary="The job's video (HTTP Range supported)",
     response_class=Response,
     responses={
-        200: {"content": {"video/mp4": {}}},
-        206: {"description": "A byte range of the video."},
+        200: {"content": {"video/mp4": {}}, "description": "The whole file, when it is no larger than one answer's cap."},
+        206: {"description": "A byte range of the video, never more than the cap."},
         404: {"description": "No video for this job, or the ticket is invalid."},
         416: {"description": "The requested range is unsatisfiable."},
     },
@@ -346,60 +338,88 @@ def _media_type_for(video_file: str) -> str:
 async def get_video(
     job_id: str,
     request: Request,
-    ticket: Annotated[str | None, Query(description="A playback ticket from POST /video-ticket")] = None,
+    ticket: Annotated[str | None, Query(max_length=2048, description="A playback ticket from POST /video-ticket")] = None,
+    range_header: Annotated[str | None, Header(alias="Range")] = None,
+    if_range: Annotated[str | None, Header(alias="If-Range")] = None,
     job: TrackingJob = Depends(require_video_access),
 ) -> Response:
     """The video's bytes, for the owner only. The ``<video>`` element cannot
     send a bearer token, so it presents the short-lived ticket instead; the
-    ownership check runs either way, so a ticket for a foreign job is a 404.
+    ticket names its user, whose ownership of the job is checked on every read.
 
-    Streams in chunks (200 for the whole file, 206 for a range) — the file is
-    never read into memory at once.
+    One request answers at most ``video_range_max_bytes`` (8 MiB by default): a missing or longer range
+    (``bytes=N-``) is a 206 with the exact ``Content-Range``, and the player asks again as it goes. A 200 is sent
+    only when the file fits. ``ETag``, ``Last-Modified`` and ``If-Range`` are supported.
     """
     container = request.app.state.container
+    granted = getattr(request.state, "playback_ticket", None)  # set by require_video_access once verified
+    if granted is None or not job.video_file or container.blob_client is None:
+        raise HTTPException(status_code=404, detail="No video for this job.")
+    return await video_response(
+        container.blob_client, container.settings.blob.video_container, blob_keys.video_key(job_id, job.video_file),
+        range_header=range_header, if_range=if_range, cap=get_tunables().video_range_max_bytes,
+        media_type=_media_type_for(job.video_file), max_age=granted.seconds_left(),
+    )
+
+
+@router.get(
+    "/{job_id}/video/frames",
+    operation_id="jobs_getFrameTable",
+    summary="The video's frame table",
+    response_class=Response,
+    responses={
+        200: {"content": {"application/json": {}}, "description": "The frame table, sent with Content-Encoding: gzip."},
+        404: {"description": "No frame table for this video (code video.frame_table_missing)."},
+    },
+)
+async def get_frame_table(
+    job_id: str,
+    request: Request,
+    v: Annotated[str | None, Query(max_length=300, description="Cache key of the video, as in media.frameTableUrl")] = None,
+    job: TrackingJob = Depends(require_job_access),
+) -> Response:
+    """The time of every frame of the job's video, for the owner only: gzip JSON
+    ``{"v":1,"timescale","firstPts","count","runs":[[frames,ticks]],"keyframes","rotation"}``."""
+    container = request.app.state.container
+    missing = HTTPException(status_code=404, detail="No frame table for this video.")
     if not job.video_file or container.blob_client is None:
-        raise HTTPException(status_code=404, detail="No video for this job.")
-    if not playback_ticket.verify(
-        container.settings.video_ticket_secret, ticket or "", job_id, job.video_file
-    ):
-        raise HTTPException(status_code=404, detail="No video for this job.")
+        raise missing
+    blob = container.blob_client
     bucket = container.settings.blob.video_container
-    key = blob_keys.video_key(job_id, job.video_file)
+    key = blob_keys.frame_table_key(job_id, blob_keys.normalize_video_id(job.video_file))
+    max_frames = get_tunables().media_max_frames
+
+    def read() -> tuple[bytes, str] | None:
+        # One storage read, bounded, and the table is checked before it is served.
+        stream = blob.open_range_stream(bucket, key, 0, _FRAME_TABLE_MAX_BYTES)
+        if stream.size > stream.length:
+            return None
+        data = b"".join(stream.chunks)
+        FrameTable.from_bytes(data, max_frames=max_frames)
+        return data, stream.etag
+
     try:
-        size = await asyncio.to_thread(container.blob_client.get_size, bucket, key)
-        if size is None:
-            raise HTTPException(status_code=404, detail="No video for this job.")
-        range_ = _parse_range(request.headers.get("range"), size)
+        found = await asyncio.to_thread(read)
+    except (FileNotFoundError, BlobRangeError) as exc:
+        raise missing from exc
+    except FrameTableError as exc:
+        logger.warning("The frame table of job %s is invalid: %s", job_id, exc)
+        raise missing from exc
     except BlobStorageError as exc:
         raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
-
-    media_type = _media_type_for(job.video_file)
-
-    async def stream() -> Any:
-        start, end = range_ or (0, size)
-        offset = start
-        remaining = end - offset
-        while remaining > 0:
-            length = min(_MEDIA_CHUNK, remaining)
-            chunk = await asyncio.to_thread(container.blob_client.download_range, bucket, key, offset, length)
-            remaining -= len(chunk)
-            offset += len(chunk)
-            if not chunk:
-                break
-            yield chunk
-
-    headers = {
-        "Accept-Ranges": "bytes",
-        "Cache-Control": "private, max-age=1800",  # the link carries a session-long ticket: coming back to the page reuses what was fetched
-        "X-Content-Type-Options": "nosniff",
-    }
-    if range_ is None:
-        headers["Content-Length"] = str(size)
-        return StreamingResponse(stream(), media_type=media_type, status_code=200, headers=headers)
-    start, end = range_
-    headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
-    headers["Content-Length"] = str(end - start)
-    return StreamingResponse(stream(), media_type=media_type, status_code=206, headers=headers)
+    if found is None:
+        raise missing
+    data, etag = found
+    return Response(
+        content=data,
+        media_type="application/json",
+        headers={
+            "Content-Encoding": "gzip",
+            "ETag": f'"{etag}"',
+            "Cache-Control": "private, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 class VideoTicket(CamelModel):
@@ -417,13 +437,16 @@ async def create_video_ticket(
     job_id: str,
     request: Request,
     job: TrackingJob = Depends(require_job_access),
+    user: User = Depends(get_current_user),
 ) -> VideoTicket:
     """A ticket that lets the ``<video>`` element (which cannot send a bearer
-    token) read this job's video for a few seconds."""
+    token) read this job's video, as you, until it expires."""
     if not job.video_file:
         raise HTTPException(status_code=404, detail="No video for this job.")
     container = request.app.state.container
-    token = playback_ticket.issue(container.settings.video_ticket_secret, job_id, job.video_file)
+    token = playback_ticket.issue(
+        container.settings.video_ticket_secret, job_id, job.video_file, user.user_id
+    )
     return VideoTicket(ticket=token, expires_in=playback_ticket.TICKET_TTL_SECONDS)
 
 
@@ -675,16 +698,33 @@ async def get_job(
             result["scrub"] = layout
         return result
 
-    async def media() -> dict[str, str] | None:
+    async def media() -> WorkspaceMedia | None:
         # API paths, not storage links: the bytes are read through the media
         # routes below with the owner's sign-in (or a short-lived ticket for
         # the video), so no storage address or signature reaches the browser.
         if not job.video_file:
             return None
-        urls: dict[str, str] = {"videoUrl": f"/api/v1/jobs/{job_id}/video"}
-        if scrub_layout(await video_row()):
-            urls["scrubUrl"] = f"/api/v1/jobs/{job_id}/scrub"
-        return urls
+        row = await video_row()
+        state: FrameTableState
+        try:
+            # Queues the refresh that builds an older video's table, once.
+            state = await FrameTableService(container).state_for(job, row)
+            if row is not None and state != "pending":
+                row = await asyncio.to_thread(container.video_repo.get, str(row["RowKey"])) or row
+        except Exception:  # noqa: BLE001 - the workspace opens without it; the next read tries again
+            logger.warning("Could not settle the frame table of job %s", job_id, exc_info=True)
+            state = "pending"
+        facts = row or {}
+        video_id = quote(blob_keys.normalize_video_id(job.video_file), safe="")
+        return WorkspaceMedia(
+            video_url=f"/api/v1/jobs/{job_id}/video",
+            scrub_url=f"/api/v1/jobs/{job_id}/scrub" if scrub_layout(row) else None,
+            frame_table_url=f"/api/v1/jobs/{job_id}/video/frames?v={video_id}" if state == "ready" else None,
+            display_width=facts.get("displayWidth"),
+            display_height=facts.get("displayHeight"),
+            vfr=facts.get("vfr"),
+            frame_table_state=state,
+        )
 
     async def quality() -> dict[str, Any]:
         entry = await get_quality_service(request).get_reannotation(job_id)
