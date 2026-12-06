@@ -21,6 +21,10 @@ def _client(read=2, video=4, **kwargs) -> TestClient:
     async def video_route(job_id: str):
         return {"ok": True}
 
+    @app.get("/api/v1/jobs/{job_id}/video/frames")
+    async def frames(job_id: str):
+        return {"ok": True}
+
     @app.get("/items")
     async def items():
         return {"ok": True}
@@ -79,6 +83,7 @@ def test_other_routes_ignore_a_ticket():
     client = _client()
     ticket = _url().split("?")[1]
     assert _codes(client, f"/items?{ticket}", 3) == [200, 200, 429]
+    assert _codes(_client(), f"/api/v1/jobs/1001/video/frames?{ticket}", 3) == [200, 200, 429]
 
 
 def test_without_a_video_limit_the_read_limit_applies():
