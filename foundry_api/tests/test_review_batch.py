@@ -124,6 +124,9 @@ def test_bad_ranges_are_refused(indexed):
     assert client.get(f"{V1}/frames", params={"from": -1, "count": 1}).status_code == 422
     assert client.get(f"{V1}/frames", params={"from": 0}).status_code == 422  # count missing
     assert client.get(f"{V1}/frames").status_code == 422  # both missing
+    above = client.get(f"{V1}/frames", params={"from": 0, "count": 65})  # the default limit is 64
+    assert above.status_code == 422
+    assert above.headers["content-type"].startswith("application/problem+json")
 
 
 def test_a_lowered_batch_limit_is_honoured(indexed, monkeypatch):
@@ -275,3 +278,11 @@ def test_a_file_too_large_to_preview_is_413(indexed):
         keys.dataset_key("job-a", "labels/huge.txt"),
     )
     assert client.get(CONTENT, params={"path": "labels/huge.txt"}).status_code == 413
+
+
+def test_a_storage_outage_is_a_503_with_and_without_if_none_match(indexed):
+    client, c = indexed
+    c.blob_client.healthy = False
+    for headers in ({}, {"If-None-Match": '"any"'}):
+        res = client.get(CONTENT, params={"path": "previews/000000.jpg"}, headers=headers)
+        assert res.status_code == 503, res.text

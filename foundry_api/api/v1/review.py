@@ -100,6 +100,8 @@ async def get_frames(
         )
     except KeyError:
         raise _dataset_missing() from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except BlobStorageError as exc:
         raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
     return ReviewFrames(frames=[

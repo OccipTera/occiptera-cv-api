@@ -196,7 +196,10 @@ def test_review_frame_and_reanchor(api, fake_container):
     _make_dataset(fake_container, Path(fake_container.settings.upload_dir), "1001")
     frame = api.get("/api/v1/jobs/1001/review/frames/0")
     assert frame.status_code == 200, frame.text
-    _check("review-frame.json", frame.json())
+    body = frame.json()
+    if body["imageUrl"]:  # the picture's ETag differs on every run
+        body["imageUrl"] = body["imageUrl"].split("&v=")[0] + "&v=<etag>"
+    _check("review-frame.json", body)
 
     started = api.post("/api/v1/jobs/1001/reanchors", json={"items": [
         {"objectId": 1, "startFrame": 0, "bbox": {"x1": 12, "y1": 22, "x2": 112, "y2": 92}}]})

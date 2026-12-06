@@ -157,6 +157,8 @@ async def get_file(
             etag = await asyncio.to_thread(service.file_etag, job_id, path)
         except ValueError as exc:
             raise HTTPException(status_code=415, detail=str(exc)) from exc
+        except BlobStorageError as exc:
+            raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
         if etag is None:
             raise HTTPException(status_code=404, detail="File not found.")
         if _etag_matches(if_none_match, etag):
