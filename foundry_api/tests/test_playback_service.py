@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from cvf_core.blob import keys
 from cvf_core.domain.media_contracts import PlaybackRequest
+from cvf_core.domain.state_machine import TERMINAL
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import reset_tunables_cache
 from foundry_api.services.playback_service import RUN_FAILED_REASON, playback_attempt_id
@@ -71,13 +72,19 @@ def _playback_runs(container, job_id):
     return [r for r in runs if r.kind is JobKind.MEDIA_PLAYBACK]
 
 
+def _open_run(runs):
+    """The run still waiting for a worker; runs are listed by attempt id, which is a hash, so position says nothing."""
+    waiting = [r for r in runs if r.state not in TERMINAL]
+    return (waiting or runs)[-1]
+
+
 def _request(container, job_id):
-    return asyncio.run(container.services["runs"].read_request(_playback_runs(container, job_id)[0]))
+    return asyncio.run(container.services["runs"].read_request(_open_run(_playback_runs(container, job_id))))
 
 
 def _finish(container, job_id, result=None, error=None, kind=JobKind.MEDIA_PLAYBACK):
     service = container.services["runs"]
-    run = [r for r in asyncio.run(service.list_for_job(job_id)) if r.kind is kind][-1]
+    run = _open_run([r for r in asyncio.run(service.list_for_job(job_id)) if r.kind is kind])
 
     async def go():
         await service.claim(job_id, run.attempt_id, "w", 1)
@@ -149,7 +156,20 @@ def test_the_disabled_tunable_queues_nothing_and_the_workspace_says_skipped(clie
     job_id = _job(test_client, container, {**GOOD, "codec": "hevc"})  # a video that would qualify
     assert _media(test_client, job_id)["playback"] == {"state": "skipped"}
     assert _playback_runs(container, job_id) == []
-    assert container.video_repo.get("abc.mp4")["playbackState"] == "skipped"
+    assert not container.video_repo.get("abc.mp4").get("playbackState")  # not recorded: turning copies on later decides it
+
+
+def test_a_video_opened_while_copies_were_off_is_copied_once_they_are_on(client, monkeypatch):
+    test_client, container = client
+    job_id = _job(test_client, container, {**GOOD, "codec": "hevc"})
+    assert _media(test_client, job_id)["playback"] == {"state": "skipped"}
+    monkeypatch.setenv("PLAYBACK_COPY_ENABLED", "true")
+    reset_tunables_cache()
+    try:
+        assert _media(test_client, job_id)["playback"]["state"] == "pending"
+        assert len(_playback_runs(container, job_id)) == 1
+    finally:
+        reset_tunables_cache()
 
 
 # -- the queued run ----------------------------------------------------------------

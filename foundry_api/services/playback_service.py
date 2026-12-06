@@ -112,7 +112,7 @@ class PlaybackService:
         if state in _ALL_STATES and state != STATE_NONE:
             return cast(PlaybackCopyState, state)
         if not get_tunables().playback_copy_enabled:
-            await self._save(row, {"playbackState": STATE_SKIPPED})
+            # Not recorded: when copies are turned on later, the videos already opened are decided then.
             return STATE_SKIPPED
         if not _has_facts(row):
             return STATE_NONE  # the facts are not measured yet: an older video waits for its refresh
