@@ -38,6 +38,7 @@ from foundry_api.draft_files import remove_object_masks
 from foundry_api.draft_state import TrackState, parse_state
 from foundry_api.errors import QUALITY_CHECK_FAILED, REANCHOR_FAILED, TRACKING_FAILED
 from foundry_api.progress import overall_percent
+from foundry_api.services.playback_service import PlaybackService
 from foundry_api.services.training_service import TRAINING_TERMINAL_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -953,6 +954,10 @@ class TrackingService:
         if job.status in _ACTIVE_STATUSES and not job.draft:
             # Ask a running worker to stop; it must not keep a GPU for a deleted job.
             await self._cancel_active_run(job_id)
+        # A queued or encoding playback copy must not keep working for a deleted job either (Q22):
+        # cancel it before the job's blobs are removed. Forced, like the tracking runs above: the job
+        # is going away, so the run must be terminal now, not wait for a worker that may be gone.
+        await PlaybackService(self._c).cancel_active(job_id, force=True)
 
         versions = self._c.services.get("versions")
         kept: set[str] = set()

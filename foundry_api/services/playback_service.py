@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from cvf_core.blob import keys
 from cvf_core.domain.media_contracts import PlaybackRequest, PlaybackResult, PlaybackState
 from cvf_core.domain.models import TrackingJob
+from cvf_core.domain.state_machine import TERMINAL
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.dispatch.runs import RunRecord
@@ -99,6 +100,33 @@ class PlaybackService:
         runs = self._c.services.get("runs")
         if runs is not None:
             runs.add_listener(JobKind.MEDIA_PLAYBACK, _PlaybackListener(self))
+
+    async def cancel_active(self, job_id: str, keep_video_id: str | None = None, *, force: bool = False) -> None:
+        """Cancel the job's queued or running playback copies so they do not keep working for a video
+        that is gone or replaced. Never raises: a copy that cannot be cancelled is left to its worker,
+        and the next delete or replace tries again.
+
+        ``keep_video_id`` names the video the job keeps (a replace): the copy of that video is not cancelled.
+        ``force=True`` (a job delete) makes a running copy terminal CANCELLED now, as for the tracking runs;
+        ``force=False`` (a replace) is cooperative: the worker confirms at its next checkpoint, and a queued
+        copy never starts.
+        """
+        runs = self._c.services.get("runs")
+        if runs is None:
+            return
+        try:
+            for run in await runs.list_for_job(job_id):
+                if run.kind is not JobKind.MEDIA_PLAYBACK or run.state in TERMINAL:
+                    continue
+                try:
+                    request = await runs.read_request(run)
+                    if keep_video_id is not None and str(request.get("video_id") or "") == keep_video_id:
+                        continue  # the copy of the video the job keeps
+                    await runs.request_cancel(job_id, run.attempt_id, force=force)
+                except RunConflict:
+                    pass  # another caller moved it first (as in tracking_service._cancel_active_run)
+        except Exception:  # noqa: BLE001 - cancellation is best-effort upkeep; the next delete or replace tries again
+            logger.warning("Could not cancel the playback copies of job %s", job_id, exc_info=True)
 
     async def state_for(self, job: TrackingJob, row: dict[str, Any] | None) -> PlaybackCopyState:
         """``none``, ``pending``, ``ready``, ``failed`` or ``skipped`` for the job's video.

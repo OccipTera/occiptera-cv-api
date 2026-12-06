@@ -392,6 +392,10 @@ class VideoUploadService:
         job.video_file = video_id
         await job_service.persist(job)
         if old_video and old_video != video_id and re.fullmatch(r"[A-Za-z0-9._-]{1,255}", old_video):
+            # The old video's playback copy is stale (Q22): cancel it so it does not keep a worker busy
+            # for a video that is no longer the job's. Cooperative (force=False): the worker confirms at
+            # its next checkpoint, and a queued copy never starts. The new video's copy is decided below.
+            await PlaybackService(self._c).cancel_active(job_id, keep_video_id=video_id)
             try:
                 await asyncio.to_thread(
                     self._blob.move, self._video_container,
