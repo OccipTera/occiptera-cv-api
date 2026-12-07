@@ -3705,6 +3705,10 @@
             "title": "Expiresin",
             "type": "integer"
           },
+          "rendition": {
+            "title": "Rendition",
+            "type": "string"
+          },
           "ticket": {
             "title": "Ticket",
             "type": "string"
@@ -3712,9 +3716,33 @@
         },
         "required": [
           "ticket",
-          "expiresIn"
+          "expiresIn",
+          "rendition"
         ],
         "title": "VideoTicket",
+        "type": "object"
+      },
+      "VideoTicketRequest": {
+        "additionalProperties": false,
+        "description": "The optional body of POST /video-ticket: which rendition of the video the ticket reads.",
+        "properties": {
+          "rendition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "source",
+                  "playback"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rendition"
+          }
+        },
+        "title": "VideoTicketRequest",
         "type": "object"
       },
       "Waiting": {
@@ -3810,6 +3838,16 @@
             ],
             "title": "Frametableurl"
           },
+          "playback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspacePlayback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "scrubUrl": {
             "anyOf": [
               {
@@ -3842,6 +3880,49 @@
           "frameTableState"
         ],
         "title": "WorkspaceMedia",
+        "type": "object"
+      },
+      "WorkspacePlayback": {
+        "description": "The playback copy of the job's video: its state, and what the player needs to know about it.",
+        "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "none",
+              "pending",
+              "ready",
+              "failed",
+              "skipped"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "WorkspacePlayback",
         "type": "object"
       }
     }
@@ -7191,7 +7272,7 @@
     },
     "/api/v1/jobs/{job_id}/video-ticket": {
       "post": {
-        "description": "A ticket that lets the ``<video>`` element (which cannot send a bearer\ntoken) read this job's video, as you, until it expires.",
+        "description": "A ticket that lets the ``<video>`` element (which cannot send a bearer\ntoken) read this job's video, as you, until it expires.\n\n``{\"rendition\": \"playback\"}`` asks for the smaller playback copy; it is\nissued only while the copy is ready (409 ``video.playback_not_ready``\notherwise). No body, or ``source``, reads the uploaded video as today.",
         "operationId": "jobs_createVideoTicket",
         "parameters": [
           {
@@ -7204,6 +7285,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/VideoTicketRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

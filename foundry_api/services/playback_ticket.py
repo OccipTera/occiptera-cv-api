@@ -8,8 +8,10 @@ one video, the user it was issued to and a rendition, valid for TICKET_TTL_SECON
     base64url(payload).base64url(hmac_sha256(secret, payload))
 
 The payload is ``job_id|video_file|user_id|rendition|expires_at`` (``rendition``
-is ``source``). A ticket is only issued after an ownership check, and every read
-made with it checks again that its user still owns the job
+is ``source`` — the uploaded video — or ``playback`` — the smaller copy made
+for browsers that struggle with the original). A ticket is only issued after an
+ownership check, and every read made with it checks again that its user still
+owns the job
 (``auth.access.require_video_access``). Whoever holds a valid ticket can read that
 video until it expires or the job stops being that user's, and whoever holds the
 secret can mint one, so the secret must be random and private.
@@ -34,6 +36,8 @@ from datetime import datetime, timedelta, timezone
 # player. The ticket reads one job's video only, and only the owner is given one.
 TICKET_TTL_SECONDS = 30 * 60
 RENDITION_SOURCE = "source"
+RENDITION_PLAYBACK = "playback"
+_RENDITIONS = frozenset({RENDITION_SOURCE, RENDITION_PLAYBACK})
 _FALLBACK_SECRET: bytes | None = None
 
 
@@ -68,11 +72,14 @@ class PlaybackTicket:
         return max(0, int((self.expires_at - moment).total_seconds()))
 
 
-def issue(secret: str, job_id: str, video_file: str, user_id: int, now: datetime | None = None) -> str:
+def issue(secret: str, job_id: str, video_file: str, user_id: int, now: datetime | None = None,
+          rendition: str = RENDITION_SOURCE) -> str:
     """A ticket for ``user_id`` to read one job's video, valid for ``TICKET_TTL_SECONDS``."""
+    if rendition not in _RENDITIONS:
+        raise ValueError("unknown rendition")
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     expires = moment + timedelta(seconds=TICKET_TTL_SECONDS)
-    payload = f"{job_id}|{video_file}|{int(user_id)}|{RENDITION_SOURCE}|{expires.isoformat()}".encode()
+    payload = f"{job_id}|{video_file}|{int(user_id)}|{rendition}|{expires.isoformat()}".encode()
     signature = hmac.new(_secret(secret), payload, hashlib.sha256).digest()
     return f"{_b64url(payload)}.{_b64url(signature)}"
 
@@ -93,7 +100,7 @@ def verify(secret: str, token: str, job_id: str, now: datetime | None = None) ->
         ticket = parse(payload)
     except (ValueError, TypeError):
         return None
-    if ticket is None or ticket.job_id != job_id or ticket.rendition != RENDITION_SOURCE:
+    if ticket is None or ticket.job_id != job_id or ticket.rendition not in _RENDITIONS:
         return None
     moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     return ticket if ticket.expires_at > moment else None
@@ -112,4 +119,4 @@ def parse(payload: bytes) -> PlaybackTicket | None:
         return None
 
 
-__all__ = ["PlaybackTicket", "RENDITION_SOURCE", "TICKET_TTL_SECONDS", "issue", "verify", "parse"]
+__all__ = ["PlaybackTicket", "RENDITION_PLAYBACK", "RENDITION_SOURCE", "TICKET_TTL_SECONDS", "issue", "verify", "parse"]

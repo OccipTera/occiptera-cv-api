@@ -23,6 +23,7 @@ from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.dispatch.runs import RunRecord
 from foundry_api.dispatch.service import REFRESH_ATTEMPT_PREFIX, RunConflict, RunNotFound
+from foundry_api.services.playback_service import PlaybackService
 
 logger = logging.getLogger(__name__)
 
@@ -162,6 +163,8 @@ class FrameTableService:
             changes["blobEtag"] = etag
         await self._save(row, changes)
         await self._c.cache.delete("video:list")
+        # Older videos only get their facts at a refresh: decide the playback copy now.
+        await PlaybackService(self._c).decide(run.job_id, video_id)
 
     async def refresh_failed(self, run: RunRecord) -> None:
         """Record that this video has no table, so it is not probed again. Nothing else about it changes."""

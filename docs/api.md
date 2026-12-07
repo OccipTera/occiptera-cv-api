@@ -239,6 +239,7 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `version.not_found` | 404 | The version does not exist for this job. |
 | `video.frame_table_missing` | 404 | There is no frame table for the job's video (yet). |
 | `video.not_found` | 404 | The job has no video. |
+| `video.playback_not_ready` | 409 | The playback copy of this video is not ready yet. |
 | `worker.artifact_scope` | 403 | The run asked for a blob outside what it may read or write. |
 | `worker.run_token_invalid` | 401 | The run token is invalid, expired or the run has ended. |
 | `worker.run_token_scope` | 403 | The run token does not cover this run. |

@@ -77,3 +77,34 @@ def test_an_empty_configured_secret_falls_back_to_a_process_secret():
     assert pt.verify("", a, "1001", now=NOW) is not None
     assert pt.verify("", b, "1001", now=NOW) is not None
     assert pt.verify(SECRET, a, "1001", now=NOW) is None
+
+
+def _signed(payload: bytes) -> str:
+    return f"{pt._b64url(payload)}.{pt._b64url(hmac.new(SECRET.encode(), payload, hashlib.sha256).digest())}"
+
+
+def test_the_signature_binds_the_rendition():
+    token = pt.issue(SECRET, "1001", "clip.mp4", 7, now=NOW)
+    payload, signature = token.split(".")
+    forged = pt._b64url(pt._b64url_decode(payload).replace(b"|source|", b"|playback|")) + "." + signature
+    assert pt.verify(SECRET, forged, "1001", now=NOW) is None  # the old signature does not cover the new rendition
+
+
+def test_a_signed_ticket_with_an_unknown_rendition_is_refused():
+    expires = (NOW + timedelta(seconds=60)).isoformat()
+    for rendition in ("bogus", "", "PLAYBACK"):
+        assert pt.verify(SECRET, _signed(f"1001|clip.mp4|7|{rendition}|{expires}".encode()), "1001", now=NOW) is None
+    assert pt.verify(SECRET, _signed(f"1001|clip.mp4|7|playback|{expires}".encode()), "1001", now=NOW) is not None
+
+
+def test_a_ticket_issued_before_renditions_existed_still_reads_the_source():
+    expires = (NOW + timedelta(seconds=60)).isoformat()
+    ticket = pt.verify(SECRET, _signed(f"1001|clip.mp4|7|source|{expires}".encode()), "1001", now=NOW)
+    assert ticket is not None and ticket.rendition == "source"
+
+
+def test_only_known_renditions_can_be_issued():
+    import pytest
+
+    with pytest.raises(ValueError):
+        pt.issue(SECRET, "1001", "clip.mp4", 7, now=NOW, rendition="a|b")

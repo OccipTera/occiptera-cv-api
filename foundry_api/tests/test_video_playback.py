@@ -276,7 +276,7 @@ def test_reading_the_workspace_twice_queues_exactly_one_refresh(client):
     _row(container, job_id)
     assert _media(test_client, job_id) == {
         "videoUrl": f"/api/v1/jobs/{job_id}/video", "scrubUrl": f"/api/v1/jobs/{job_id}/scrub",
-        "frameTableState": "pending",
+        "frameTableState": "pending", "playback": {"state": "skipped"},
     }
     assert _media(test_client, job_id)["frameTableState"] == "pending"
     runs = _probe_runs(container, job_id)
@@ -347,6 +347,7 @@ def test_a_refresh_adds_the_table_and_its_facts_and_keeps_the_rest(client):
         "videoUrl": f"/api/v1/jobs/{job_id}/video", "scrubUrl": f"/api/v1/jobs/{job_id}/scrub",
         "frameTableUrl": f"/api/v1/jobs/{job_id}/video/frames?v=abc.mp4",
         "displayWidth": 360, "displayHeight": 640, "vfr": True, "frameTableState": "ready",
+        "playback": {"state": "skipped"},
     }
     assert len(_probe_runs(container, job_id)) == 1
 

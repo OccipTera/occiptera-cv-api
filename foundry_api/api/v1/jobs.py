@@ -14,7 +14,7 @@ import hashlib
 import json
 import logging
 import os
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -60,6 +60,7 @@ from foundry_api.naming import clean_name
 from foundry_api.progress import eta_seconds, overall_percent
 from foundry_api.services import playback_ticket
 from foundry_api.services.frame_table_service import FrameTableService, FrameTableState
+from foundry_api.services.playback_service import PlaybackCopyState, PlaybackService
 from foundry_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from foundry_api.workflow import WorkflowFacts, derive_workflow
 
@@ -77,6 +78,14 @@ _FRAME_TABLE_MAX_BYTES = 16 * 1024 * 1024
 # Models
 # --------------------------------------------------------------------------
 
+class WorkspacePlayback(CamelModel):
+    """The playback copy of the job's video: its state, and what the player needs to know about it."""
+
+    state: PlaybackCopyState
+    reason: str | None = None  # a stable code when the copy failed or was skipped
+    height: int | None = None  # the copy's height, when one is planned or exists
+
+
 class WorkspaceMedia(CamelModel):
     """Where the workspace reads the job's video and what it needs to map time to frames. API paths, not storage links."""
 
@@ -90,6 +99,9 @@ class WorkspaceMedia(CamelModel):
     vfr: bool | None = None  # the frames do not all last the same time
     # ready: read frameTableUrl. pending: being built, read the workspace again. failed: there is none for this video.
     frame_table_state: FrameTableState
+    # Whether the video has a playback copy: none not decided yet, pending being made, ready read it,
+    # failed/skipped there is none for this video. Present whenever the job has a video.
+    playback: WorkspacePlayback | None = None
 
 
 class JobWorkspace(CamelModel):
@@ -355,10 +367,23 @@ async def get_video(
     granted = getattr(request.state, "playback_ticket", None)  # set by require_video_access once verified
     if granted is None or not job.video_file or container.blob_client is None:
         raise HTTPException(status_code=404, detail="No video for this job.")
+    key, media_type = blob_keys.video_key(job_id, job.video_file), _media_type_for(job.video_file)
+    if granted.rendition == playback_ticket.RENDITION_PLAYBACK:
+        # The copy's own key, re-checked on every read: the row must still say the copy is ready,
+        # and the job's video must still be the ticket's video (require_video_access checked that).
+        video_id = blob_keys.normalize_video_id(job.video_file)
+        row = await asyncio.to_thread(container.video_repo.get, video_id)
+        if (
+            row is None
+            or row.get("playbackState") != "ready"
+            or row.get("playbackKey") != blob_keys.playback_copy_key(job_id, video_id)
+        ):
+            raise HTTPException(status_code=404, detail="No video for this job.")
+        key, media_type = blob_keys.playback_copy_key(job_id, video_id), "video/mp4"
     return await video_response(
-        container.blob_client, container.settings.blob.video_container, blob_keys.video_key(job_id, job.video_file),
+        container.blob_client, container.settings.blob.video_container, key,
         range_header=range_header, if_range=if_range, cap=get_tunables().video_range_max_bytes,
-        media_type=_media_type_for(job.video_file), max_age=granted.seconds_left(),
+        media_type=media_type, max_age=granted.seconds_left(),
     )
 
 
@@ -425,6 +450,13 @@ async def get_frame_table(
 class VideoTicket(CamelModel):
     ticket: str
     expires_in: int
+    rendition: str
+
+
+class VideoTicketRequest(StrictRequest):
+    """The optional body of POST /video-ticket: which rendition of the video the ticket reads."""
+
+    rendition: Literal["source", "playback"] | None = None
 
 
 @router.post(
@@ -436,18 +468,34 @@ class VideoTicket(CamelModel):
 async def create_video_ticket(
     job_id: str,
     request: Request,
+    body: VideoTicketRequest | None = None,
     job: TrackingJob = Depends(require_job_access),
     user: User = Depends(get_current_user),
 ) -> VideoTicket:
     """A ticket that lets the ``<video>`` element (which cannot send a bearer
-    token) read this job's video, as you, until it expires."""
+    token) read this job's video, as you, until it expires.
+
+    ``{"rendition": "playback"}`` asks for the smaller playback copy; it is
+    issued only while the copy is ready (409 ``video.playback_not_ready``
+    otherwise). No body, or ``source``, reads the uploaded video as today.
+    """
     if not job.video_file:
         raise HTTPException(status_code=404, detail="No video for this job.")
+    rendition = (body.rendition if body is not None else None) or playback_ticket.RENDITION_SOURCE
     container = request.app.state.container
+    if rendition == playback_ticket.RENDITION_PLAYBACK:
+        video_id = blob_keys.normalize_video_id(job.video_file)
+        row = await asyncio.to_thread(container.video_repo.get, video_id)
+        if (
+            row is None
+            or row.get("playbackState") != "ready"
+            or row.get("playbackKey") != blob_keys.playback_copy_key(job_id, video_id)
+        ):
+            raise HTTPException(status_code=409, detail="The playback copy of this video is not ready yet.")
     token = playback_ticket.issue(
-        container.settings.video_ticket_secret, job_id, job.video_file, user.user_id
+        container.settings.video_ticket_secret, job_id, job.video_file, user.user_id, rendition=rendition
     )
-    return VideoTicket(ticket=token, expires_in=playback_ticket.TICKET_TTL_SECONDS)
+    return VideoTicket(ticket=token, expires_in=playback_ticket.TICKET_TTL_SECONDS, rendition=rendition)
 
 
 @router.get(
@@ -679,6 +727,14 @@ async def get_job(
             return None
         return layout if isinstance(layout, dict) else None
 
+    def playback_view(state: PlaybackCopyState, row: dict[str, Any] | None) -> WorkspacePlayback:
+        """The playback copy's view: the copy's height only when one is planned or exists."""
+        height: int | None = None
+        display_height = (row or {}).get("displayHeight")
+        if state in ("pending", "ready") and display_height is not None:
+            height = min(get_tunables().playback_copy_max_height, int(display_height))
+        return WorkspacePlayback(state=state, reason=(row or {}).get("playbackReason") or None, height=height)
+
     async def video() -> dict[str, Any] | None:
         if not job.video_file:
             return None
@@ -714,6 +770,13 @@ async def get_job(
         except Exception:  # noqa: BLE001 - the workspace opens without it; the next read tries again
             logger.warning("Could not settle the frame table of job %s", job_id, exc_info=True)
             state = "pending"
+        try:
+            # Queues the playback copy the video's facts call for, once.
+            playback_state = await PlaybackService(container).state_for(job, row)
+            playback = playback_view(playback_state, row)
+        except Exception:  # noqa: BLE001 - the workspace opens without it; the next read tries again
+            logger.warning("Could not settle the playback copy of job %s", job_id, exc_info=True)
+            playback = WorkspacePlayback(state="pending")
         facts = row or {}
         video_id = quote(blob_keys.normalize_video_id(job.video_file), safe="")
         return WorkspaceMedia(
@@ -724,6 +787,7 @@ async def get_job(
             display_height=facts.get("displayHeight"),
             vfr=facts.get("vfr"),
             frame_table_state=state,
+            playback=playback,
         )
 
     async def quality() -> dict[str, Any]:

@@ -48,6 +48,12 @@ def test_a_genuine_ticket_gets_the_video_limit():
     assert client.head(url).status_code == 429
 
 
+def test_a_playback_ticket_gets_the_video_limit_too():
+    client = _client()
+    ticket = playback_ticket.issue(SECRET, "1001", "clip.mp4", 7, rendition="playback")
+    assert _codes(client, f"/api/v1/jobs/1001/video?ticket={ticket}", 5) == [200, 200, 200, 200, 429]
+
+
 def test_the_limit_is_per_user_across_their_jobs_and_tickets():
     client = _client()
     assert _codes(client, _url(job="1001"), 3) == [200] * 3
@@ -96,3 +102,13 @@ def test_the_application_uses_the_tunable():
 
     configured = next(m for m in main.app.user_middleware if m.cls is RateLimitMiddleware)
     assert configured.kwargs["video_per_minute"] == 6000
+
+
+def test_the_application_passes_the_read_and_write_tunables():
+    from cvf_core.settings.tunables import get_tunables
+    from foundry_api import main
+
+    configured = next(m for m in main.app.user_middleware if m.cls is RateLimitMiddleware)
+    tunables = get_tunables()
+    assert configured.kwargs["read_per_minute"] == tunables.rate_limit_read_per_minute
+    assert configured.kwargs["write_per_minute"] == tunables.rate_limit_write_per_minute

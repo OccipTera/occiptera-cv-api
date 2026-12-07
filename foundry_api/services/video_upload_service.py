@@ -31,6 +31,7 @@ from cvf_core.settings.tunables import get_tunables
 from foundry_api.audit import audit
 from foundry_api.dispatch.service import REFRESH_ATTEMPT_PREFIX
 from foundry_api.services.frame_table_service import FrameTableService, probe_columns
+from foundry_api.services.playback_service import PlaybackService
 from foundry_api.storage import entities
 
 logger = logging.getLogger(__name__)
@@ -290,6 +291,7 @@ class VideoUploadService:
             (self._staging_container, self.staging_key(job_id, video_id)),
             (self._video_container, keys.video_key(job_id, video_id)),
             (self._video_container, keys.frame_table_key(job_id, video_id)),
+            (self._video_container, keys.playback_copy_key(job_id, video_id)),
         ):
             try:
                 await asyncio.to_thread(self._blob.delete, container, key)
@@ -367,6 +369,7 @@ class VideoUploadService:
         runs = self._c.services.get("runs")
         if runs is not None:
             runs.add_listener(JobKind.MEDIA_PROBE, _ProbeListener(self))
+            PlaybackService(self._c).register_run_listener()
 
     async def on_probe_completed(self, run) -> None:
         if run.attempt_id.startswith(REFRESH_ATTEMPT_PREFIX):
@@ -389,6 +392,10 @@ class VideoUploadService:
         job.video_file = video_id
         await job_service.persist(job)
         if old_video and old_video != video_id and re.fullmatch(r"[A-Za-z0-9._-]{1,255}", old_video):
+            # The old video's playback copy is stale (Q22): cancel it so it does not keep a worker busy
+            # for a video that is no longer the job's. Cooperative (force=False): the worker confirms at
+            # its next checkpoint, and a queued copy never starts. The new video's copy is decided below.
+            await PlaybackService(self._c).cancel_active(job_id, keep_video_id=video_id)
             try:
                 await asyncio.to_thread(
                     self._blob.move, self._video_container,
@@ -403,8 +410,18 @@ class VideoUploadService:
                 await asyncio.to_thread(
                     self._blob.delete, self._video_container, keys.frame_table_key(job_id, old_video)
                 )
+                await asyncio.to_thread(
+                    self._blob.delete, self._video_container, keys.playback_copy_key(job_id, old_video)
+                )
             except Exception:  # noqa: BLE001 - cleanup only
                 logger.warning("Could not retire previous video %s for job %s", old_video, job_id, exc_info=True)
+            # The replaced video's row keeps its facts but no playback state: the new video is a new
+            # row, and nothing may carry the old copy's "ready" over to it.
+            old_row = await self._row(old_video)
+            if old_row is not None:
+                entity = {**old_row, "playbackState": "none", "playbackKey": "", "playbackEtag": "", "playbackReason": ""}
+                entity.pop("etag", None)
+                await asyncio.to_thread(self._c.video_repo.upsert, entity)
 
         ready = entities.video_to_entity(
             video_id, size_bytes=int(meta.get("sizeBytes") or row.get("sizeBytes") or 0),
@@ -426,6 +443,8 @@ class VideoUploadService:
         await asyncio.to_thread(self._c.video_repo.upsert, ready)
         await self._c.cache.delete("video:list")
         await self._publish(job, video_id, "upload.ready", "Video ready.", "info", STATUS_READY)
+        # The probe's facts are on the row now: decide the playback copy (refresh runs decide in apply_refresh).
+        await PlaybackService(self._c).decide(job_id, video_id)
 
     async def on_probe_failed(self, run) -> None:
         if run.attempt_id.startswith(REFRESH_ATTEMPT_PREFIX):

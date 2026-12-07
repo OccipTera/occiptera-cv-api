@@ -67,7 +67,7 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `PLAYBACK_COPY_MAX_BITRATE` | int | `12000000` | ≥ 100000 and ≤ 1e+09 | A video with a higher bit rate (bits per second) than this gets a playback copy. |
 | `PLAYBACK_COPY_MAX_KEYFRAME_SECONDS` | float | `2.0` | ≥ 0.1 and ≤ 600 | A video with a longer gap between keyframes than this gets a playback copy. |
 | `PLAYBACK_COPY_CRF` | int | `23` | ≥ 15 and ≤ 40 | x264 quality of the playback copy (lower is better and bigger). |
-| `PLAYBACK_COPY_MAXRATE` | int | `8000000` | ≥ 500000 and ≤ 1e+08 | Highest bit rate (bits per second) of the playback copy. |
+| `PLAYBACK_COPY_MAXRATE` | int | `14000000` | ≥ 500000 and ≤ 1e+08 | Highest bit rate (bits per second) of the playback copy. |
 | `PLAYBACK_COPY_DISK_BUDGET_BYTES` | int | `6442450944` | ≥ 1.04858e+08 and ≤ 1.07374e+11 | Largest playback copy the job's disk allows; long videos get a lower bit rate to fit it. |
 | `PLAYBACK_COPY_TIMEOUT_SECONDS` | int | `14400` | ≥ 60 and ≤ 86400 | Time limit for encoding one playback copy. |
 | `MAX_REQUEST_BODY_BYTES` | int | `10485760` | ≥ 0 and ≤ 1.07374e+09 | Largest accepted request body (all API requests are JSON; videos upload straight to blob). 0 disables. |
