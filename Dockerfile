@@ -40,6 +40,9 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # The shared core package (queue, blob, settings, domain, auth, logging), built in the "core" stage above.
 COPY --from=core /core/ /opt/
 COPY foundry_api/ /opt/foundry_api/
+# No local defaults in the image: the package's appsettings.json points at the emulators and is left out of the build. A
+# container takes its settings from its environment and the settings store only.
+COPY appsettings.image.json /opt/foundry_api/appsettings.json
 
 LABEL org.opencontainers.image.title="cv-foundry-api"
 
