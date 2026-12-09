@@ -61,6 +61,9 @@ class RunRecord:
     # (the deployed one and a developer's own): each reconciler repairs only the runs it created, because it re-sends messages to
     # its own queues. A row written before this field existed reads as "", the unprefixed deployed API's.
     queue_prefix: str = ""
+    # When a cloud run that keeps being re-sent started waiting: the reconciler stops re-sending it after
+    # RESEND_LIMIT (48 hours). A row without the key reads as None.
+    waiting_since: datetime | None = None
     # Set by the repository on read; used for the conditional update.
     etag: str | None = None
 
@@ -101,6 +104,7 @@ class RunRecord:
             "connectorId": self.connector_id,
             "runtime": self.runtime,
             "queuePrefix": self.queue_prefix,
+            "waitingSince": _iso(self.waiting_since) or "",
         }
 
     @classmethod
@@ -136,5 +140,6 @@ class RunRecord:
             connector_id=str(entity.get("connectorId") or ""),
             runtime=str(entity.get("runtime") or ""),
             queue_prefix=str(entity.get("queuePrefix") or ""),
+            waiting_since=_parse(entity.get("waitingSince")),
             etag=entity.get("etag"),
         )

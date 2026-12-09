@@ -14,6 +14,9 @@ from enum import Enum
 
 from cvf_core.domain.state_machine import Event, InvalidTransition, RunState, apply
 
+# How long an unclaimed cloud run keeps being re-sent.
+RESEND_LIMIT = timedelta(hours=48)
+
 
 @dataclass(frozen=True)
 class RunSnapshot:
@@ -25,6 +28,7 @@ class RunSnapshot:
     queued_at: datetime | None = None
     cancel_requested_at: datetime | None = None
     placement_type: str = "cloud"
+    waiting_since: datetime | None = None
 
 
 class ActionKind(str, Enum):
@@ -50,6 +54,7 @@ def plan(
     requeue_after: timedelta = timedelta(minutes=15),
     cancel_timeout: timedelta = timedelta(minutes=2),
     max_dequeue: int = 3,
+    resend_limit: timedelta = RESEND_LIMIT,
 ) -> list[Action]:
     """Decide what to repair. Idempotent: a second pass over the repaired
     state produces no further actions."""
@@ -84,6 +89,18 @@ def plan(
                 "retry after a failed or expired attempt",
             ))
         elif run.state is RunState.QUEUED:
+            # A cloud run whose re-sends already span RESEND_LIMIT gets no more of them. It stays QUEUED until the
+            # user cancels it: failing it here would run the failure clean-up, which removes earlier results, for a
+            # run no worker ever touched. Measured between the first wait and the last send, not against ``now``, so
+            # a run that waited while this API was down still gets one more message. A machine run is never limited:
+            # it waits for the user's machine by design.
+            if (
+                run.placement_type != "machine"
+                and run.waiting_since is not None
+                and run.queued_at is not None
+                and run.queued_at - run.waiting_since >= resend_limit
+            ):
+                continue
             # A lost enqueue (API died between the state write and the send).
             # Re-sending is safe: a second message for the same attempt fails
             # its claim with 409 once the first has been claimed.
