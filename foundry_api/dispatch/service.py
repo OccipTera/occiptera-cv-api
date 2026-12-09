@@ -33,7 +33,7 @@ from cvf_core.queue.messages import (
 )
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.compute.placement import CLOUD, MACHINE, Placement, PlacementNotAllowed, WorkLine
-from foundry_api.dispatch.reconciler import Action, ActionKind, RunSnapshot, plan
+from foundry_api.dispatch.reconciler import RESEND_LIMIT, Action, ActionKind, RunSnapshot, plan
 from foundry_api.dispatch.runs import RunRecord, utcnow
 
 logger = logging.getLogger(__name__)
@@ -184,7 +184,7 @@ class RunService:
 
         Ordering matters: the row exists before the message, so a worker that
         receives the message can always claim it. If the send fails the run
-        stays QUEUED and the reconciler re-sends it.
+        stays QUEUED and the reconciler re-sends it, for at most RESEND_LIMIT.
 
         A run placed on a machine has no message: it gets one row in its pool's waiting line instead, written after
         the run row for the same reason (a lost write is repaired by the reconciler), and it does not count against
@@ -281,6 +281,7 @@ class RunService:
             run.pool_id = ""
             run.requested_machine_id = ""
             run.queued_at = utcnow()
+            run.waiting_since = None
             return run
 
         run = await self._mutate(job_id, attempt_id, change)
@@ -355,7 +356,11 @@ class RunService:
             run.lease_owner = worker_id
             run.lease_expires_at = now + lease
             run.started_at = run.started_at or now
-            run.dequeue_count = max(run.dequeue_count, dequeue_count)
+            # Every claim counts, even when the message is a fresh one: a re-sent message is a new
+            # message, so its queue dequeue count is 1 again and the message count alone cannot bound
+            # a run whose lease keeps expiring.
+            run.dequeue_count = max(run.dequeue_count + 1, dequeue_count)
+            run.waiting_since = None
             run.error = None
             return run
 
@@ -448,7 +453,7 @@ class RunService:
             [
                 RunSnapshot(
                     r.job_id, r.attempt_id, r.state, r.dequeue_count, r.lease_expires_at,
-                    r.queued_at, r.cancel_requested_at, r.placement_type,
+                    r.queued_at, r.cancel_requested_at, r.placement_type, r.waiting_since,
                 )
                 for r in runs
             ],
@@ -503,6 +508,7 @@ class RunService:
                 def back(run: RunRecord) -> RunRecord:
                     run.state = apply(run.state, Event.REQUEUE)
                     run.queued_at = now
+                    run.waiting_since = None
                     return run
 
                 requeued = await self._mutate(action.job_id, action.attempt_id, back)
@@ -520,11 +526,18 @@ class RunService:
                 def resend(run: RunRecord) -> RunRecord:
                     if run.state is not RunState.QUEUED:
                         raise RunConflict("no longer queued")
+                    # Counted from the first wait of a run nobody claimed (see RESEND_LIMIT).
+                    run.waiting_since = run.waiting_since or run.queued_at
                     run.queued_at = now
                     return run
 
                 run = await self._mutate(action.job_id, action.attempt_id, resend)
                 await self._send(run, "")
+                if run.waiting_since is not None and now - run.waiting_since >= RESEND_LIMIT:
+                    logger.warning(
+                        "Last re-send of %s/%s: nothing claimed it for %s. It stays queued until it is cancelled.",
+                        run.job_id, run.attempt_id, RESEND_LIMIT,
+                    )
 
     # -- internals ---------------------------------------------------------------
 

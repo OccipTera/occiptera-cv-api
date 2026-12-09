@@ -9,7 +9,7 @@ from cvf_core.domain.state_machine import RunState
 from cvf_core.queue.job_queue import InMemoryJobQueue
 from cvf_core.queue.messages import JobKind
 from cvf_core.testing.blob import FakeBlobClient
-from foundry_api.dispatch.runs import utcnow
+from foundry_api.dispatch.runs import RunRecord, utcnow
 from foundry_api.dispatch.service import LeaseLost, RunConflict, RunService
 from foundry_api.tests.fakes.tables import FakeRunRepository
 
@@ -147,6 +147,87 @@ def test_lost_enqueue_is_sent_again(env):
     run(service.reconcile(now=utcnow() + timedelta(hours=1)))
     resent = queue.receive("jobs-tracking", 60)
     assert resent is not None and resent.message.attempt_id == record.attempt_id
+
+
+def test_a_lease_that_keeps_expiring_ends_failed_after_three_claims(env):
+    """A re-sent message is a new message (dequeue count 1), so the claim itself must count."""
+    service, *_ = env
+    record = start(service)
+    for attempt in range(3):
+        run(service.claim("1001", record.attempt_id, f"w{attempt}", dequeue_count=1))
+        run(service.heartbeat("1001", record.attempt_id, f"w{attempt}"))
+        run(service.reconcile(now=utcnow() + timedelta(minutes=30 * (attempt + 1))))
+        if attempt < 2:
+            run(service.reconcile(now=utcnow() + timedelta(minutes=30 * (attempt + 1) + 1)))
+    final = run(service.get("1001", record.attempt_id))
+    assert final.state is RunState.FAILED
+    assert final.dequeue_count == 3
+
+
+class _Listener:
+    def __init__(self):
+        self.calls = []
+
+    async def on_failed(self, record):
+        self.calls.append("failed")
+
+    async def on_cancelled(self, record):
+        self.calls.append("cancelled")
+
+
+def _pass(service, queue, at):
+    """One reconciler pass; takes the message it sent, so the next pass starts with an empty queue."""
+    run(service.reconcile(now=at))
+    sent = queue.receive("jobs-tracking", 60)
+    if sent is not None:
+        queue.delete(sent)
+    return sent is not None
+
+
+def test_a_never_claimed_cloud_run_stops_being_resent_after_48_hours(env):
+    service, queue, _ = env
+    listener = _Listener()
+    service.add_listener(JobKind.TRACKING_RUN, listener)
+    record = start(service)
+    queue.delete(queue.receive("jobs-tracking", 60))
+    begin = utcnow()
+    sent = [_pass(service, queue, begin + timedelta(minutes=minutes)) for minutes in range(16, 60 * 52, 16)]
+    last = max(i for i, was_sent in enumerate(sent) if was_sent)
+    assert all(sent[:last + 1]) and not any(sent[last + 1:])
+    assert timedelta(hours=48) <= timedelta(minutes=16 * (last + 1)) <= timedelta(hours=49)
+    # Nothing was failed or cleaned up: the run still waits, and the user can cancel it.
+    assert run(service.get("1001", record.attempt_id)).state is RunState.QUEUED
+    assert listener.calls == []
+    assert run(service.request_cancel("1001", record.attempt_id)).state is RunState.CANCELLED
+
+
+def test_a_run_that_waited_while_the_api_was_down_gets_one_more_message(env):
+    service, queue, _ = env
+    start(service)
+    queue.delete(queue.receive("jobs-tracking", 60))
+    assert _pass(service, queue, utcnow() + timedelta(hours=1))
+    assert _pass(service, queue, utcnow() + timedelta(days=4))
+    assert not _pass(service, queue, utcnow() + timedelta(days=5))
+
+
+def test_a_claim_after_a_re_send_clears_waiting_since(env):
+    service, queue, _ = env
+    record = start(service)
+    run(service.reconcile(now=utcnow() + timedelta(hours=1)))  # the re-send starts the clock
+    assert run(service.get("1001", record.attempt_id)).waiting_since is not None
+    claimed = run(service.claim("1001", record.attempt_id, "w", 1))
+    assert claimed.waiting_since is None
+
+
+def test_waiting_since_survives_the_entity_round_trip():
+    record = RunRecord(
+        job_id="1001", attempt_id="a", kind=JobKind.TRACKING_RUN, user_id=1, waiting_since=utcnow(),
+    )
+    assert RunRecord.from_entity(record.to_entity()).waiting_since == record.waiting_since
+    # An entity without the key reads as None.
+    entity = record.to_entity()
+    entity.pop("waitingSince")
+    assert RunRecord.from_entity(entity).waiting_since is None
 
 
 def test_non_retryable_failure_is_final_with_a_safe_message(env):

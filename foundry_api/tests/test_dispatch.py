@@ -187,6 +187,22 @@ def test_lost_enqueue_is_resent_after_the_threshold():
     assert plan([_run(S.QUEUED, queued_at=fresh)], NOW) == []
 
 
+def test_an_unclaimed_cloud_run_stops_being_resent_once_its_resends_span_48_hours():
+    since = NOW - timedelta(days=3)
+    assert plan([_run(S.QUEUED, queued_at=since + timedelta(hours=48), waiting_since=since)], NOW) == []
+    # Under the limit it is re-sent, and so is one whose last send was early however long ago it started
+    # waiting (this API was down): it gets one more message.
+    for queued_at in (since + timedelta(hours=47), since + timedelta(hours=1)):
+        assert plan([_run(S.QUEUED, queued_at=queued_at, waiting_since=since)], NOW)[0].kind is ActionKind.REQUEUE
+    assert plan([_run(S.QUEUED, queued_at=since)], NOW)[0].kind is ActionKind.REQUEUE
+
+
+def test_a_machine_run_waiting_for_days_is_never_limited():
+    since = NOW - timedelta(days=5)
+    waiting = _run(S.QUEUED, queued_at=since + timedelta(days=3), placement_type="machine", waiting_since=since)
+    assert [a.kind for a in plan([waiting], NOW)] == [ActionKind.REQUEUE]
+
+
 def test_stuck_cancel_is_forced():
     live = NOW + timedelta(minutes=1)
     stuck = _run(S.CANCELLING, lease_expires_at=live, cancel_requested_at=NOW - timedelta(minutes=10))
