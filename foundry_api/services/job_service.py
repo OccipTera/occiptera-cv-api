@@ -200,7 +200,7 @@ class JobService:
         if status == "draft":
             jobs = [job for job in jobs if job.draft]
         elif status != "all":
-            jobs = [job for job in jobs if _status_variant(job) == status]
+            jobs = [job for job in jobs if not job.draft and _status_variant(job) == status]
 
         jobs.sort(key=_recency_key, reverse=True)
         total = len(jobs)
