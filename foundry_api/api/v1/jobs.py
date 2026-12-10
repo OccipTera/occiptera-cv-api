@@ -25,6 +25,7 @@ from cvf_core.blob import keys as blob_keys
 from cvf_core.blob.client import BlobRangeError, BlobStorageError
 from cvf_core.domain.frame_table import FrameTable, FrameTableError
 from cvf_core.domain.models import BoundingBox, ObjectTrack, Reanchor, TrackingJob, User
+from cvf_core.domain.state_machine import RunState
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.activity import activity_for
@@ -265,7 +266,7 @@ async def list_jobs(
             run = tracking_runs.get(job.job_id)
             if run is not None:
                 percent = overall_percent(run.state, run.stage, run.progress)
-                stage = run.stage or "tracking"
+                stage = "queued" if run.state in (RunState.QUEUED, RunState.RETRYING) else run.stage or "tracking"
             else:
                 percent = float(snap.get("percent", job.progress))
                 stage = snap.get("stage") or ("queued" if job.status.value == "QUEUED" else "tracking")

@@ -88,8 +88,8 @@ def test_the_status_filter_is_applied_by_the_server(env):
     seed(container, "job-t1", status=TrackingJobStatus.TRACKING)
     seed(container, "job-d1", draft=True, status=TrackingJobStatus.QUEUED)
     assert ids(client.get("/api/v1/jobs", params={"status": "completed"})) == ["job-c1"]
-    # In-flight statuses collapse to the "progress" group; a queued draft is in flight too.
-    assert sorted(ids(client.get("/api/v1/jobs", params={"status": "progress"}))) == ["job-d1", "job-t1"]
+    # In-flight statuses collapse to the "progress" group; a draft is not in it (it has not been started).
+    assert ids(client.get("/api/v1/jobs", params={"status": "progress"})) == ["job-t1"]
     assert ids(client.get("/api/v1/jobs", params={"status": "draft"})) == ["job-d1"]
     assert ids(client.get("/api/v1/jobs", params={"status": "failed"})) == ["job-f1"]
 
@@ -167,3 +167,24 @@ def test_the_card_live_percent_comes_from_the_run_record(env):
     entry = next(i for i in client.get("/api/v1/jobs").json()["items"] if i["jobId"] == "job-live")
     assert entry["live"]["percent"] == 47.5  # 5 + 85 * 0.5, not the raw 50.0
     assert entry["live"]["stage"] == "tracking"
+
+
+def test_a_waiting_run_shows_the_stage_as_queued(env):
+    """A tracking run that is still waiting (QUEUED or RETRYING) has no
+    stage yet, so the card says "queued", not "tracking"."""
+    from cvf_core.domain.state_machine import RunState
+    from cvf_core.queue.messages import JobKind
+    from foundry_api.auth.service import USER_ID_BASE
+    from foundry_api.dispatch.runs import RunRecord
+
+    client, container = env
+    for state, job_id in ((RunState.QUEUED, "job-wait-q"), (RunState.RETRYING, "job-wait-r")):
+        seed(container, job_id, status=TrackingJobStatus.TRACKING)
+        run = RunRecord(
+            job_id=job_id, attempt_id="01HZZZZZZZZZZZZZZZZZZZZZZZ", kind=JobKind.TRACKING_RUN,
+            user_id=USER_ID_BASE, state=state,
+        )
+        assert container.run_repo.create(run.to_entity())
+    entries = {i["jobId"]: i for i in client.get("/api/v1/jobs").json()["items"]}
+    assert entries["job-wait-q"]["live"]["stage"] == "queued"
+    assert entries["job-wait-r"]["live"]["stage"] == "queued"
