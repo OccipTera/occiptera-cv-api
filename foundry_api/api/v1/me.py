@@ -133,8 +133,11 @@ async def get_preferences(request: Request, user: User = Depends(get_current_use
 async def update_preferences(body: Preferences, request: Request,
                              user: User = Depends(get_current_user)) -> Preferences:
     service = request.app.state.container.services["user"]
-    merged = {**_without_legacy(await service.get_preferences(user.user_id)),
-              **body.model_dump(exclude_none=True, by_alias=True)}
+    saved = _without_legacy(await service.get_preferences(user.user_id))
+    patch = body.model_dump(exclude_none=True, by_alias=True)
+    merged = {**saved, **patch}
+    if "computeTargets" in patch:
+        merged["computeTargets"] = {**(saved.get("computeTargets") or {}), **patch["computeTargets"]}
     return Preferences.model_validate(await service.set_preferences(user.user_id, merged))
 
 
