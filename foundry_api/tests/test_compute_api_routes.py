@@ -390,6 +390,36 @@ def test_targets_default_names_a_remembered_machine_while_it_exists(env):
     assert client.get("/api/v1/compute/targets", params={"kind": "tracking.run"}).json()["default"] == "machine"
 
 
+def test_saving_one_kinds_choice_keeps_the_others(env):
+    client, _, _ = env
+    paired = pair_machine(client, name="Desk PC")
+    saved = f"machine:{paired['connectorId']}"
+    assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"training.run": saved}}).status_code == 200
+    assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": "cloud"}}).status_code == 200
+    assert client.get("/api/v1/me/preferences").json()["computeTargets"] == {"training.run": saved, "tracking.run": "cloud"}
+    assert client.get("/api/v1/compute/targets", params={"kind": "training.run"}).json()["default"] == saved
+
+
+def test_other_preferences_still_save_beside_the_compute_choices(env):
+    client, _, _ = env
+    assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"training.run": "cloud"}}).status_code == 200
+    assert client.patch("/api/v1/me/preferences", json={
+        "theme": "dark", "classPalette": ["#112233"], "terminalDockCollapsed": True,
+    }).status_code == 200
+    assert client.patch("/api/v1/me/preferences", json={
+        "trainingDefaults": {"epochs": 10, "batchSize": 8, "imageSize": 640},
+    }).status_code == 200
+    body = client.get("/api/v1/me/preferences").json()
+    assert body["theme"] == "dark"
+    assert body["classPalette"] == ["#112233"]
+    assert body["terminalDockCollapsed"] is True
+    assert body["trainingDefaults"] == {"epochs": 10, "batchSize": 8, "imageSize": 640}
+    assert body["computeTargets"] == {"training.run": "cloud"}
+    # A sent list replaces the saved one, it is not appended to.
+    assert client.patch("/api/v1/me/preferences", json={"classPalette": ["#445566"]}).status_code == 200
+    assert client.get("/api/v1/me/preferences").json()["classPalette"] == ["#445566"]
+
+
 def test_targets_for_an_unknown_kind_is_422(env):
     client, _, _ = env
     assert client.get("/api/v1/compute/targets", params={"kind": "nope.run"}).status_code == 422
