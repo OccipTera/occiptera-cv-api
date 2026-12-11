@@ -33,7 +33,21 @@ class SdkTableClient:
             raise error
         return _convert_to_entity(dict(self.wire[row_key]))
 
-    def query_entities(self, query: str) -> list[Any]:
+    def update_entity(self, entity: dict[str, Any], mode: Any = None) -> None:
+        """MERGE into an existing row; the same 404 as ``get_entity`` when it is missing."""
+        sent = json.loads(json.dumps(_add_entity_properties(entity)))
+        row_key = sent["RowKey"]
+        if row_key not in self.wire:
+            error = ResourceNotFoundError("not found")
+            error.status_code = 404  # what the repository checks
+            raise error
+        stored = self.wire[row_key]
+        for name in sent:
+            if name in ("PartitionKey", "RowKey"):
+                continue
+            stored[name] = sent[name]
+
+    def query_entities(self, query: str, **kwargs: Any) -> list[Any]:
         """Every row: the service-side filters are covered by the Azurite tests."""
         return [_convert_to_entity(dict(row)) for row in self.wire.values()]
 

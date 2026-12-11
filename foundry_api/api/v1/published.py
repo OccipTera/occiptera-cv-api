@@ -52,6 +52,8 @@ class DatasetView(CamelModel):
     frame_count: int = 0
     class_counts: dict[str, int] = Field(default_factory=dict)
     outputs_count: int = 0
+    # The newest ready version's total size; null until it is measured.
+    size_bytes: int | None = None
 
 
 class DatasetList(CamelModel):
@@ -100,6 +102,8 @@ async def _dataset_view(request: Request, dataset: dict[str, Any]) -> dict[str, 
         "versionCount": len(versions), "newestVersion": _version_view(newest) if newest else None,
         "frameCount": newest["frameCount"] if newest else 0, "classCounts": newest["classCounts"] if newest else {},
         "outputsCount": outputs,
+        # The newest ready version's size; null when there is no ready version or its size is not measured yet.
+        "sizeBytes": newest["sizeBytes"] if newest is not None and newest["state"] == "ready" else None,
     }
 
 
@@ -114,7 +118,13 @@ async def _version(request: Request, dataset: dict[str, Any], version_id: str) -
             summary="Your datasets, newest first")
 async def list_datasets(request: Request, user: User = Depends(get_current_user)):
     datasets = request.app.state.container.services["datasets"]
-    return {"items": [await _dataset_view(request, d) for d in await datasets.list_for_user(user)]}
+    views = [await _dataset_view(request, d) for d in await datasets.list_for_user(user)]
+    for view in views:
+        newest = view.get("newestVersion")
+        if newest is not None and newest["state"] == "ready" and newest.get("sizeBytes") is None:
+            # The size is measured in the background; this listing answers null now, never waits for a blob listing.
+            get_version_service(request).measure_size_later(newest["jobId"], newest["versionId"])
+    return {"items": views}
 
 
 @one.get("", response_model=DatasetView, operation_id="datasets_get", summary="Get a dataset")

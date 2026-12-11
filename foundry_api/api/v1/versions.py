@@ -70,6 +70,8 @@ class DatasetVersion(CamelModel):
     frame_count: int = 0
     class_counts: dict[str, int] = Field(default_factory=dict)
     split: dict[str, Any] = Field(default_factory=dict)
+    # The total size of the version's files; null until it is measured.
+    size_bytes: int | None = None
 
 
 class VersionList(CamelModel):

@@ -64,6 +64,9 @@ class VersionService:
         # One waiting line per user (a semaphore hands the slots out in the order they were asked for), so one user's builds
         # never delay another user's.
         self._publish_slots: dict[int, asyncio.Semaphore] = {}
+        # Background size measurements: at most one per version id in flight, one at a time.
+        self._measuring: set[str] = set()
+        self._size_lock = asyncio.Lock()
 
     # -- accessors ----------------------------------------------------------
 
@@ -332,8 +335,40 @@ class VersionService:
             logger.exception("Publishing %s of job %s failed", version_id, job_id)
             version.update(state="failed", error="The version could not be built. Try publishing again.")
             await self._discard_files(job_id, version_id)
+        if version["state"] == "ready":
+            # Measured after the build succeeded, so a failed measurement can never mark the publish failed or delete its files.
+            size = await asyncio.to_thread(self._measure_size, job_id, version_id)
+            if size is not None:
+                version["sizeBytes"] = size
         await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
         await self._finish(user_id, version)
+
+    def _measure_size(self, job_id: str, version_id: str) -> int | None:
+        """The total size of a version's files, or None when they cannot be listed or there are none. Never raises."""
+        try:
+            blobs = self._blob.list_blobs(self._version_container, keys.version_prefix(job_id, version_id))
+        except Exception:  # noqa: BLE001 - the size is a nicety; a listing failure must not touch the version
+            logger.warning("Could not list the files of version %s", version_id, exc_info=True)
+            return None
+        if not blobs:
+            return None
+        return sum(int(blob["size"]) for blob in blobs)
+
+    def measure_size_later(self, job_id: str, version_id: str) -> None:
+        """Measure a version's size in the background, at most one measurement per version id in flight."""
+        if version_id in self._measuring:
+            return
+        self._measuring.add(version_id)
+        spawn(self._measure_size_task(job_id, version_id), name=f"version-size-{version_id}")
+
+    async def _measure_size_task(self, job_id: str, version_id: str) -> None:
+        try:
+            async with self._size_lock:
+                size = await asyncio.to_thread(self._measure_size, job_id, version_id)
+                if size is not None:
+                    await asyncio.to_thread(self._repo.update_size, job_id, version_id, size)
+        finally:
+            self._measuring.discard(version_id)
 
     async def _finish(self, user_id: int, version: dict[str, Any]) -> None:
         """A publish ended: it leaves the registry (the row says how it went) and the user is told."""

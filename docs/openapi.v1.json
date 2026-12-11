@@ -811,6 +811,17 @@
             "title": "Number",
             "type": "integer"
           },
+          "sizeBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizebytes"
+          },
           "source": {
             "default": "draft",
             "title": "Source",
@@ -902,6 +913,17 @@
             "default": 0,
             "title": "Outputscount",
             "type": "integer"
+          },
+          "sizeBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizebytes"
           },
           "sourceJobIds": {
             "items": {
