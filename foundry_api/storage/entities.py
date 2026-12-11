@@ -251,7 +251,7 @@ def class_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
 
 def version_to_entity(job_id: str, version: dict[str, Any]) -> dict[str, Any]:
     """Serialize a dataset version (see ``VersionService``) to a ``DatasetVersions`` row."""
-    return {
+    entity = {
         "PartitionKey": str(job_id),
         "RowKey": str(version["versionId"]),
         "number": int(version.get("number", 0)),
@@ -270,9 +270,14 @@ def version_to_entity(job_id: str, version: dict[str, Any]) -> dict[str, Any]:
         "datasetId": str(version.get("datasetId", "") or ""),
         "videoKey": str(version.get("videoKey", "") or ""),
     }
+    # An unknown size stays unknown: the property is left out, never written as 0.
+    if version.get("sizeBytes") is not None:
+        entity["sizeBytes"] = int(version["sizeBytes"])
+    return entity
 
 
 def version_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
+    size = entity.get("sizeBytes")
     return {
         "versionId": str(entity.get("RowKey", "")),
         "jobId": str(entity.get("PartitionKey", "")),
@@ -291,6 +296,8 @@ def version_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
         "draftFingerprint": str(entity.get("draftFingerprint", "") or ""),
         "datasetId": str(entity.get("datasetId", "") or ""),
         "videoKey": str(entity.get("videoKey", "") or ""),
+        # Always present: an int when the row carries the column, None when it does not.
+        "sizeBytes": int(size) if size is not None else None,
     }
 
 

@@ -292,6 +292,14 @@ class FakeDatasetVersionRepository:
     def delete(self, job_id: str, version_id: str) -> None:
         self._rows.pop((str(job_id), str(version_id)), None)
 
+    def update_size(self, job_id: str, version_id: str, size_bytes: int) -> bool:
+        """Merge the size into an existing row; False when the row is gone (never upserts)."""
+        key = (str(job_id), str(version_id))
+        if key not in self._rows:
+            return False
+        self._rows[key]["sizeBytes"] = int(size_bytes)
+        return True
+
     def delete_by_job(self, job_id: str) -> None:
         for key in [k for k in self._rows if k[0] == str(job_id)]:
             del self._rows[key]
