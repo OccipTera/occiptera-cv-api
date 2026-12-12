@@ -173,6 +173,7 @@
 | Method | Path | What it does | Operation id |
 |---|---|---|---|
 | GET | `/api/v1/catalog/tracking-models` | Models available for tracking | `catalog_trackingModels` |
+| GET | `/api/v1/catalog/training-contract` | The training settings, presets, metrics, charts and result documents | `catalog_trainingContract` |
 | GET | `/api/v1/catalog/training-models` | Base models available for training | `catalog_trainingModels` |
 | POST | `/api/v1/jobs/{job_id}/training-runs` | Start training on a job's dataset | `trainingRuns_start` |
 | GET | `/api/v1/training-runs` | List your training runs, newest first | `trainingRuns_list` |

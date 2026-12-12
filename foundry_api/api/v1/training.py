@@ -12,12 +12,13 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import Field
+from pydantic import Field, StrictFloat, StrictInt, StrictStr, field_validator
 
 from cvf_core.blob import keys
 from cvf_core.blob.client import BlobStorageError
 from cvf_core.domain.catalog import load_catalog
 from cvf_core.domain.models import User
+from cvf_core.domain.training_contract import load_training_contract, resolve_parameters, validate_parameters
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.api.schemas import (
@@ -45,20 +46,36 @@ from foundry_api.compute.targets import (
 )
 from foundry_api.dependencies import get_current_user, get_training_service
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
-from foundry_api.services.training_service import ALLOWED_MODELS
 
 router = APIRouter(tags=["Training runs"])
 
 
 class StartTrainingRun(StrictRequest):
     model_id: str = Field(min_length=1, max_length=100)
-    epochs: int = Field(default=50, gt=0, le=10_000)
-    batch_size: int = Field(default=16, gt=0, le=1024)
-    image_size: int = Field(default=640, gt=0, le=8192)
+    # The legacy knobs. Optional: the training contract's defaults fill in whatever is left out.
+    # Range checks are done by the contract validation, not by pydantic constraints, so the error
+    # messages name the parameter. StrictInt rejects booleans.
+    epochs: StrictInt | None = None
+    batch_size: StrictInt | None = None
+    image_size: StrictInt | None = None
+    # A preset fills the parameters; ``parameters`` then overrides individual values.
+    # The contract validation checks that the preset is one of the three.
+    preset: str | None = None
+    # Strict union: booleans are never accepted as numbers (lax pydantic would turn true into 1).
+    parameters: dict[str, StrictInt | StrictFloat | StrictStr] | None = None
     # The published version to train on. Without it, the newest ready version is used.
     version_id: str | None = Field(default=None, max_length=64)
     # Where the run goes: the cloud (the default) or one of the user's machines.
     target: ComputeTarget | None = None
+
+    @field_validator("parameters")
+    @classmethod
+    def _at_most_32_parameters(
+        cls, value: dict[str, StrictInt | StrictFloat | StrictStr] | None
+    ) -> dict[str, StrictInt | StrictFloat | StrictStr] | None:
+        if value is not None and len(value) > 32:
+            raise ValueError("parameters must have at most 32 entries")
+        return value
 
 
 class TrainingRunSummary(CamelModel):
@@ -84,11 +101,38 @@ class TrainingRunDetail(TrainingRunSummary):
 class CatalogModel(CamelModel):
     id: str
     name: str
+    family: str
 
 
 async def _run_owner_check(run_id: str, user: User, request: Request) -> None:
     """A training run carries no user of its own: it belongs to whoever owns its job."""
     await ensure_run_owner(user, run_id, request)
+
+
+def _contract_values(body: StartTrainingRun) -> tuple[str | None, dict[str, Any], bool]:
+    """The family, the resolved parameters and the preset-changed flag for a start body, checked
+    against the training contract. An unknown model has no family: the service's own model check
+    answers those (a 400), so the contract step is skipped for them."""
+    model = load_catalog().training_model(body.model_id)
+    if model is None:
+        return None, {}, False
+    values: dict[str, Any] = dict(body.parameters or {})
+    for name, value in (("epochs", body.epochs), ("batchSize", body.batch_size), ("imageSize", body.image_size)):
+        if value is None:
+            continue
+        if name in values and values[name] != value:
+            raise HTTPException(
+                status_code=422,
+                detail=f"parameter '{name}': given both as a top-level field and inside parameters with a different value",
+            )
+        values[name] = value
+    contract = load_training_contract()
+    try:
+        resolved, preset_changed = resolve_parameters(contract, model.family, body.preset, values)
+        validate_parameters(contract, model.family, resolved)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return model.family, resolved, preset_changed
 
 
 async def dispatch_training(job_id: str, body: StartTrainingRun, request: Request, user: User) -> str:
@@ -98,6 +142,7 @@ async def dispatch_training(job_id: str, body: StartTrainingRun, request: Reques
         raise HTTPException(status_code=503, detail="Work dispatch is not configured.")
     from foundry_api.dispatch.service import RunLimitReached
 
+    family, parameters, preset_changed = _contract_values(body)
     # Where the run goes: the request's target, else the saved choice, else the cloud.
     saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
     saved_choice = (saved.get("computeTargets") or {}).get(JobKind.TRAINING_RUN.value)
@@ -117,7 +162,7 @@ async def dispatch_training(job_id: str, body: StartTrainingRun, request: Reques
         if placement is not None and placement.type == "machine":
             kwargs["placement"] = placement
         return await get_training_service(request).start_training(
-            job_id, body.model_id, body.epochs, body.batch_size, body.image_size, body.version_id, user.user_id,
+            job_id, body.model_id, family, parameters, body.preset, preset_changed, body.version_id, user.user_id,
             **kwargs,
         )
     except ValueError as exc:
@@ -290,7 +335,14 @@ async def download_model(
 @router.get("/api/v1/catalog/training-models", response_model=list[CatalogModel],
             operation_id="catalog_trainingModels", summary="Base models available for training")
 async def training_models(user: User = Depends(get_current_user)):
-    return [{"id": m, "name": m} for m in ALLOWED_MODELS]
+    return [{"id": m.id, "name": m.id, "family": m.family} for m in load_catalog().training_models]
+
+
+@router.get("/api/v1/catalog/training-contract", response_model=dict[str, Any],
+            operation_id="catalog_trainingContract",
+            summary="The training settings, presets, metrics, charts and result documents")
+async def training_contract(user: User = Depends(get_current_user)):
+    return load_training_contract().as_json()
 
 
 class TrackingModelOption(CamelModel):

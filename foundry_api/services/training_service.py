@@ -21,6 +21,8 @@ from typing import Any
 from cvf_core.blob import keys
 from cvf_core.domain.catalog import load_catalog
 from cvf_core.domain.state_machine import RunState
+from cvf_core.domain.training_contract import load_training_contract
+from cvf_core.domain.training_results import MAX_DOCUMENT_BYTES, METRICS_SERIES, parse_result_document
 from cvf_core.queue.messages import JobKind
 from foundry_api.activity import publish_run_end
 from foundry_api.compute.placement import Placement
@@ -39,10 +41,58 @@ if not logger.handlers:
 
 ALLOWED_MODELS = load_catalog().training_model_ids
 
+TRAINING_CONTRACT = load_training_contract()
+
 TRAINING_TERMINAL_STATUSES = {"COMPLETED", "FAILED", "CANCELLED"}
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+def _known_document_types(values: Any) -> list[str]:
+    """The contract-known document types in a worker result's ``results`` list, in order, without duplicates."""
+    if not isinstance(values, list):
+        return []
+    known = set(TRAINING_CONTRACT.document_type_ids)
+    seen: dict[str, None] = {}
+    for item in values:
+        if isinstance(item, str) and item in known:
+            seen[item] = None
+    return list(seen)[: len(known)]
+
+def _epoch_view(point: dict[str, Any]) -> dict[str, Any]:
+    """One epoch point for the API: the epoch, the legacy ``boxLoss`` (the point's own, else its
+    ``trainBoxLoss``) and the contract metric ids the point carries as numbers. ``boxLoss`` and
+    ``map5095`` are always present, ``None`` when the point has no number for them."""
+    view: dict[str, Any] = {}
+    if "epoch" in point:
+        view["epoch"] = point["epoch"]
+    box_loss = point.get("boxLoss")
+    if not _is_number(box_loss):
+        box_loss = point.get("trainBoxLoss")
+    view["boxLoss"] = box_loss if _is_number(box_loss) else None
+    map5095 = point.get("map5095")
+    view["map5095"] = map5095 if _is_number(map5095) else None
+    for metric_id in TRAINING_CONTRACT.metric_ids:
+        if metric_id in ("boxLoss", "map5095"):
+            continue  # Already handled above.
+        value = point.get(metric_id)
+        if _is_number(value):
+            view[metric_id] = value
+    return view
+
+def _run_family(run: dict[str, Any]) -> str:
+    """The run's training family: its settings, else the base model's, else the contract's first family."""
+    settings = run.get("settings")
+    family = settings.get("family") if isinstance(settings, dict) else None
+    if isinstance(family, str) and family:
+        return family
+    model = load_catalog().training_model(run.get("modelId"))
+    if model is not None:
+        return model.family
+    return TRAINING_CONTRACT.families[0].id
 
 
 
@@ -289,18 +339,68 @@ class TrainingService:
         metrics = run.get("metrics")
         if not isinstance(metrics, list):
             metrics = []
-        return {
+        result: dict[str, Any] = {
             "runId": run_id,
             "status": str(run.get("status", "UNKNOWN")).upper(),
             "modelPath": run.get("modelPath"),
             "error": run.get("error"),
             "finalMetrics": run.get("finalMetrics"),
-            "epochs": [
-                {"epoch": p.get("epoch"), "boxLoss": p.get("boxLoss"), "map5095": p.get("map5095")}
-                for p in metrics
-                if isinstance(p, dict)
-            ],
+            "family": _run_family(run),
+            "epochs": [_epoch_view(p) for p in metrics if isinstance(p, dict)],
         }
+        documents = await self._read_result_documents(run_id, run)
+        if documents:
+            series = documents.pop(METRICS_SERIES, None)
+            if series is not None:
+                epochs = series.get("epochs")
+                # Keep the row's points when the document's epochs list is empty.
+                if isinstance(epochs, list) and epochs:
+                    result["epochs"] = [_epoch_view(p) for p in epochs if isinstance(p, dict)]
+                result["bestEpoch"] = series.get("bestEpoch")
+            result["documents"] = documents
+        return result
+
+    async def _read_result_documents(self, run_id: str, run: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """The run's stored result documents that read back cleanly, keyed by document type.
+
+        Only a COMPLETED run's listed types are read, each from its own contract key in the
+        training container; anything missing, oversized or unparseable is skipped with one
+        warning line naming the run and the type (never the key or the exception).
+        """
+        if str(run.get("status", "")).upper() != "COMPLETED":
+            return {}
+        listed = run.get("resultDocuments")
+        if not isinstance(listed, list):
+            return {}
+        known = set(TRAINING_CONTRACT.document_type_ids)
+        types: dict[str, None] = {}
+        for item in listed:
+            if isinstance(item, str) and item in known:
+                types[item] = None
+        if not types:
+            return {}
+        container = self._c.settings.blob.training_container
+        parsed: dict[str, dict[str, Any]] = {}
+        for doc_type in types:
+            document = await self._read_result_document(container, run_id, doc_type)
+            if document is not None:
+                parsed[doc_type] = document
+        return parsed
+
+    async def _read_result_document(self, container: str, run_id: str, doc_type: str) -> dict[str, Any] | None:
+        """One stored result document, or None when it is missing, oversized or does not parse."""
+        document: dict[str, Any] | None = None
+        try:
+            key = keys.training_results_key(run_id, doc_type)
+            size = await asyncio.to_thread(self._blob.get_size, container, key)
+            if size is not None and size <= MAX_DOCUMENT_BYTES:
+                raw = await asyncio.to_thread(self._blob.download_bytes, container, key)
+                document = parse_result_document(TRAINING_CONTRACT, doc_type, raw)
+        except Exception:  # noqa: BLE001 - an unreadable document is skipped, never raised
+            document = None
+        if document is None:
+            logger.warning("Training run %s: the %s result document could not be read", run_id, doc_type)
+        return document
 
     @staticmethod
     def training_link_cache_key(job_id: str) -> str:
@@ -315,13 +415,15 @@ class TrainingService:
     # -- commands -----------------------------------------------------------
 
     async def start_training(
-        self, job_id: str, model_id: str, epochs: int, batch_size: int, image_size: int,
-        version_id: str | None = None, owner_user_id: int | None = None, placement: Placement | None = None,
+        self, job_id: str, model_id: str, family: str | None, parameters: dict[str, Any],
+        preset: str | None, preset_changed: bool, version_id: str | None = None,
+        owner_user_id: int | None = None, placement: Placement | None = None,
     ) -> str:
         """Record the run and queue it. It trains on a published version: the one named, or the newest ready one.
 
         The version already holds the final labels (corrections applied) and its own train/validation split; the training
-        worker only cuts the frames out of the source video.
+        worker only cuts the frames out of the source video. ``parameters`` are the contract-resolved values; ``epochs``,
+        ``batchSize`` and ``imageSize`` are kept beside them as the legacy keys older workers read.
         """
         if model_id not in ALLOWED_MODELS:
             raise ValueError(f"modelId must be one of {', '.join(ALLOWED_MODELS)}")
@@ -352,6 +454,16 @@ class TrainingService:
 
         run_id = f"train-{uuid.uuid4().hex}"
         training_container = self._c.settings.blob.training_container
+        settings: dict[str, Any] = {
+            "family": family,
+            "parameters": parameters,
+            "epochs": parameters.get("epochs"),
+            "batchSize": parameters.get("batchSize"),
+            "imageSize": parameters.get("imageSize"),
+        }
+        if preset is not None:
+            settings["preset"] = preset
+            settings["presetChanged"] = preset_changed
         await self._update_run(
             run_id,
             status="PREPARING",
@@ -359,11 +471,13 @@ class TrainingService:
             annotationJobId=job_id,
             modelId=model_id,
             versionId=version_id,
-            settings={"epochs": epochs, "batchSize": batch_size, "imageSize": image_size},
+            settings=settings,
             startedAt=_now_iso(),
         )
+        epochs_val = parameters.get("epochs", "?")
+        batch_val = parameters.get("batchSize", "?")
         await self.publish_log(run_id, f"Queued DETECT training run with base model '{model_id}' "
-                                       f"({epochs} epochs, batch {batch_size}).")
+                                       f"({epochs_val} epochs, batch {batch_val}).")
         await runs.start_run(
             job_id, JobKind.TRAINING_RUN, user_id,
             {
@@ -380,9 +494,11 @@ class TrainingService:
                 "source_video": source_video,
                 "modelId": model_id,
                 "task": "detect",
-                "epochs": epochs,
-                "batchSize": batch_size,
-                "imgsz": image_size,
+                "family": family,
+                "parameters": parameters,
+                "epochs": parameters.get("epochs"),
+                "batchSize": parameters.get("batchSize"),
+                "imgsz": parameters.get("imageSize"),
             },
             attempt_id=run_id,
             placement=placement,
@@ -478,6 +594,10 @@ class TrainingService:
     async def _on_run_completed(self, run) -> None:
         if isinstance(run.result.get("metrics"), list):
             await self._update_run(run.attempt_id, persist=False, metrics=run.result["metrics"])
+        if isinstance(run.result.get("results"), list):
+            await self._update_run(
+                run.attempt_id, persist=False, resultDocuments=_known_document_types(run.result["results"])
+            )
         metrics = run.result.get("metrics_final")
         await self._finalize_completed(run.attempt_id, run.job_id, run.result.get("modelPath"), metrics)
 

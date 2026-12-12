@@ -455,8 +455,8 @@ def training_run_to_entity(run_id: str, run: dict[str, Any]) -> dict[str, Any]:
     """Serialize a training-run record (the dict shape ``runs.json`` used).
 
     The run record is an open dict (status, percent, modelPath, error,
-    metrics, ...); the structured bits (metrics, finalMetrics) are JSON-encoded
-    and the rest are scalar columns.
+    metrics, ...); the structured bits (metrics, finalMetrics,
+    resultDocuments) are JSON-encoded and the rest are scalar columns.
     """
     return {
         "PartitionKey": "runs",
@@ -473,6 +473,7 @@ def training_run_to_entity(run_id: str, run: dict[str, Any]) -> dict[str, Any]:
         "finishedAt": run.get("finishedAt"),
         "metricsJson": _encode(run.get("metrics")),
         "finalMetricsJson": _encode(run.get("finalMetrics")),
+        "resultDocumentsJson": _encode(run.get("resultDocuments")),
     }
 
 
@@ -496,6 +497,9 @@ def training_run_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
     final_metrics = _decode(entity.get("finalMetricsJson"), None)
     if final_metrics is not None:
         run["finalMetrics"] = final_metrics
+    result_documents = _decode(entity.get("resultDocumentsJson"), None)
+    if result_documents is not None:
+        run["resultDocuments"] = result_documents
     return run
 
 

@@ -392,6 +392,10 @@
       },
       "CatalogModel": {
         "properties": {
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -403,7 +407,8 @@
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "family"
         ],
         "title": "CatalogModel",
         "type": "object"
@@ -2869,31 +2874,78 @@
         "additionalProperties": false,
         "properties": {
           "batchSize": {
-            "default": 16,
-            "exclusiveMinimum": 0.0,
-            "maximum": 1024.0,
-            "title": "Batchsize",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batchsize"
           },
           "epochs": {
-            "default": 50,
-            "exclusiveMinimum": 0.0,
-            "maximum": 10000.0,
-            "title": "Epochs",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Epochs"
           },
           "imageSize": {
-            "default": 640,
-            "exclusiveMinimum": 0.0,
-            "maximum": 8192.0,
-            "title": "Imagesize",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imagesize"
           },
           "modelId": {
             "maxLength": 100,
             "minLength": 1,
             "title": "Modelid",
             "type": "string"
+          },
+          "parameters": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameters"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
           },
           "target": {
             "anyOf": [
@@ -3233,6 +3285,22 @@
               }
             ],
             "title": "Imagesize"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fast",
+                  "balanced",
+                  "best"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
           }
         },
         "title": "TrainingDefaults",
@@ -3998,6 +4066,29 @@
           }
         },
         "summary": "Models available for tracking",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/catalog/training-contract": {
+      "get": {
+        "operationId": "catalog_trainingContract",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Catalog Trainingcontract",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The training settings, presets, metrics, charts and result documents",
         "tags": [
           "Training runs"
         ]

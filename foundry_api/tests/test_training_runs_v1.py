@@ -34,8 +34,8 @@ def env(fake_container, monkeypatch):
     stopped = []
     runs = {"run-1": dict(RUN)}
 
-    async def start(self, job_id, model_id, epochs, batch_size, image_size, version_id=None, owner_user_id=None):
-        started.append((job_id, model_id, epochs))
+    async def start(self, job_id, model_id, family, parameters, preset, preset_changed, version_id=None, owner_user_id=None):
+        started.append((job_id, model_id, parameters.get("epochs")))
         return "run-1"
 
     async def list_runs(self, job_ids=None):
@@ -59,7 +59,7 @@ def env(fake_container, monkeypatch):
         yield client, fake_container, started, stopped, runs
 
 
-BODY = {"modelId": "yolo11n.pt", "epochs": 5}
+BODY = {"modelId": "yolov8n", "epochs": 5}
 
 
 def test_start_returns_202_and_a_location(env):
@@ -68,7 +68,7 @@ def test_start_returns_202_and_a_location(env):
     assert res.status_code == 202
     assert res.headers["location"] == "/api/v1/training-runs/run-1"
     assert res.json()["runId"] == "run-1" and res.json()["status"] == "TRAINING"
-    assert started == [(JOB, "yolo11n.pt", 5)]
+    assert started == [(JOB, "yolov8n", 5)]
 
 
 def test_a_retry_with_the_same_key_starts_one_run(env):
