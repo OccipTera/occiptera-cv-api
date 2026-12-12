@@ -315,13 +315,15 @@ class TrainingService:
     # -- commands -----------------------------------------------------------
 
     async def start_training(
-        self, job_id: str, model_id: str, epochs: int, batch_size: int, image_size: int,
-        version_id: str | None = None, owner_user_id: int | None = None, placement: Placement | None = None,
+        self, job_id: str, model_id: str, family: str | None, parameters: dict[str, Any],
+        preset: str | None, preset_changed: bool, version_id: str | None = None,
+        owner_user_id: int | None = None, placement: Placement | None = None,
     ) -> str:
         """Record the run and queue it. It trains on a published version: the one named, or the newest ready one.
 
         The version already holds the final labels (corrections applied) and its own train/validation split; the training
-        worker only cuts the frames out of the source video.
+        worker only cuts the frames out of the source video. ``parameters`` are the contract-resolved values; ``epochs``,
+        ``batchSize`` and ``imageSize`` are kept beside them as the legacy keys older workers read.
         """
         if model_id not in ALLOWED_MODELS:
             raise ValueError(f"modelId must be one of {', '.join(ALLOWED_MODELS)}")
@@ -352,6 +354,16 @@ class TrainingService:
 
         run_id = f"train-{uuid.uuid4().hex}"
         training_container = self._c.settings.blob.training_container
+        settings: dict[str, Any] = {
+            "family": family,
+            "parameters": parameters,
+            "epochs": parameters["epochs"],
+            "batchSize": parameters["batchSize"],
+            "imageSize": parameters["imageSize"],
+        }
+        if preset is not None:
+            settings["preset"] = preset
+            settings["presetChanged"] = preset_changed
         await self._update_run(
             run_id,
             status="PREPARING",
@@ -359,11 +371,11 @@ class TrainingService:
             annotationJobId=job_id,
             modelId=model_id,
             versionId=version_id,
-            settings={"epochs": epochs, "batchSize": batch_size, "imageSize": image_size},
+            settings=settings,
             startedAt=_now_iso(),
         )
         await self.publish_log(run_id, f"Queued DETECT training run with base model '{model_id}' "
-                                       f"({epochs} epochs, batch {batch_size}).")
+                                       f"({parameters['epochs']} epochs, batch {parameters['batchSize']}).")
         await runs.start_run(
             job_id, JobKind.TRAINING_RUN, user_id,
             {
@@ -380,9 +392,11 @@ class TrainingService:
                 "source_video": source_video,
                 "modelId": model_id,
                 "task": "detect",
-                "epochs": epochs,
-                "batchSize": batch_size,
-                "imgsz": image_size,
+                "family": family,
+                "parameters": parameters,
+                "epochs": parameters["epochs"],
+                "batchSize": parameters["batchSize"],
+                "imgsz": parameters["imageSize"],
             },
             attempt_id=run_id,
             placement=placement,

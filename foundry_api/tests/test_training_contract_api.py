@@ -1,0 +1,161 @@
+"""The training contract route and the preset/parameters fields on both start routes.
+
+Covers ``GET /api/v1/catalog/training-contract``, the ``family`` field on the training-models
+listing, the contract-checked start bodies on both start routes (the job-addressed one and the
+dataset-addressed one), the queued request document and stored settings for a preset and for the
+legacy fields, and the ``preset`` training default in the user preferences.
+"""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from cvf_core.domain.catalog import load_catalog
+from cvf_core.domain.training_contract import load_training_contract
+from foundry_api.tests.test_published_api import _ready
+from foundry_api.tests.test_training_routes import _seed, _wait_queued, env  # noqa: F401  (env is a fixture)
+from foundry_api.tests.test_versions_api import env as versions_env  # noqa: F401  (env is a fixture)
+
+MODEL = "yolov8n"
+
+
+# ---------------------------------------------------------------------------------------------
+# a. The contract route and the family on the model listing
+# ---------------------------------------------------------------------------------------------
+
+def test_the_contract_route_serves_the_whole_contract(versions_env):
+    client, _ = versions_env
+    res = client.get("/api/v1/catalog/training-contract")
+    assert res.status_code == 200, res.text
+    body = res.json()
+    for key in ("families", "parameters", "presets", "metrics", "charts", "tiles", "documents"):
+        assert key in body, key
+
+
+def test_the_training_models_listing_carries_the_family(versions_env):
+    client, _ = versions_env
+    items = client.get("/api/v1/catalog/training-models").json()
+    assert items, "the catalog lists no training models"
+    for item in items:
+        assert item["family"] == load_catalog().training_model(item["id"]).family
+
+
+# ---------------------------------------------------------------------------------------------
+# b. The contract refuses an out-of-range value on both start routes
+# ---------------------------------------------------------------------------------------------
+
+# Each of these is out of range per training_contract.yaml (epochs 1..1000, batchSize 1..256,
+# imageSize 32..2048 step 32, learningRate 0.0001..0.1, patience 0..300, augmentation a choice,
+# an unknown id is unknown, a preset is one of the three, and a parameter given twice differently).
+BAD_BODIES = [
+    pytest.param({"epochs": 0}, id="epochs-0"),
+    pytest.param({"epochs": 1001}, id="epochs-1001"),
+    pytest.param({"batchSize": 257}, id="batchSize-257"),
+    pytest.param({"imageSize": 2049}, id="imageSize-2049"),
+    pytest.param({"imageSize": 650}, id="imageSize-650-off-step"),
+    pytest.param({"parameters": {"learningRate": 0.2}}, id="learningRate-0.2"),
+    pytest.param({"parameters": {"patience": 301}}, id="patience-301"),
+    pytest.param({"parameters": {"augmentation": "extreme"}}, id="augmentation-extreme"),
+    pytest.param({"parameters": {"nope": 1}}, id="unknown-parameter"),
+    pytest.param({"preset": "turbo"}, id="preset-turbo"),
+    pytest.param({"epochs": 20, "parameters": {"epochs": 30}}, id="epochs-given-twice"),
+]
+
+
+@pytest.mark.parametrize("extra", BAD_BODIES)
+def test_the_job_start_route_refuses_an_out_of_range_value(env, tmp_path, extra):
+    client, _container, _runs = _seed(env, tmp_path)
+    res = client.post("/training/start", json={"jobId": "job-1", "modelId": MODEL, **extra})
+    assert res.status_code == 422, res.text
+
+
+@pytest.mark.parametrize("extra", BAD_BODIES)
+def test_the_dataset_start_route_refuses_an_out_of_range_value(versions_env, extra):
+    client, _ = versions_env
+    version = _ready(client)
+    res = client.post(
+        f"/api/v1/datasets/{version['datasetId']}/versions/{version['versionId']}/training-runs",
+        json={"modelId": MODEL, **extra},
+    )
+    assert res.status_code == 422, res.text
+
+
+# ---------------------------------------------------------------------------------------------
+# c. A preset fills the parameters; an override marks the preset changed
+# ---------------------------------------------------------------------------------------------
+
+def test_a_preset_queues_the_preset_values(env, tmp_path):
+    client, container, runs = _seed(env, tmp_path)
+    res = client.post("/training/start", json={"jobId": "job-1", "modelId": MODEL, "preset": "fast"})
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    request = asyncio.run(runs.read_request(_wait_queued(runs, run_id)))
+
+    assert request["family"] == load_catalog().training_model(MODEL).family
+    fast = load_training_contract().preset("fast")
+    assert request["parameters"] == dict(fast.values)
+    # The legacy keys are the copies of the resolved parameters.
+    assert request["epochs"] == fast.values["epochs"]
+    assert request["batchSize"] == fast.values["batchSize"]
+    assert request["imgsz"] == fast.values["imageSize"]
+
+    settings = container.services["training"]._runs[run_id]["settings"]
+    assert settings["preset"] == "fast"
+    assert settings["presetChanged"] is False
+
+
+def test_an_override_of_a_preset_marks_it_changed(env, tmp_path):
+    client, container, runs = _seed(env, tmp_path)
+    res = client.post(
+        "/training/start", json={"jobId": "job-1", "modelId": MODEL, "preset": "fast", "parameters": {"epochs": 25}}
+    )
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    request = asyncio.run(runs.read_request(_wait_queued(runs, run_id)))
+
+    assert request["parameters"]["epochs"] == 25
+    assert request["epochs"] == 25
+    settings = container.services["training"]._runs[run_id]["settings"]
+    assert settings["preset"] == "fast"
+    assert settings["presetChanged"] is True
+
+
+# ---------------------------------------------------------------------------------------------
+# d. The legacy fields alone queue today's keys and the contract defaults, with no preset
+# ---------------------------------------------------------------------------------------------
+
+def test_the_legacy_fields_queue_the_defaults_and_no_preset(env, tmp_path):
+    client, container, runs = _seed(env, tmp_path)
+    res = client.post("/training/start", json={"jobId": "job-1", "modelId": MODEL, "epochs": 7})
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    request = asyncio.run(runs.read_request(_wait_queued(runs, run_id)))
+
+    contract = load_training_contract()
+    # Only the non-advanced parameters the contract defaults; no advanced value sneaks in.
+    assert set(request["parameters"]) == {"epochs", "batchSize", "imageSize"}
+    assert request["parameters"]["epochs"] == 7
+    assert request["parameters"]["batchSize"] == contract.parameter("batchSize").default
+    assert request["parameters"]["imageSize"] == contract.parameter("imageSize").default
+    assert request["epochs"] == 7
+    assert request["batchSize"] == contract.parameter("batchSize").default
+    assert request["imgsz"] == contract.parameter("imageSize").default
+
+    settings = container.services["training"]._runs[run_id]["settings"]
+    assert "preset" not in settings
+    assert "presetChanged" not in settings
+
+
+# ---------------------------------------------------------------------------------------------
+# e. The preset training default in the user preferences
+# ---------------------------------------------------------------------------------------------
+
+def test_the_preferences_accept_a_preset_default(versions_env):
+    client, _ = versions_env
+    patched = client.patch("/api/v1/me/preferences", json={"trainingDefaults": {"preset": "best"}})
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["trainingDefaults"]["preset"] == "best"
+    assert client.get("/api/v1/me/preferences").json()["trainingDefaults"]["preset"] == "best"
+    assert client.patch("/api/v1/me/preferences", json={"trainingDefaults": {"preset": "turbo"}}).status_code == 422

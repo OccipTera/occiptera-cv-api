@@ -8,7 +8,7 @@ a user are ever returned.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import Field, field_validator
@@ -55,6 +55,7 @@ class TrainingDefaults(StrictRequest):
     epochs: int | None = Field(default=None, ge=1, le=1000)
     batch_size: int | None = Field(default=None, ge=1, le=256)
     image_size: int | None = Field(default=None, ge=32, le=2048)
+    preset: Literal["fast", "balanced", "best"] | None = None
 
 
 class Preferences(StrictRequest):
