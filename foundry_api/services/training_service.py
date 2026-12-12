@@ -64,24 +64,17 @@ def _known_document_types(values: Any) -> list[str]:
 
 def _epoch_view(point: dict[str, Any]) -> dict[str, Any]:
     """One epoch point for the API: the epoch, the legacy ``boxLoss`` (the point's own, else its
-    ``trainBoxLoss``) and the contract metric ids the point carries as numbers.
-    
-    Finding 5: always include ``boxLoss`` and ``map5095`` keys, with ``None`` when the point lacks
-    a number for them (as before the change); ``boxLoss`` still falls back to ``trainBoxLoss`` when
-    the point has no own number. The other contract metric ids stay "only when present as numbers".
-    """
+    ``trainBoxLoss``) and the contract metric ids the point carries as numbers. ``boxLoss`` and
+    ``map5095`` are always present, ``None`` when the point has no number for them."""
     view: dict[str, Any] = {}
     if "epoch" in point:
         view["epoch"] = point["epoch"]
-    # Finding 5: always include boxLoss (with fallback to trainBoxLoss).
     box_loss = point.get("boxLoss")
     if not _is_number(box_loss):
         box_loss = point.get("trainBoxLoss")
     view["boxLoss"] = box_loss if _is_number(box_loss) else None
-    # Finding 5: always include map5095.
     map5095 = point.get("map5095")
     view["map5095"] = map5095 if _is_number(map5095) else None
-    # Other contract metric ids: only when present as numbers.
     for metric_id in TRAINING_CONTRACT.metric_ids:
         if metric_id in ("boxLoss", "map5095"):
             continue  # Already handled above.
@@ -360,7 +353,7 @@ class TrainingService:
             series = documents.pop(METRICS_SERIES, None)
             if series is not None:
                 epochs = series.get("epochs")
-                # Keep the row's points when the document's epochs list is empty (finding 3).
+                # Keep the row's points when the document's epochs list is empty.
                 if isinstance(epochs, list) and epochs:
                     result["epochs"] = [_epoch_view(p) for p in epochs if isinstance(p, dict)]
                 result["bestEpoch"] = series.get("bestEpoch")
@@ -461,7 +454,6 @@ class TrainingService:
 
         run_id = f"train-{uuid.uuid4().hex}"
         training_container = self._c.settings.blob.training_container
-        # Finding 4: use .get() for the legacy keys so absent parameters do not raise KeyError.
         settings: dict[str, Any] = {
             "family": family,
             "parameters": parameters,

@@ -2876,7 +2876,6 @@
           "batchSize": {
             "anyOf": [
               {
-                "exclusiveMinimum": 0.0,
                 "type": "integer"
               },
               {
@@ -2888,7 +2887,6 @@
           "epochs": {
             "anyOf": [
               {
-                "exclusiveMinimum": 0.0,
                 "type": "integer"
               },
               {
@@ -2900,7 +2898,6 @@
           "imageSize": {
             "anyOf": [
               {
-                "exclusiveMinimum": 0.0,
                 "type": "integer"
               },
               {
@@ -2921,10 +2918,10 @@
                 "additionalProperties": {
                   "anyOf": [
                     {
-                      "type": "number"
+                      "type": "integer"
                     },
                     {
-                      "type": "integer"
+                      "type": "number"
                     },
                     {
                       "type": "string"
@@ -2942,11 +2939,6 @@
           "preset": {
             "anyOf": [
               {
-                "enum": [
-                  "fast",
-                  "balanced",
-                  "best"
-                ],
                 "type": "string"
               },
               {

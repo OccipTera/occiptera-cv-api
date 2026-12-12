@@ -191,7 +191,7 @@ def test_run_with_missing_document_falls_back_to_row_points(service, container):
 
 
 def test_empty_epochs_list_in_document_keeps_row_points(service, container):
-    """Finding 3: when a parsed metrics-series document has an EMPTY epochs list, keep the row's points
+    """When a parsed metrics-series document has an EMPTY epochs list, keep the row's points
     (do not replace with []), still set bestEpoch from the document."""
     _seed_run(
         service,

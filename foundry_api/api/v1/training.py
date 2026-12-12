@@ -54,7 +54,7 @@ class StartTrainingRun(StrictRequest):
     model_id: str = Field(min_length=1, max_length=100)
     # The legacy knobs. Optional: the training contract's defaults fill in whatever is left out.
     # Range checks are done by the contract validation, not by pydantic constraints, so the error
-    # messages name the parameter (finding 1). StrictInt rejects booleans (finding 2).
+    # messages name the parameter. StrictInt rejects booleans.
     epochs: StrictInt | None = None
     batch_size: StrictInt | None = None
     image_size: StrictInt | None = None
