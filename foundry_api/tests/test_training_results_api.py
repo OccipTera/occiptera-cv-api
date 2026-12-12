@@ -21,7 +21,6 @@ from cvf_core.domain.training_results import (
     epoch_point,
     metrics_series_document,
 )
-from foundry_api.services.training_service import TrainingService
 from foundry_api.storage import entities
 
 
@@ -219,9 +218,9 @@ def test_empty_epochs_list_in_document_keeps_row_points(service, container):
 def test_on_run_completed_stores_only_contract_document_types(service, container):
     """_on_run_completed with a run object whose result has results ["metrics-series","bogus",5]
     stores ["metrics-series"], and the value survives training_run_to_entity -> training_run_from_entity."""
-    from foundry_api.dispatch.runs import RunRecord, utcnow
     from cvf_core.domain.state_machine import RunState
     from cvf_core.queue.messages import JobKind
+    from foundry_api.dispatch.runs import RunRecord, utcnow
 
     run = RunRecord(
         job_id="job-1",
@@ -248,10 +247,11 @@ def test_on_run_completed_stores_only_contract_document_types(service, container
 
 def test_another_users_run_with_include_metrics_is_404(fake_container):
     """HTTP level: GET /api/v1/training-runs/{id}?include=metrics for another user's run is still 404."""
-    from foundry_api.auth.service import USER_ID_BASE
-    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
-    from foundry_api.main import app
     from fastapi.testclient import TestClient
+
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
+    from foundry_api.auth.service import USER_ID_BASE
+    from foundry_api.main import app
 
     # Seed a job owned by another user.
     job = TrackingJob(
