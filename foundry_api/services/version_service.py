@@ -121,28 +121,37 @@ class VersionService:
         if version_id in self._class_names:
             self._class_names.move_to_end(version_id)
             return self._class_names[version_id]
-        names = await asyncio.to_thread(self._read_class_names, job_id, version_id)
+        names, cacheable = await asyncio.to_thread(self._read_class_names, job_id, version_id)
+        if not cacheable:
+            return names
         self._class_names[version_id] = names
         while len(self._class_names) > _CLASS_NAMES_CACHE:
             self._class_names.popitem(last=False)
         return names
 
-    def _read_class_names(self, job_id: str, version_id: str) -> dict[str, str] | None:
+    def _read_class_names(self, job_id: str, version_id: str) -> tuple[dict[str, str] | None, bool]:
+        """The names and whether the answer may be cached: a missing or malformed manifest is final, a failed read is not."""
         try:
             raw = self._blob.download_bytes(self._version_container, keys.version_key(job_id, version_id, "manifest.json"))
+        except FileNotFoundError:
+            return None, True
+        except Exception as exc:  # noqa: BLE001  a transient storage error must not be remembered
+            logger.warning("Could not read a version manifest (%s); class names are unknown for now.", type(exc).__name__)
+            return None, False
+        try:
             manifest = json.loads(raw)
-        except Exception:  # noqa: BLE001  a missing, unreadable or non-JSON manifest only means the names are unknown
-            return None
+        except ValueError:
+            return None, True
         classes = manifest.get("classes") if isinstance(manifest, dict) else None
         if not isinstance(classes, dict):
-            return None
+            return None, True
         names: dict[str, str] = {}
         for key, value in classes.items():
-            if isinstance(key, str) and key.isdigit() and isinstance(value, str):
+            if isinstance(key, str) and key.isascii() and key.isdigit() and isinstance(value, str):
                 names[key] = value[:100]
                 if len(names) >= 1000:
                     break
-        return names or None
+        return (names or None), True
 
     def _view(self, version: dict[str, Any]) -> dict[str, Any]:
         """A version as people see it: a queued or publishing row with no build in this process was interrupted."""

@@ -74,25 +74,53 @@ def test_a_missing_or_malformed_manifest_means_unknown_names(env):
         assert "unnamed_class" not in [w["code"] for w in body["readiness"]]
 
 
-def test_names_are_read_once_per_version(env):
-    client, container = env
-    version = _ready(client)
-    blob = container.blob_client
+def _count_reads(blob, fail_first: int = 0):
     calls: list[str] = []
     original = blob.download_bytes
 
     def counting(container_name, key):
-        calls.append(key)
+        if key.endswith("manifest.json"):
+            calls.append(key)
+            if len(calls) <= fail_first:
+                raise OSError("storage unavailable")
         return original(container_name, key)
 
     blob.download_bytes = counting
+    return calls
+
+
+def test_names_are_read_once_per_version(env):
+    client, container = env
+    version = _ready(client)
+    container.services["versions"]._class_names.clear()
+    blob = container.blob_client
+    calls = _count_reads(blob)
     try:
-        for _ in range(3):
+        client.get(f"/api/v1/jobs/{JOB}/versions/{version['versionId']}")
+        assert len(calls) == 1
+        for _ in range(2):
             client.get(f"/api/v1/jobs/{JOB}/versions/{version['versionId']}")
             client.get(f"/api/v1/datasets/{version['datasetId']}/versions")
+        assert len(calls) == 1
     finally:
         del blob.download_bytes
-    assert len([k for k in calls if k.endswith("manifest.json")]) <= 1
+
+
+def test_a_failed_manifest_read_is_not_remembered(env):
+    client, container = env
+    version = _ready(client)
+    container.services["versions"]._class_names.clear()
+    blob = container.blob_client
+    calls = _count_reads(blob, fail_first=1)
+    try:
+        url = f"/api/v1/jobs/{JOB}/versions/{version['versionId']}"
+        assert client.get(url).json()["classNames"] is None
+        assert client.get(url).json()["classNames"] == {"0": "car"}
+        assert len(calls) == 2
+        client.get(url)
+        assert len(calls) == 2
+    finally:
+        del blob.download_bytes
 
 
 def test_another_users_dataset_is_a_404(env):

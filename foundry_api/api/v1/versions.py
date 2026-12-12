@@ -17,8 +17,8 @@ from cvf_core.settings.tunables import get_tunables
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user, get_version_service
-from foundry_api.readiness import with_readiness
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
+from foundry_api.readiness import with_readiness
 from foundry_api.services.version_service import BadPublishTarget, PublishBlocked, VersionInUse
 
 router = APIRouter(prefix="/api/v1/jobs/{job_id}", tags=["Dataset versions"], dependencies=[Depends(require_job_access)])
