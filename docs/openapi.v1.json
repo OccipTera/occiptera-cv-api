@@ -763,6 +763,20 @@
             "title": "Classcounts",
             "type": "object"
           },
+          "classNames": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classnames"
+          },
           "createdAt": {
             "title": "Createdat",
             "type": "string"
@@ -815,6 +829,20 @@
           "number": {
             "title": "Number",
             "type": "integer"
+          },
+          "readiness": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReadinessWarningView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readiness"
           },
           "sizeBytes": {
             "anyOf": [
@@ -2546,6 +2574,46 @@
           "total"
         ],
         "title": "QualityIssuePage",
+        "type": "object"
+      },
+      "ReadinessWarningView": {
+        "properties": {
+          "classIds": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Classids",
+            "type": "array"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "nextStep": {
+            "title": "Nextstep",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warn"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "reason",
+          "nextStep"
+        ],
+        "title": "ReadinessWarningView",
         "type": "object"
       },
       "ReanchorIn": {

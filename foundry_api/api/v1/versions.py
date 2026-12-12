@@ -7,7 +7,7 @@ records the version as ``publishing`` and builds it in the background (``202``);
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pydantic import Field, StringConstraints
@@ -17,6 +17,7 @@ from cvf_core.settings.tunables import get_tunables
 from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.dependencies import get_current_user, get_version_service
+from foundry_api.readiness import with_readiness
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from foundry_api.services.version_service import BadPublishTarget, PublishBlocked, VersionInUse
 
@@ -54,6 +55,14 @@ class PublishCheck(CamelModel):
     blockers: list[BlockerView]
 
 
+class ReadinessWarningView(CamelModel):
+    code: str
+    severity: Literal["info", "warn"]
+    reason: str
+    next_step: str
+    class_ids: list[str] = []
+
+
 class DatasetVersion(CamelModel):
     version_id: str
     job_id: str
@@ -72,6 +81,10 @@ class DatasetVersion(CamelModel):
     split: dict[str, Any] = Field(default_factory=dict)
     # The total size of the version's files; null until it is measured.
     size_bytes: int | None = None
+    # Only on a ready version read through the version routes: the class names from its manifest (null when unknown) and the
+    # advisory readiness warnings (empty when nothing fires). Both are null on a version that is not ready.
+    class_names: dict[str, str] | None = None
+    readiness: list[ReadinessWarningView] | None = None
 
 
 class VersionList(CamelModel):
@@ -146,8 +159,9 @@ async def publish_version(
             summary="List a job's versions, newest first")
 async def list_versions(job_id: str, request: Request, user: User = Depends(get_current_user)):
     service = get_version_service(request)
+    versions = await with_readiness(service, [_view(v) for v in await service.list(job_id)])
     return {
-        "items": [await _named(request, _view(v)) for v in await service.list(job_id)],
+        "items": [await _named(request, v) for v in versions],
         "draftChangedSince": await service.draft_changed_since(job_id),
     }
 
@@ -157,7 +171,7 @@ async def get_version(job_id: str, version_id: str, request: Request, user: User
     version = await get_version_service(request).get(job_id, version_id)
     if version is None:
         raise HTTPException(status_code=404, detail="Version not found.")
-    return await _named(request, _view(version))
+    return await _named(request, (await with_readiness(get_version_service(request), [_view(version)]))[0])
 
 
 @router.delete("/versions/{version_id}", status_code=204, operation_id="versions_delete", summary="Delete a version",
