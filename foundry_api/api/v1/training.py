@@ -8,11 +8,11 @@ camelCase bodies and a ``302`` to a short-lived link for the weights.
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import Field, field_validator
+from pydantic import Field, StrictFloat, StrictInt, StrictStr, field_validator
 
 from cvf_core.blob import keys
 from cvf_core.blob.client import BlobStorageError
@@ -53,12 +53,16 @@ router = APIRouter(tags=["Training runs"])
 class StartTrainingRun(StrictRequest):
     model_id: str = Field(min_length=1, max_length=100)
     # The legacy knobs. Optional: the training contract's defaults fill in whatever is left out.
-    epochs: int | None = Field(default=None, gt=0)
-    batch_size: int | None = Field(default=None, gt=0)
-    image_size: int | None = Field(default=None, gt=0)
+    # Range checks are done by the contract validation, not by pydantic constraints, so the error
+    # messages name the parameter (finding 1). StrictInt rejects booleans (finding 2).
+    epochs: StrictInt | None = None
+    batch_size: StrictInt | None = None
+    image_size: StrictInt | None = None
     # A preset fills the parameters; ``parameters`` then overrides individual values.
-    preset: Literal["fast", "balanced", "best"] | None = None
-    parameters: dict[str, float | int | str] | None = None
+    # The contract validation checks that the preset is one of the three.
+    preset: str | None = None
+    # Strict union: booleans are never accepted as numbers (lax pydantic would turn true into 1).
+    parameters: dict[str, StrictInt | StrictFloat | StrictStr] | None = None
     # The published version to train on. Without it, the newest ready version is used.
     version_id: str | None = Field(default=None, max_length=64)
     # Where the run goes: the cloud (the default) or one of the user's machines.
@@ -67,8 +71,8 @@ class StartTrainingRun(StrictRequest):
     @field_validator("parameters")
     @classmethod
     def _at_most_32_parameters(
-        cls, value: dict[str, float | int | str] | None
-    ) -> dict[str, float | int | str] | None:
+        cls, value: dict[str, StrictInt | StrictFloat | StrictStr] | None
+    ) -> dict[str, StrictInt | StrictFloat | StrictStr] | None:
         if value is not None and len(value) > 32:
             raise ValueError("parameters must have at most 32 entries")
         return value

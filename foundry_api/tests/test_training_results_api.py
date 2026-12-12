@@ -190,6 +190,32 @@ def test_run_with_missing_document_falls_back_to_row_points(service, container):
     assert "documents" not in result
 
 
+def test_empty_epochs_list_in_document_keeps_row_points(service, container):
+    """Finding 3: when a parsed metrics-series document has an EMPTY epochs list, keep the row's points
+    (do not replace with []), still set bestEpoch from the document."""
+    _seed_run(
+        service,
+        "train-empty-epochs",
+        annotationJobId="job-1",
+        modelId="yolov8n",
+        settings={"family": "ultralytics.detect"},
+        metrics=[{"epoch": 1, "trainBoxLoss": 0.9, "map5095": 0.3}],
+        resultDocuments=["metrics-series"],
+    )
+    # Store a metrics-series document with an empty epochs list and bestEpoch=None.
+    # (bestEpoch must be None or match an epoch in the list; with an empty list, it must be None.)
+    series = {"type": "metrics-series", "version": 1, "epochs": [], "final": {}, "bestEpoch": None}
+    _store_document(container, "train-empty-epochs", "metrics-series", series)
+
+    result = asyncio.run(service.get_run_metrics("train-empty-epochs"))
+    assert result is not None
+    # The row's points are kept (not replaced with []).
+    assert len(result["epochs"]) == 1
+    assert result["epochs"][0]["epoch"] == 1
+    # bestEpoch is set from the document (None in this case).
+    assert result["bestEpoch"] is None
+
+
 def test_on_run_completed_stores_only_contract_document_types(service, container):
     """_on_run_completed with a run object whose result has results ["metrics-series","bogus",5]
     stores ["metrics-series"], and the value survives training_run_to_entity -> training_run_from_entity."""

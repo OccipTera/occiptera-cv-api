@@ -49,30 +49,33 @@ def test_the_training_models_listing_carries_the_family(versions_env):
 # Each of these is out of range per training_contract.yaml (epochs 1..1000, batchSize 1..256,
 # imageSize 32..2048 step 32, learningRate 0.0001..0.1, patience 0..300, augmentation a choice,
 # an unknown id is unknown, a preset is one of the three, and a parameter given twice differently).
+# Each pair is (body, expected_id_in_detail).
 BAD_BODIES = [
-    pytest.param({"epochs": 0}, id="epochs-0"),
-    pytest.param({"epochs": 1001}, id="epochs-1001"),
-    pytest.param({"batchSize": 257}, id="batchSize-257"),
-    pytest.param({"imageSize": 2049}, id="imageSize-2049"),
-    pytest.param({"imageSize": 650}, id="imageSize-650-off-step"),
-    pytest.param({"parameters": {"learningRate": 0.2}}, id="learningRate-0.2"),
-    pytest.param({"parameters": {"patience": 301}}, id="patience-301"),
-    pytest.param({"parameters": {"augmentation": "extreme"}}, id="augmentation-extreme"),
-    pytest.param({"parameters": {"nope": 1}}, id="unknown-parameter"),
-    pytest.param({"preset": "turbo"}, id="preset-turbo"),
-    pytest.param({"epochs": 20, "parameters": {"epochs": 30}}, id="epochs-given-twice"),
+    pytest.param({"epochs": 0}, "epochs", id="epochs-0"),
+    pytest.param({"epochs": 1001}, "epochs", id="epochs-1001"),
+    pytest.param({"batchSize": 257}, "batchSize", id="batchSize-257"),
+    pytest.param({"imageSize": 2049}, "imageSize", id="imageSize-2049"),
+    pytest.param({"imageSize": 650}, "imageSize", id="imageSize-650-off-step"),
+    pytest.param({"parameters": {"learningRate": 0.2}}, "learningRate", id="learningRate-0.2"),
+    pytest.param({"parameters": {"patience": 301}}, "patience", id="patience-301"),
+    pytest.param({"parameters": {"augmentation": "extreme"}}, "augmentation", id="augmentation-extreme"),
+    pytest.param({"parameters": {"nope": 1}}, "nope", id="unknown-parameter"),
+    pytest.param({"preset": "turbo"}, "preset", id="preset-turbo"),
+    pytest.param({"epochs": 20, "parameters": {"epochs": 30}}, "epochs", id="epochs-given-twice"),
 ]
 
 
-@pytest.mark.parametrize("extra", BAD_BODIES)
-def test_the_job_start_route_refuses_an_out_of_range_value(env, tmp_path, extra):
+@pytest.mark.parametrize("extra,expected_id", BAD_BODIES)
+def test_the_job_start_route_refuses_an_out_of_range_value(env, tmp_path, extra, expected_id):
     client, _container, _runs = _seed(env, tmp_path)
     res = client.post("/training/start", json={"jobId": "job-1", "modelId": MODEL, **extra})
     assert res.status_code == 422, res.text
+    detail = str(res.json()["detail"])
+    assert expected_id in detail, f"expected '{expected_id}' in detail: {detail}"
 
 
-@pytest.mark.parametrize("extra", BAD_BODIES)
-def test_the_dataset_start_route_refuses_an_out_of_range_value(versions_env, extra):
+@pytest.mark.parametrize("extra,expected_id", BAD_BODIES)
+def test_the_dataset_start_route_refuses_an_out_of_range_value(versions_env, extra, expected_id):
     client, _ = versions_env
     version = _ready(client)
     res = client.post(
@@ -80,6 +83,8 @@ def test_the_dataset_start_route_refuses_an_out_of_range_value(versions_env, ext
         json={"modelId": MODEL, **extra},
     )
     assert res.status_code == 422, res.text
+    detail = str(res.json()["detail"])
+    assert expected_id in detail, f"expected '{expected_id}' in detail: {detail}"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -149,7 +154,43 @@ def test_the_legacy_fields_queue_the_defaults_and_no_preset(env, tmp_path):
 
 
 # ---------------------------------------------------------------------------------------------
-# e. The preset training default in the user preferences
+# e. Booleans are never accepted as parameter values (strict union)
+# ---------------------------------------------------------------------------------------------
+
+def test_the_job_start_route_refuses_a_boolean_parameter(env, tmp_path):
+    client, _container, _runs = _seed(env, tmp_path)
+    res = client.post("/training/start", json={"jobId": "job-1", "modelId": MODEL, "parameters": {"epochs": True}})
+    assert res.status_code == 422, res.text
+
+
+def test_the_dataset_start_route_refuses_a_boolean_parameter(versions_env):
+    client, _ = versions_env
+    version = _ready(client)
+    res = client.post(
+        f"/api/v1/datasets/{version['datasetId']}/versions/{version['versionId']}/training-runs",
+        json={"modelId": MODEL, "parameters": {"epochs": True}},
+    )
+    assert res.status_code == 422, res.text
+
+
+def test_the_job_start_route_refuses_a_boolean_top_level_field(env, tmp_path):
+    client, _container, _runs = _seed(env, tmp_path)
+    res = client.post("/training/start", json={"jobId": "job-1", "modelId": MODEL, "epochs": True})
+    assert res.status_code == 422, res.text
+
+
+def test_the_dataset_start_route_refuses_a_boolean_top_level_field(versions_env):
+    client, _ = versions_env
+    version = _ready(client)
+    res = client.post(
+        f"/api/v1/datasets/{version['datasetId']}/versions/{version['versionId']}/training-runs",
+        json={"modelId": MODEL, "epochs": True},
+    )
+    assert res.status_code == 422, res.text
+
+
+# ---------------------------------------------------------------------------------------------
+# f. The preset training default in the user preferences
 # ---------------------------------------------------------------------------------------------
 
 def test_the_preferences_accept_a_preset_default(versions_env):
