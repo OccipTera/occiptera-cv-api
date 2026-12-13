@@ -75,6 +75,34 @@ def test_class_rare_thresholds_and_needs_two_classes():
     assert _codes(_v(counts={"0": 3})) == ["single_class"]
 
 
+def _rare_reason(counts, names):
+    return next(w for w in check(_v(counts=counts), names) if w.code == "class_rare").reason
+
+
+def test_class_rare_reason_says_which_condition_is_true():
+    three = {"0": "car", "1": "bus", "2": "van"}
+    # share only (20 is under a quarter of 340, but not under 10), one and several
+    assert _rare_reason({"0": 1000, "1": 20}, three) == (
+        "bus has 20 labelled boxes, under a quarter of the average of 510 per class. The model will often miss it.")
+    assert _rare_reason({"0": 1000, "1": 10, "2": 10}, three) == (
+        "bus and van have few labelled boxes compared with the average of 340 per class. The model will often miss them.")
+    # floor only, one and several
+    assert _rare_reason({"0": 9, "1": 12}, three) == "car has 9 labelled boxes, fewer than 10. The model will often miss it."
+    assert _rare_reason({"0": 8, "1": 8}, three) == (
+        "car and bus have fewer than 10 labelled boxes each. The model will often miss them.")
+    # both conditions
+    assert _rare_reason({"0": 1000, "1": 5}, three) == (
+        "bus has 5 labelled boxes, under a quarter of the average of 502 per class. The model will often miss it.")
+    assert _rare_reason({"0": 1000, "1": 5, "2": 5}, three) == (
+        "bus and van have few labelled boxes compared with the average of 337 per class. The model will often miss them.")
+    # mixed with floor only: bus is only under 10, car is under both (average 22), so the floor sentence is the true one
+    assert _rare_reason({"0": 4, "1": 8, "2": 54}, three) == (
+        "car and bus have fewer than 10 labelled boxes each. The model will often miss them.")
+    # mixed with share only: bus is only under the share, van is under both, so the share sentence is the true one
+    assert _rare_reason({"0": 2000, "1": 100, "2": 9}, three) == (
+        "bus and van have few labelled boxes compared with the average of 703 per class. The model will often miss them.")
+
+
 def test_many_names_are_listed_with_and_k_more_and_every_id_is_kept():
     counts = {str(i): 1000 for i in range(12)} | {"10": 1, "2": 1, "3": 1, "4": 1, "5": 1}
     warning = [w for w in check(_v(counts=counts), {str(i): f"c{i}" for i in range(12)}) if w.code == "class_rare"][0]

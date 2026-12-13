@@ -140,7 +140,7 @@ class VersionService:
             return None, False
         try:
             manifest = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):  # not JSON, or nested too deeply to parse
             return None, True
         classes = manifest.get("classes") if isinstance(manifest, dict) else None
         if not isinstance(classes, dict):

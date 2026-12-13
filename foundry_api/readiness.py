@@ -120,19 +120,29 @@ def check(version: dict[str, Any], class_names: dict[str, str] | None) -> list[R
 
     if len(counts) >= 2:
         average = sum(counts.values()) / len(counts)
-        rare = sorted((i for i, n in counts.items() if n < t.rare_share * average or n < t.rare_min_boxes), key=_id_key)
+        under_share = {i for i, n in counts.items() if n < t.rare_share * average}
+        under_floor = {i for i, n in counts.items() if n < t.rare_min_boxes}
+        rare = sorted(under_share | under_floor, key=_id_key)
         shown = round(average)
+        # The reason only says what is true of every class it names: below the share, below the floor, or one of the two.
         if len(rare) == 1:
             name = _cut(name_of(rare[0]))
+            why = (f"under a quarter of the average of {shown} per class" if rare[0] in under_share
+                   else f"fewer than {t.rare_min_boxes}")
             found.append(ReadinessWarning(
                 "class_rare", "warn",
-                f"{name} has {counts[rare[0]]} labelled boxes, under a quarter of the average of {shown} per class. The model will often miss it.",
+                f"{name} has {counts[rare[0]]} labelled boxes, {why}. The model will often miss it.",
                 f"Label more {name}s in the job and publish again, or remove the class if you do not need it.", (rare[0],)))
         elif rare:
             names = _listed([_cut(name_of(i)) for i in rare])
+            # A class under the floor but not under the share means the average is at most 40, so every class under the share
+            # is then under the floor too: one of the two sentences is always true of all of them.
+            if under_share.issuperset(rare):
+                why = f"have few labelled boxes compared with the average of {shown} per class"
+            else:
+                why = f"have fewer than {t.rare_min_boxes} labelled boxes each"
             found.append(ReadinessWarning(
-                "class_rare", "warn",
-                f"{names} have few labelled boxes compared with the average of {shown} per class. The model will often miss them.",
+                "class_rare", "warn", f"{names} {why}. The model will often miss them.",
                 "Label more of these classes in the job and publish again, or remove the ones you do not need.", tuple(rare)))
 
     if len(counts) == 1:

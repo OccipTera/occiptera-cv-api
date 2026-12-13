@@ -60,7 +60,8 @@ def test_a_publishing_or_failed_version_has_neither_field_and_the_dataset_list_l
 
 def test_a_missing_or_malformed_manifest_means_unknown_names(env):
     client, container = env
-    for blob in (None, b"not json", b"[1]", json.dumps({"classes": {"x": "a", "0": 5}}).encode()):
+    for blob in (None, b"not json", b"[1]", b"[" * 100_000 + b"]" * 100_000,
+                 json.dumps({"classes": {"x": "a", "0": 5}}).encode()):
         version = _ready(client)
         key = keys.version_key(JOB, version["versionId"], "manifest.json")
         container_name = container.settings.blob.dataset_version_container
