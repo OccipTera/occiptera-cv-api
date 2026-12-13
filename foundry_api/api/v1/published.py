@@ -26,6 +26,7 @@ from foundry_api.dependencies import (
     get_version_service,
 )
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
+from foundry_api.readiness import with_readiness
 from foundry_api.services.version_service import VersionInUse
 
 router = APIRouter(tags=["Datasets"])
@@ -145,13 +146,15 @@ async def rename_dataset(
 @one.get("/versions", response_model=DatasetVersionList, operation_id="datasets_versions",
          summary="A dataset's versions, newest first")
 async def list_versions(dataset_id: str, request: Request, dataset: dict = Depends(require_dataset_access)):
-    return {"items": [_version_view(v) for v in await get_version_service(request).list_for_dataset(dataset)]}
+    service = get_version_service(request)
+    return {"items": await with_readiness(service, [_version_view(v) for v in await service.list_for_dataset(dataset)])}
 
 
 @one.get("/versions/{version_id}", response_model=DatasetVersion, operation_id="datasets_version",
          summary="Get one version of a dataset")
 async def get_version(dataset_id: str, version_id: str, request: Request, dataset: dict = Depends(require_dataset_access)):
-    return _version_view(await _version(request, dataset, version_id))
+    version = _version_view(await _version(request, dataset, version_id))
+    return (await with_readiness(get_version_service(request), [version]))[0]
 
 
 @one.delete("/versions/{version_id}", status_code=204, operation_id="datasets_deleteVersion",

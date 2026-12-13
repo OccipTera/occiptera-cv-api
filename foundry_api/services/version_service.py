@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any, List
 
@@ -25,6 +26,8 @@ from foundry_api.draft_state import Blocker, PublishFacts, parse_state, publish_
 from foundry_api.storage import entities
 
 logger = logging.getLogger(__name__)
+
+_CLASS_NAMES_CACHE = 2048
 
 class PublishBlocked(Exception):
     """Publishing is not possible yet; ``blockers`` says why and which step fixes it."""
@@ -67,6 +70,8 @@ class VersionService:
         # Background size measurements: at most one per version id in flight, one at a time.
         self._measuring: set[str] = set()
         self._size_lock = asyncio.Lock()
+        # Class names read from manifests, per version id. Versions never change, so nothing is invalidated; None is cached too.
+        self._class_names: OrderedDict[str, dict[str, str] | None] = OrderedDict()
 
     # -- accessors ----------------------------------------------------------
 
@@ -110,6 +115,43 @@ class VersionService:
     async def get(self, job_id: str, version_id: str) -> dict[str, Any] | None:
         row = await asyncio.to_thread(self._repo.get, job_id, version_id)
         return self._view(entities.version_from_entity(row)) if row else None
+
+    async def class_names(self, job_id: str, version_id: str) -> dict[str, str] | None:
+        """The class id -> name map from the version's manifest, or None when the manifest is missing or unusable."""
+        if version_id in self._class_names:
+            self._class_names.move_to_end(version_id)
+            return self._class_names[version_id]
+        names, cacheable = await asyncio.to_thread(self._read_class_names, job_id, version_id)
+        if not cacheable:
+            return names
+        self._class_names[version_id] = names
+        while len(self._class_names) > _CLASS_NAMES_CACHE:
+            self._class_names.popitem(last=False)
+        return names
+
+    def _read_class_names(self, job_id: str, version_id: str) -> tuple[dict[str, str] | None, bool]:
+        """The names and whether the answer may be cached: a missing or malformed manifest is final, a failed read is not."""
+        try:
+            raw = self._blob.download_bytes(self._version_container, keys.version_key(job_id, version_id, "manifest.json"))
+        except FileNotFoundError:
+            return None, True
+        except Exception as exc:  # noqa: BLE001  a transient storage error must not be remembered
+            logger.warning("Could not read a version manifest (%s); class names are unknown for now.", type(exc).__name__)
+            return None, False
+        try:
+            manifest = json.loads(raw)
+        except (ValueError, RecursionError):  # not JSON, or nested too deeply to parse
+            return None, True
+        classes = manifest.get("classes") if isinstance(manifest, dict) else None
+        if not isinstance(classes, dict):
+            return None, True
+        names: dict[str, str] = {}
+        for key, value in classes.items():
+            if isinstance(key, str) and key.isascii() and key.isdigit() and isinstance(value, str):
+                names[key] = value[:100]
+                if len(names) >= 1000:
+                    break
+        return (names or None), True
 
     def _view(self, version: dict[str, Any]) -> dict[str, Any]:
         """A version as people see it: a queued or publishing row with no build in this process was interrupted."""
