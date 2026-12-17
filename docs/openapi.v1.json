@@ -2242,6 +2242,40 @@
         "title": "Placement",
         "type": "object"
       },
+      "PredictionImage": {
+        "properties": {
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "url"
+        ],
+        "title": "PredictionImage",
+        "type": "object"
+      },
+      "PredictionImages": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionImage"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PredictionImages",
+        "type": "object"
+      },
       "Preferences": {
         "additionalProperties": false,
         "description": "Interface choices that follow you between browsers. Every field is optional;\n``PATCH`` changes only the fields you send.",
@@ -8517,6 +8551,49 @@
           }
         },
         "summary": "Download the trained weights",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/artifacts/predictions": {
+      "get": {
+        "description": "Short-lived read links to the run's sample prediction images, one per stored image.\n\nAn unfinished run, or one without a readable predictions document, gets an empty list. An image\nthat is no longer there, or larger than the size cap, is left out. The answer is never cached.",
+        "operationId": "trainingRuns_predictions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PredictionImages"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Links to the run's sample prediction images",
         "tags": [
           "Training runs"
         ]

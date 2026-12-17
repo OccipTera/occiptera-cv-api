@@ -19,6 +19,7 @@ from cvf_core.blob.client import BlobStorageError
 from cvf_core.domain.catalog import load_catalog
 from cvf_core.domain.models import User
 from cvf_core.domain.training_contract import load_training_contract, resolve_parameters, validate_parameters
+from cvf_core.domain.training_results import MAX_PREDICTION_BYTES
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
 from foundry_api.api.schemas import (
@@ -102,6 +103,15 @@ class CatalogModel(CamelModel):
     id: str
     name: str
     family: str
+
+
+class PredictionImage(CamelModel):
+    index: int
+    url: str
+
+
+class PredictionImages(CamelModel):
+    items: list[PredictionImage]
 
 
 async def _run_owner_check(run_id: str, user: User, request: Request) -> None:
@@ -330,6 +340,40 @@ async def download_model(
     if not redirect:
         return JSONResponse({"url": link}, headers={"Cache-Control": "no-store"})
     return RedirectResponse(link, status_code=302)
+
+
+@router.get("/api/v1/training-runs/{run_id}/artifacts/predictions", response_model=PredictionImages,
+            dependencies=[Depends(require_run_access)],
+            operation_id="trainingRuns_predictions", summary="Links to the run's sample prediction images")
+async def prediction_links(
+    run_id: str,
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+):
+    """Short-lived read links to the run's sample prediction images, one per stored image.
+
+    An unfinished run, or one without a readable predictions document, gets an empty list. An image
+    that is no longer there, or larger than the size cap, is left out. The answer is never cached.
+    """
+    pairs = await get_training_service(request).get_prediction_image_keys(run_id)
+    items: list[PredictionImage] = []
+    if pairs:
+        blob_client = request.app.state.container.blob_client
+        if blob_client is None:
+            raise HTTPException(status_code=503, detail="Blob storage is unavailable")
+        container = request.app.state.container.settings.blob.training_container
+        try:
+            for index, key in pairs:
+                size = await asyncio.to_thread(blob_client.get_size, container, key)
+                if size is None or size > MAX_PREDICTION_BYTES:
+                    continue
+                url = await asyncio.to_thread(blob_client.generate_download_sas, container, key)
+                items.append(PredictionImage(index=index, url=url))
+        except BlobStorageError as exc:
+            raise HTTPException(status_code=503, detail="Blob storage is unavailable") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return PredictionImages(items=items)
 
 
 @router.get("/api/v1/catalog/training-models", response_model=list[CatalogModel],

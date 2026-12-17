@@ -22,7 +22,12 @@ from cvf_core.blob import keys
 from cvf_core.domain.catalog import load_catalog
 from cvf_core.domain.state_machine import RunState
 from cvf_core.domain.training_contract import load_training_contract
-from cvf_core.domain.training_results import MAX_DOCUMENT_BYTES, METRICS_SERIES, parse_result_document
+from cvf_core.domain.training_results import (
+    MAX_DOCUMENT_BYTES,
+    METRICS_SERIES,
+    SAMPLE_PREDICTIONS,
+    parse_result_document,
+)
 from cvf_core.queue.messages import JobKind
 from foundry_api.activity import publish_run_end
 from foundry_api.compute.placement import Placement
@@ -359,6 +364,25 @@ class TrainingService:
                 result["bestEpoch"] = series.get("bestEpoch")
             result["documents"] = documents
         return result
+
+    async def get_prediction_image_keys(self, run_id: str) -> list[tuple[int, str]]:
+        """The run's sample prediction images as (index, blob key) pairs, in the document's order.
+
+        Empty for an unfinished run, a run that does not list the document, or a missing or
+        unreadable one. The key is built from the run id and the parsed index only, never from
+        any other text the document carries.
+        """
+        await self._ensure_loaded()
+        run = self._runs.get(run_id)
+        if run is None:
+            return []
+        documents = await self._read_result_documents(run_id, run)
+        document = documents.get(SAMPLE_PREDICTIONS)
+        if document is None:
+            return []
+        # The parser already checked the items: 1 to 6 dicts, each with a unique whole-number
+        # index in 1..6 and a file named for it. The key is built from the index only.
+        return [(item["index"], keys.training_prediction_key(run_id, item["index"])) for item in document["items"]]
 
     async def _read_result_documents(self, run_id: str, run: dict[str, Any]) -> dict[str, dict[str, Any]]:
         """The run's stored result documents that read back cleanly, keyed by document type.

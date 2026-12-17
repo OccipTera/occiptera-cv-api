@@ -179,6 +179,7 @@
 | GET | `/api/v1/training-runs` | List your training runs, newest first | `trainingRuns_list` |
 | GET | `/api/v1/training-runs/{run_id}` | Get a training run | `trainingRuns_get` |
 | GET | `/api/v1/training-runs/{run_id}/artifacts/model` | Download the trained weights | `trainingRuns_model` |
+| GET | `/api/v1/training-runs/{run_id}/artifacts/predictions` | Links to the run's sample prediction images | `trainingRuns_predictions` |
 | POST | `/api/v1/training-runs/{run_id}/cancel` | Cancel a training run | `trainingRuns_cancel` |
 
 ## Video uploads
