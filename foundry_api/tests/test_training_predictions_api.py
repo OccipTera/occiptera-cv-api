@@ -1,4 +1,4 @@
-"""Q73: links to a training run's sample prediction images.
+"""Links to a training run's sample prediction images.
 
 GET /api/v1/training-runs/{run_id}/artifacts/predictions gives the run's owner
 short-lived read links to the sample prediction images the run stored:

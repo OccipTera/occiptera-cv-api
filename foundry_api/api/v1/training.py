@@ -352,8 +352,8 @@ async def prediction_links(
 ):
     """Short-lived read links to the run's sample prediction images, one per stored image.
 
-    An unfinished run, a run that does not list the document, a missing or unreadable document
-    and an image that is no longer there all leave the item out; the answer is never cached.
+    An unfinished run, or one without a readable predictions document, gets an empty list. An image
+    that is no longer there is left out. The answer is never cached.
     """
     pairs = await get_training_service(request).get_prediction_image_keys(run_id)
     items: list[PredictionImage] = []
