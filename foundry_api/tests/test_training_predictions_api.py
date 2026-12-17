@@ -1,0 +1,190 @@
+"""Q73: links to a training run's sample prediction images.
+
+GET /api/v1/training-runs/{run_id}/artifacts/predictions gives the run's owner
+short-lived read links to the sample prediction images the run stored:
+- the owner gets one link per stored image, the URL naming {run_id}/results/predictions/{index}.jpg
+- another user's run is a 404
+- an unfinished run, a run without the document, a missing image and a document
+  whose file is not named for its index all give {"items": []}
+- the answer carries Cache-Control: no-store
+"""
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from cvf_core.blob import keys
+from cvf_core.domain.models import TrackingJob, TrackingJobStatus
+from cvf_core.domain.training_results import sample_predictions_document
+from foundry_api.auth.service import USER_ID_BASE
+from foundry_api.storage import entities
+
+JOB = "job-preds"
+RUN = "train-preds"
+
+
+@pytest.fixture()
+def service(fake_container):
+    """A fresh TrainingService with an empty working set."""
+    svc = fake_container.services["training"]
+    svc._runs.clear()
+    svc._loaded = False
+    return svc
+
+
+@pytest.fixture()
+def client(fake_container):
+    from foundry_api.main import app
+
+    with TestClient(app) as c:
+        yield c
+
+
+def _seed_job(container, job_id: str, user_id: int) -> None:
+    job = TrackingJob(
+        job_id=job_id, video_file="v.mp4", output_dir="x", objects=[], status=TrackingJobStatus.COMPLETED,
+        created_at="2026-11-14T00:00:00+00:00", updated_at="2026-11-14T00:00:00+00:00", user_id=user_id,
+    )
+    container.job_repo.upsert(entities.job_to_entity(job))
+
+
+def _seed_run(service, run_id: str, **fields) -> None:
+    """Seed a run into the service's working set and the fake table."""
+    run = {"status": "COMPLETED", "percent": 100.0, "modelPath": None, "error": None}
+    run.update(fields)
+    service._runs[run_id] = run
+    service._training_repo.upsert_run(entities.training_run_to_entity(run_id, run))
+
+
+def _store_document(container, run_id: str, doc_type: str, document: dict) -> None:
+    """Store a result document in the fake blob client."""
+    raw = json.dumps(document).encode("utf-8")
+    container.blob_client.upload_bytes(
+        raw, container.settings.blob.training_container, keys.training_results_key(run_id, doc_type)
+    )
+
+
+def _store_image(container, run_id: str, index: int) -> None:
+    container.blob_client.upload_bytes(
+        b"jpeg", container.settings.blob.training_container, keys.training_prediction_key(run_id, index)
+    )
+
+
+def test_owner_gets_one_link_per_stored_image(client, service, fake_container):
+    """The owner gets one link per stored image, in the document's order, each URL naming
+    {run_id}/results/predictions/{index}.jpg in the training container."""
+    _seed_job(fake_container, JOB, USER_ID_BASE)
+    _seed_run(
+        service, RUN,
+        annotationJobId=JOB, modelId="yolov8n", settings={"family": "ultralytics.detect"},
+        resultDocuments=["sample-predictions"],
+    )
+    _store_document(fake_container, RUN, "sample-predictions", sample_predictions_document([1, 2, 3]))
+    for index in (1, 2, 3):
+        _store_image(fake_container, RUN, index)
+
+    res = client.get(f"/api/v1/training-runs/{RUN}/artifacts/predictions")
+    assert res.status_code == 200, res.text
+    items = res.json()["items"]
+    assert [item["index"] for item in items] == [1, 2, 3]
+    for item in items:
+        assert item["url"].endswith(f"{RUN}/results/predictions/{item['index']}.jpg")
+        assert item["url"].startswith(f"fake://blob/{fake_container.settings.blob.training_container}/")
+
+
+def test_another_users_run_is_404(client, service, fake_container):
+    """A run of another user's job is a 404, never a 403."""
+    _seed_job(fake_container, JOB, USER_ID_BASE + 3)
+    _seed_run(
+        service, RUN,
+        annotationJobId=JOB, modelId="yolov8n", settings={"family": "ultralytics.detect"},
+        resultDocuments=["sample-predictions"],
+    )
+    _store_document(fake_container, RUN, "sample-predictions", sample_predictions_document([1]))
+    _store_image(fake_container, RUN, 1)
+
+    res = client.get(f"/api/v1/training-runs/{RUN}/artifacts/predictions")
+    assert res.status_code == 404
+
+
+def test_an_unfinished_run_gives_no_items(client, service, fake_container):
+    """A run that is still TRAINING gives {"items": []} even with the document stored."""
+    _seed_job(fake_container, JOB, USER_ID_BASE)
+    _seed_run(
+        service, RUN,
+        status="TRAINING", annotationJobId=JOB, modelId="yolov8n",
+        settings={"family": "ultralytics.detect"}, resultDocuments=["sample-predictions"],
+    )
+    _store_document(fake_container, RUN, "sample-predictions", sample_predictions_document([1, 2]))
+    for index in (1, 2):
+        _store_image(fake_container, RUN, index)
+
+    res = client.get(f"/api/v1/training-runs/{RUN}/artifacts/predictions")
+    assert res.status_code == 200, res.text
+    assert res.json() == {"items": []}
+
+
+def test_a_completed_run_without_the_document_gives_no_items(client, service, fake_container):
+    """A COMPLETED run that does not list the document gives {"items": []}."""
+    _seed_job(fake_container, JOB, USER_ID_BASE)
+    _seed_run(
+        service, RUN,
+        annotationJobId=JOB, modelId="yolov8n", settings={"family": "ultralytics.detect"},
+    )
+
+    res = client.get(f"/api/v1/training-runs/{RUN}/artifacts/predictions")
+    assert res.status_code == 200, res.text
+    assert res.json() == {"items": []}
+
+
+def test_one_missing_image_of_three_is_left_out(client, service, fake_container):
+    """An image that is not there (get_size returns None) is left out; the others are linked."""
+    _seed_job(fake_container, JOB, USER_ID_BASE)
+    _seed_run(
+        service, RUN,
+        annotationJobId=JOB, modelId="yolov8n", settings={"family": "ultralytics.detect"},
+        resultDocuments=["sample-predictions"],
+    )
+    _store_document(fake_container, RUN, "sample-predictions", sample_predictions_document([1, 2, 3]))
+    _store_image(fake_container, RUN, 1)
+    _store_image(fake_container, RUN, 3)  # index 2 is missing
+
+    res = client.get(f"/api/v1/training-runs/{RUN}/artifacts/predictions")
+    assert res.status_code == 200, res.text
+    assert [item["index"] for item in res.json()["items"]] == [1, 3]
+
+
+def test_a_document_whose_file_is_not_named_for_its_index_gives_no_items(client, service, fake_container):
+    """The document's ``file`` is untrusted: a document whose items are not named {index}.jpg does
+    not parse, and the answer is {"items": []} even though the images are there."""
+    _seed_job(fake_container, JOB, USER_ID_BASE)
+    _seed_run(
+        service, RUN,
+        annotationJobId=JOB, modelId="yolov8n", settings={"family": "ultralytics.detect"},
+        resultDocuments=["sample-predictions"],
+    )
+    document = sample_predictions_document([1])
+    document["items"][0]["file"] = "wrong.jpg"
+    _store_document(fake_container, RUN, "sample-predictions", document)
+    _store_image(fake_container, RUN, 1)
+
+    res = client.get(f"/api/v1/training-runs/{RUN}/artifacts/predictions")
+    assert res.status_code == 200, res.text
+    assert res.json() == {"items": []}
+
+
+def test_the_answer_carries_cache_control_no_store(client, service, fake_container):
+    """The links are short-lived: the answer is never cached."""
+    _seed_job(fake_container, JOB, USER_ID_BASE)
+    _seed_run(
+        service, RUN,
+        annotationJobId=JOB, modelId="yolov8n", settings={"family": "ultralytics.detect"},
+        resultDocuments=["sample-predictions"],
+    )
+    _store_document(fake_container, RUN, "sample-predictions", sample_predictions_document([1]))
+    _store_image(fake_container, RUN, 1)
+
+    res = client.get(f"/api/v1/training-runs/{RUN}/artifacts/predictions")
+    assert res.status_code == 200, res.text
+    assert res.headers["cache-control"] == "no-store"

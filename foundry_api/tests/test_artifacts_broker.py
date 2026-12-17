@@ -221,6 +221,30 @@ def test_every_offloadable_kind_gets_links_for_its_descriptor_names_and_nothing_
     assert res.status_code == 403
 
 
+def test_a_machine_training_run_writes_only_its_own_predictions_prefix(env):
+    """The training write scope is the run's own {run_id}/ prefix: the sample prediction images
+    land under it, and nothing else is writable (another run's prefix, the datasets container)."""
+    client, container, _ = env
+    _add_job(container, JOB, USER)
+    run = _start(container, JobKind.TRAINING_RUN, {
+        "version_prefix": "1001/dsv_7/", "dataset_job_id": "1001", "source_video": {"key": "1001/clip.mp4"},
+    })
+    _claim(container, run)
+    token = _token(asyncio.run(container.services["runs"].get(JOB, run.attempt_id)))
+    res = client.post(_url(container, run, "write"), json={
+        "container": "training", "names": [f"{run.attempt_id}/results/predictions/1.jpg"],
+    }, headers=_auth(token))
+    assert res.status_code == 200, res.text
+    res = client.post(_url(container, run, "write"), json={
+        "container": "training", "names": ["other-run/results/predictions/1.jpg"],
+    }, headers=_auth(token))
+    assert res.status_code == 403 and res.json()["code"] == "worker.artifact_scope"
+    res = client.post(_url(container, run, "write"), json={
+        "container": "datasets", "names": [f"{run.attempt_id}/results/predictions/1.jpg"],
+    }, headers=_auth(token))
+    assert res.status_code == 403 and res.json()["code"] == "worker.artifact_scope"
+
+
 # -- hostile names and bad requests ------------------------------------------
 
 def test_hostile_names_and_bad_requests_are_refused_without_echoing_the_name(env, caplog):
