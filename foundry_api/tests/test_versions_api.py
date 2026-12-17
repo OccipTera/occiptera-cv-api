@@ -373,6 +373,26 @@ def test_the_models_library_size_is_null_when_blob_storage_is_unavailable(env):
     assert models[0]["versionName"] == "v1" and models[0]["modelId"] == "yolov8n" and models[0]["finishedAt"] == "2026-11-19T10:30:00+00:00"
 
 
+def test_the_models_library_size_is_null_when_the_size_read_fails(env):
+    client, container = env
+    import asyncio
+
+    version = _ready_version(client)
+    asyncio.run(container.services["training"]._update_run(
+        "train-6", status="COMPLETED", annotationJobId=JOB, versionId=version["versionId"], modelId="yolov8n", modelPath="blob://x/best.pt",
+        startedAt="2026-11-19T10:00:00+00:00", finishedAt="2026-11-19T10:30:00+00:00",
+    ))
+
+    class Broken:
+        def get_size(self, container, key):
+            raise RuntimeError("storage down")
+
+    container.blob_client = Broken()
+    response = client.get("/api/v1/models")
+    assert response.status_code == 200
+    assert response.json()[0]["runId"] == "train-6" and response.json()[0]["sizeBytes"] is None
+
+
 def test_output_routes_are_a_404_for_another_users_job(env):
     from foundry_api.auth.service import USER_ID_BASE
 

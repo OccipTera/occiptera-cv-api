@@ -8,6 +8,7 @@ first tool that is not training. The library lists the models trained on the cal
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -31,6 +32,8 @@ from foundry_api.dependencies import (
 )
 from foundry_api.dispatch.service import RunConflict, RunLimitReached, RunNotFound
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Dataset outputs"])
 jobs = APIRouter(prefix="/api/v1/jobs/{job_id}", dependencies=[Depends(require_job_access)])
@@ -276,11 +279,15 @@ async def library_models(request: Request, user: User = Depends(get_current_user
             continue
         metrics = await get_training_service(request).get_run_metrics(run["runId"])
         qualifying.append((run, found, (metrics or {}).get("finalMetrics")))
-    sizes = await asyncio.gather(*(_model_size(request, run["runId"]) for run, _, _ in qualifying))
+    limit = asyncio.Semaphore(_SIZE_READS_AT_ONCE)
+    sizes = await asyncio.gather(*(_model_size(request, run["runId"], limit) for run, _, _ in qualifying))
     return [_model_row(run, found, final_metrics, size) for (run, found, final_metrics), size in zip(qualifying, sizes)]
 
 
-async def _model_size(request: Request, run_id: str) -> int | None:
+_SIZE_READS_AT_ONCE = 8
+
+
+async def _model_size(request: Request, run_id: str, limit: asyncio.Semaphore) -> int | None:
     """The size of the run's models/best.pt blob; None when it is missing, unreadable or storage is unavailable."""
     blob_client = request.app.state.container.blob_client
     if blob_client is None:
@@ -288,8 +295,10 @@ async def _model_size(request: Request, run_id: str) -> int | None:
     container = request.app.state.container.settings.blob.training_container
     key = keys.training_key(run_id, "models/best.pt")
     try:
-        return await asyncio.to_thread(blob_client.get_size, container, key)
-    except Exception:
+        async with limit:
+            return await asyncio.to_thread(blob_client.get_size, container, key)
+    except Exception as exc:
+        logger.warning("Could not read the size of the model of run %s: %s", run_id, type(exc).__name__)
         return None
 
 
