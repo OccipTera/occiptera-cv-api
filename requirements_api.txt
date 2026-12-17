@@ -1,7 +1,7 @@
 # The image installs requirements_api.lock (every package at an exact version, with hashes). After changing this file,
 # regenerate it (pip install uv; run from the repository root):
 #   uv pip compile requirements_api.txt --python-platform linux --python-version 3.12 --generate-hashes --no-header -o requirements_api.lock
-fastapi==0.165.2
+fastapi==0.168.0
 starlette==1.10.0
 pydantic==2.14.4
 python-multipart==0.0.34
