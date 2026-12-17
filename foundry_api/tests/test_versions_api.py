@@ -334,6 +334,45 @@ def test_the_libraries_list_your_datasets_and_every_finished_model_on_them(env):
     assert [(m["runId"], m["versionName"], m["datasetName"]) for m in models] == [("train-3", "v1", datasets[0]["name"])]
 
 
+def test_the_models_library_carries_the_size_of_each_trained_model(env):
+    client, container = env
+    import asyncio
+
+    version = _ready_version(client)
+    asyncio.run(container.services["training"]._update_run(
+        "train-3", status="COMPLETED", annotationJobId=JOB, versionId=version["versionId"], modelId="yolov8n", modelPath="blob://x/best.pt",
+        startedAt="2026-11-19T10:00:00+00:00", finishedAt="2026-11-19T10:30:00+00:00",
+    ))
+    asyncio.run(container.services["training"]._update_run(
+        "train-4", status="COMPLETED", annotationJobId=JOB, versionId=version["versionId"], modelId="yolov8n", modelPath="blob://x/best.pt",
+        startedAt="2026-11-19T11:00:00+00:00", finishedAt="2026-11-19T11:30:00+00:00",
+    ))
+    weights = b"0123456789"
+    container.blob_client.upload_bytes(weights, container.settings.blob.training_container, keys.training_key("train-3", "models/best.pt"))
+    models = client.get("/api/v1/models").json()
+    by_run = {m["runId"]: m for m in models}
+    assert by_run["train-3"]["sizeBytes"] == len(weights)
+    assert by_run["train-4"]["sizeBytes"] is None  # this run's models/best.pt blob is missing
+
+
+def test_the_models_library_size_is_null_when_blob_storage_is_unavailable(env):
+    client, container = env
+    import asyncio
+
+    version = _ready_version(client)
+    asyncio.run(container.services["training"]._update_run(
+        "train-5", status="COMPLETED", annotationJobId=JOB, versionId=version["versionId"], modelId="yolov8n", modelPath="blob://x/best.pt",
+        startedAt="2026-11-19T10:00:00+00:00", finishedAt="2026-11-19T10:30:00+00:00",
+    ))
+    container.blob_client.upload_bytes(b"weights", container.settings.blob.training_container, keys.training_key("train-5", "models/best.pt"))
+    container.blob_client = None
+    models = client.get("/api/v1/models").json()
+    assert len(models) == 1
+    assert models[0]["runId"] == "train-5" and models[0]["sizeBytes"] is None
+    # The rest of the row is still returned.
+    assert models[0]["versionName"] == "v1" and models[0]["modelId"] == "yolov8n" and models[0]["finishedAt"] == "2026-11-19T10:30:00+00:00"
+
+
 def test_output_routes_are_a_404_for_another_users_job(env):
     from foundry_api.auth.service import USER_ID_BASE
 
