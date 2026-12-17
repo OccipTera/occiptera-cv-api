@@ -42,6 +42,23 @@ def test_every_version_route_gives_names_and_readiness_for_a_ready_version(env):
         assert set(one) == {"code", "severity", "reason", "nextStep", "classIds"} and one["severity"] == "warn"
 
 
+def test_a_replayed_publish_returns_the_same_view_as_reading_the_version(env):
+    client, _ = env
+    headers = {"Idempotency-Key": "pub-key-0001-abcdefgh"}
+    first = client.post(f"/api/v1/jobs/{JOB}/versions", json={}, headers=headers)
+    assert first.status_code in (200, 201, 202)
+    vid = first.json()["versionId"]
+    if first.json()["state"] != "ready":
+        assert "classNames" not in first.json() or first.json()["classNames"] is None
+    _wait_ready(client, vid)
+    replay = client.post(f"/api/v1/jobs/{JOB}/versions", json={}, headers=headers).json()
+    read = client.get(f"/api/v1/jobs/{JOB}/versions/{vid}").json()
+    assert replay["versionId"] == vid
+    assert replay["classNames"] == {"0": "car"}
+    assert [w["code"] for w in replay["readiness"]] == ["few_frames", "single_class"]
+    assert replay["readiness"] == read["readiness"] and replay["classNames"] == read["classNames"]
+
+
 def test_a_publishing_or_failed_version_has_neither_field_and_the_dataset_list_leaves_them_null(env):
     client, container = env
     version = _ready(client)
