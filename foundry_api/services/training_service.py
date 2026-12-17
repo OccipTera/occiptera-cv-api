@@ -380,18 +380,9 @@ class TrainingService:
         document = documents.get(SAMPLE_PREDICTIONS)
         if document is None:
             return []
-        items = document.get("items")
-        if not isinstance(items, list):
-            return []
-        pairs: list[tuple[int, str]] = []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            index = item.get("index")
-            if isinstance(index, bool) or not isinstance(index, int):
-                continue
-            pairs.append((index, keys.training_prediction_key(run_id, index)))
-        return pairs
+        # The parser already checked the items: 1 to 6 dicts, each with a unique whole-number
+        # index in 1..6 and a file named for it. The key is built from the index only.
+        return [(item["index"], keys.training_prediction_key(run_id, item["index"])) for item in document["items"]]
 
     async def _read_result_documents(self, run_id: str, run: dict[str, Any]) -> dict[str, dict[str, Any]]:
         """The run's stored result documents that read back cleanly, keyed by document type.

@@ -8558,7 +8558,7 @@
     },
     "/api/v1/training-runs/{run_id}/artifacts/predictions": {
       "get": {
-        "description": "Short-lived read links to the run's sample prediction images, one per stored image.\n\nAn unfinished run, or one without a readable predictions document, gets an empty list. An image\nthat is no longer there is left out. The answer is never cached.",
+        "description": "Short-lived read links to the run's sample prediction images, one per stored image.\n\nAn unfinished run, or one without a readable predictions document, gets an empty list. An image\nthat is no longer there, or larger than the size cap, is left out. The answer is never cached.",
         "operationId": "trainingRuns_predictions",
         "parameters": [
           {

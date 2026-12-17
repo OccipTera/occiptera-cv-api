@@ -3,9 +3,11 @@
 GET /api/v1/training-runs/{run_id}/artifacts/predictions gives the run's owner
 short-lived read links to the sample prediction images the run stored:
 - the owner gets one link per stored image, the URL naming {run_id}/results/predictions/{index}.jpg
-- another user's run is a 404
+- another user's run, and a run id that no run has, are a 404
+- an image over the size cap (MAX_PREDICTION_BYTES) is left out; one of exactly the cap is linked
 - an unfinished run, a run without the document, a missing image and a document
   whose file is not named for its index all give {"items": []}
+- no blob client, or a blob error, with links to make is a 503
 - the answer carries Cache-Control: no-store
 """
 
@@ -15,8 +17,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cvf_core.blob import keys
+from cvf_core.blob.client import BlobStorageError
 from cvf_core.domain.models import TrackingJob, TrackingJobStatus
-from cvf_core.domain.training_results import sample_predictions_document
+from cvf_core.domain.training_results import MAX_PREDICTION_BYTES, sample_predictions_document
 from foundry_api.auth.service import USER_ID_BASE
 from foundry_api.storage import entities
 
@@ -65,9 +68,9 @@ def _store_document(container, run_id: str, doc_type: str, document: dict) -> No
     )
 
 
-def _store_image(container, run_id: str, index: int) -> None:
+def _store_image(container, run_id: str, index: int, payload: bytes = b"jpeg") -> None:
     container.blob_client.upload_bytes(
-        b"jpeg", container.settings.blob.training_container, keys.training_prediction_key(run_id, index)
+        payload, container.settings.blob.training_container, keys.training_prediction_key(run_id, index)
     )
 
 
@@ -188,3 +191,81 @@ def test_the_answer_carries_cache_control_no_store(client, service, fake_contain
     res = client.get(f"/api/v1/training-runs/{RUN}/artifacts/predictions")
     assert res.status_code == 200, res.text
     assert res.headers["cache-control"] == "no-store"
+
+
+def test_an_image_over_the_size_cap_is_left_out(client, service, fake_container):
+    """An image larger than MAX_PREDICTION_BYTES is left out; one of exactly the cap is linked."""
+    _seed_job(fake_container, JOB, USER_ID_BASE)
+    _seed_run(
+        service, RUN,
+        annotationJobId=JOB, modelId="yolov8n", settings={"family": "ultralytics.detect"},
+        resultDocuments=["sample-predictions"],
+    )
+    _store_document(fake_container, RUN, "sample-predictions", sample_predictions_document([1, 2]))
+    _store_image(fake_container, RUN, 1, b"x" * (MAX_PREDICTION_BYTES + 1))
+    _store_image(fake_container, RUN, 2, b"x" * MAX_PREDICTION_BYTES)
+
+    res = client.get(f"/api/v1/training-runs/{RUN}/artifacts/predictions")
+    assert res.status_code == 200, res.text
+    assert [item["index"] for item in res.json()["items"]] == [2]
+
+
+def test_no_blob_client_with_links_to_make_is_503(client, service, fake_container, monkeypatch):
+    """With links to make but no blob client, the route answers 503, not an empty list.
+
+    The service reads the document through the container's blob client too, so the pairs are
+    patched in to keep the document readable while the route sees no client.
+    """
+    _seed_job(fake_container, JOB, USER_ID_BASE)
+    _seed_run(
+        service, RUN,
+        annotationJobId=JOB, modelId="yolov8n", settings={"family": "ultralytics.detect"},
+        resultDocuments=["sample-predictions"],
+    )
+    _store_document(fake_container, RUN, "sample-predictions", sample_predictions_document([1]))
+    _store_image(fake_container, RUN, 1)
+
+    async def _pairs(run_id: str) -> list[tuple[int, str]]:
+        return [(1, keys.training_prediction_key(RUN, 1))]
+
+    monkeypatch.setattr(service, "get_prediction_image_keys", _pairs)
+    monkeypatch.setattr(fake_container, "blob_client", None)
+
+    res = client.get(f"/api/v1/training-runs/{RUN}/artifacts/predictions")
+    assert res.status_code == 503, res.text
+    assert res.json()["detail"] == "Blob storage is unavailable"
+
+
+def test_a_blob_error_while_reading_the_images_is_503(client, service, fake_container, monkeypatch):
+    """A blob storage error on get_size is a 503 with the same detail, not a 500.
+
+    get_size raises only for the prediction image, so reading the document still works.
+    """
+    _seed_job(fake_container, JOB, USER_ID_BASE)
+    _seed_run(
+        service, RUN,
+        annotationJobId=JOB, modelId="yolov8n", settings={"family": "ultralytics.detect"},
+        resultDocuments=["sample-predictions"],
+    )
+    _store_document(fake_container, RUN, "sample-predictions", sample_predictions_document([1]))
+    _store_image(fake_container, RUN, 1)
+
+    prediction_key = keys.training_prediction_key(RUN, 1)
+    real_get_size = fake_container.blob_client.get_size
+
+    def _fail_on_prediction(container: str, key: str) -> int | None:
+        if key == prediction_key:
+            raise BlobStorageError("blob storage is down")
+        return real_get_size(container, key)
+
+    monkeypatch.setattr(fake_container.blob_client, "get_size", _fail_on_prediction)
+
+    res = client.get(f"/api/v1/training-runs/{RUN}/artifacts/predictions")
+    assert res.status_code == 503, res.text
+    assert res.json()["detail"] == "Blob storage is unavailable"
+
+
+def test_an_unknown_run_is_404(client):
+    """A run id that no run has is a 404, the same as another user's run."""
+    res = client.get("/api/v1/training-runs/no-such-run/artifacts/predictions")
+    assert res.status_code == 404
