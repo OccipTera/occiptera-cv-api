@@ -152,7 +152,7 @@ async def publish_version(
                 version = await start()
                 await store.remember(user.user_id, key, fp, version["versionId"])
     response.headers["Location"] = f"/api/v1/jobs/{job_id}/versions/{version['versionId']}"
-    return await _named(request, _view(version))
+    return await _named(request, (await with_readiness(service, [_view(version)]))[0])
 
 
 @router.get("/versions", response_model=VersionList, operation_id="versions_list",
