@@ -1490,6 +1490,17 @@
             "title": "Runid",
             "type": "string"
           },
+          "sizeBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizebytes"
+          },
           "startedAt": {
             "anyOf": [
               {

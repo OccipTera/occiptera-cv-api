@@ -8,6 +8,7 @@ first tool that is not training. The library lists the models trained on the cal
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -31,6 +32,8 @@ from foundry_api.dependencies import (
 )
 from foundry_api.dispatch.service import RunConflict, RunLimitReached, RunNotFound
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Dataset outputs"])
 jobs = APIRouter(prefix="/api/v1/jobs/{job_id}", dependencies=[Depends(require_job_access)])
@@ -78,6 +81,7 @@ class LibraryModel(CamelModel):
     started_at: str | None = None
     finished_at: str | None = None
     final_metrics: dict[str, Any] | None = None
+    size_bytes: int | None = None
 
 
 def _runs(request: Request):
@@ -268,23 +272,43 @@ async def version_index(request: Request, user: User) -> dict[str, dict[str, Any
 async def library_models(request: Request, user: User = Depends(get_current_user)):
     """The Models library: finished training runs on your datasets' versions, newest first."""
     index = await version_index(request, user)
-    models: list[dict[str, Any]] = []
+    qualifying: list[tuple[dict[str, Any], dict[str, Any], Any]] = []
     for run in await get_training_service(request).list_runs():
         found = index.get(run.get("versionId") or "")
         if found is None or run["status"] != "COMPLETED" or not run.get("modelPath"):
             continue
         metrics = await get_training_service(request).get_run_metrics(run["runId"])
-        models.append(_model_row(run, found, (metrics or {}).get("finalMetrics")))
-    return models
+        qualifying.append((run, found, (metrics or {}).get("finalMetrics")))
+    limit = asyncio.Semaphore(_SIZE_READS_AT_ONCE)
+    sizes = await asyncio.gather(*(_model_size(request, run["runId"], limit) for run, _, _ in qualifying))
+    return [_model_row(run, found, final_metrics, size) for (run, found, final_metrics), size in zip(qualifying, sizes)]
 
 
-def _model_row(run: dict[str, Any], found: dict[str, Any], final_metrics: Any) -> dict[str, Any]:
+_SIZE_READS_AT_ONCE = 8
+
+
+async def _model_size(request: Request, run_id: str, limit: asyncio.Semaphore) -> int | None:
+    """The size of the run's models/best.pt blob; None when it is missing, unreadable or storage is unavailable."""
+    blob_client = request.app.state.container.blob_client
+    if blob_client is None:
+        return None
+    container = request.app.state.container.settings.blob.training_container
+    key = keys.training_key(run_id, "models/best.pt")
+    try:
+        async with limit:
+            return await asyncio.to_thread(blob_client.get_size, container, key)
+    except Exception as exc:
+        logger.warning("Could not read the size of the model of run %s: %s", run_id, type(exc).__name__)
+        return None
+
+
+def _model_row(run: dict[str, Any], found: dict[str, Any], final_metrics: Any, size_bytes: int | None = None) -> dict[str, Any]:
     dataset, version = found["dataset"], found["version"]
     return {
         "runId": run["runId"], "jobId": str(run["jobId"]), "datasetId": dataset["datasetId"], "datasetName": dataset["name"],
         "versionId": version["versionId"], "versionName": version["name"], "versionNumber": version["number"],
         "modelId": run.get("modelId"), "startedAt": run.get("startedAt"), "finishedAt": run.get("finishedAt"),
-        "finalMetrics": final_metrics,
+        "finalMetrics": final_metrics, "sizeBytes": size_bytes,
     }
 
 
