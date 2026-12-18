@@ -38,12 +38,13 @@ def test_the_dataset_listing_shows_every_field_and_orders_newest_first(env):
     for item in items:
         for key in (
             "datasetId", "name", "versionCount", "newestVersion", "frameCount",
-            "classCounts", "outputsCount", "sourceVideo", "jobDeleted",
+            "classCounts", "outputsCount", "sourceVideo", "jobName", "jobDeleted",
         ):
             assert key in item, key
         assert item["newestVersion"]["number"] == 1 and item["newestVersion"]["state"] == "ready"
         assert item["frameCount"] == 3 and item["classCounts"] == {"0": 3}
         assert item["outputsCount"] == 0 and item["sourceVideo"] == "clip.mp4" and item["jobDeleted"] is False
+        assert item["jobName"] == "clip"  # made from the video's file name
 
     assert items[0]["name"] == "second" and items[0]["versionCount"] == 1
     assert items[1]["name"] == "clip" and items[1]["versionCount"] == 1
@@ -192,3 +193,12 @@ def test_a_version_of_another_dataset_is_a_404_on_this_datasets_routes(env):
 
     res = client.get(f"/api/v1/datasets/{first['datasetId']}/versions/{other['versionId']}/outputs")
     assert res.status_code == 404 and res.json()["code"] == "version.not_found"
+
+
+def test_the_dataset_carries_the_name_of_its_job(env):
+    client, _ = env
+    dataset_id = _ready(client)["datasetId"]
+    assert client.patch(f"/api/v1/jobs/{JOB}", json={"name": "Night shift"},
+                        headers={"If-Match": client.get(f"/api/v1/jobs/{JOB}").headers["ETag"]}).status_code == 200
+    assert client.get(f"/api/v1/datasets/{dataset_id}").json()["jobName"] == "Night shift"
+    assert client.get("/api/v1/datasets").json()["items"][0]["jobName"] == "Night shift"
