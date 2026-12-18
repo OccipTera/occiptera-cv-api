@@ -74,7 +74,7 @@ def test_unnamed_reason_lists_names():
     assert four.reason.startswith("Classes 7, 8, 9 and 1 more have no real names")
     assert four.class_ids == ("0", "1", "2", "3")
     blank = [w for w in check(_v(counts={"0": 100, "1": 100, "2": 100}),
-                              {"0": "7", "1": "", "2": "class_3"}) if w.code == "unnamed_class"][0]
+                              {"0": "7", "1": "  ", "2": "class_3"}) if w.code == "unnamed_class"][0]
     assert blank.reason.startswith("Classes 7, 1 and class_3 have no real names")
     assert blank.class_ids == ("0", "1", "2")
 
