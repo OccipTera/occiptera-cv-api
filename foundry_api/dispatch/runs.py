@@ -55,6 +55,7 @@ class RunRecord:
     placement_type: str = "cloud"
     pool_id: str = ""
     requested_machine_id: str = ""
+    requested_device_id: str = ""
     connector_id: str = ""
     runtime: str = ""
     # The dispatch queue prefix (DISPATCH_QUEUE_PREFIX) of the API that created the run. Several APIs can share one set of tables
@@ -101,6 +102,7 @@ class RunRecord:
             "placementType": self.placement_type,
             "poolId": self.pool_id,
             "requestedMachineId": self.requested_machine_id,
+            "requestedDeviceId": self.requested_device_id,
             "connectorId": self.connector_id,
             "runtime": self.runtime,
             "queuePrefix": self.queue_prefix,
@@ -137,6 +139,7 @@ class RunRecord:
             placement_type=str(entity.get("placementType") or "cloud"),
             pool_id=str(entity.get("poolId") or ""),
             requested_machine_id=str(entity.get("requestedMachineId") or ""),
+            requested_device_id=str(entity.get("requestedDeviceId") or ""),
             connector_id=str(entity.get("connectorId") or ""),
             runtime=str(entity.get("runtime") or ""),
             queue_prefix=str(entity.get("queuePrefix") or ""),

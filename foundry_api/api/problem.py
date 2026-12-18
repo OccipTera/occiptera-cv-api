@@ -66,6 +66,11 @@ CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
     (422, "upload a video", "run.no_video", "Tracking needs a video."),
     (422, "at least one object", "run.no_objects", "Tracking needs at least one object."),
     (502, "queued", "run.queue_failed", "The run could not be queued."),
+    # The device pin on a start request: each refusal has its own code.
+    (404, "device not found", "compute.device_not_found", "The device does not exist on that machine."),
+    (409, "device turned off", "compute.device_disabled", "The device was turned off on the machine."),
+    (409, "device busy", "compute.device_busy", "The device is busy; try another or wait."),
+    (422, "device too small", "compute.device_too_small", "The device does not have the memory this workload needs."),
     (422, "target not allowed", "compute.target_not_allowed", "This kind of run cannot go to that place."),
     (404, "machine not found", "compute.machine_not_found", "The machine does not exist or is not yours."),
     (409, "no machines are paired", "compute.no_machines", "You have no machine paired yet."),

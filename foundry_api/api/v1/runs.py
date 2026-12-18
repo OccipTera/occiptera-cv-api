@@ -32,6 +32,8 @@ from foundry_api.application.tracking_runs import StartRefused, start_tracking_r
 from foundry_api.auth.access import require_job_access
 from foundry_api.compute.targets import (
     ComputeTarget,
+    DeviceNotFound,
+    DeviceUnavailable,
     MachineNotFound,
     NoMachines,
     TargetNotAllowed,
@@ -179,7 +181,7 @@ async def start_run(
             JobKind.TRACKING_RUN, body.target, user.user_id,
             compute=request.app.state.container.services.get("compute"), saved=saved_choice,
         )
-    except (TargetNotAllowed, MachineNotFound, NoMachines) as exc:
+    except (TargetNotAllowed, MachineNotFound, NoMachines, DeviceNotFound, DeviceUnavailable) as exc:
         raise to_http(exc) from exc
 
     async def start() -> RunRecord:

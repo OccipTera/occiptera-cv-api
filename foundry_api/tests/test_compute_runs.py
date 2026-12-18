@@ -31,6 +31,42 @@ def test_a_machine_run_round_trips_its_placement_columns():
     assert back.queued_at == record.queued_at
 
 
+def test_a_machine_run_round_trips_its_requested_device_id():
+    record = RunRecord(
+        job_id="1001",
+        attempt_id="attempt-1",
+        kind=JobKind.TRACKING_RUN,
+        user_id=1000,
+        state=RunState.QUEUED,
+        placement_type="machine",
+        pool_id="pool-1",
+        requested_machine_id="AG-DESK-PC",
+        requested_device_id="GPU-0",
+    )
+    entity = record.to_entity()
+    assert entity["requestedDeviceId"] == "GPU-0"
+    back = RunRecord.from_entity(entity)
+    assert back.requested_device_id == "GPU-0"
+    assert back.requested_machine_id == "AG-DESK-PC"
+
+
+def test_a_row_without_requested_device_id_reads_as_empty():
+    # A row written before the device pin existed has no such key.
+    old_row = {
+        "PartitionKey": "1001",
+        "RowKey": "attempt-1",
+        "kind": "tracking.run",
+        "userId": 1000,
+        "state": "QUEUED",
+        "placementType": "machine",
+        "poolId": "pool-1",
+        "requestedMachineId": "AG-DESK-PC",
+    }
+    record = RunRecord.from_entity(old_row)
+    assert record.requested_device_id == ""
+    assert record.requested_machine_id == "AG-DESK-PC"
+
+
 def test_a_row_written_before_machines_existed_reads_as_cloud():
     # None of the placement columns present at all (a row from before the feature).
     old_row = {

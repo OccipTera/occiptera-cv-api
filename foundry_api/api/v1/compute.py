@@ -24,6 +24,7 @@ from cvf_core.domain.models import User
 from cvf_core.queue.messages import JobKind
 from foundry_api.api.connector.auth import get_compute_service
 from foundry_api.api.schemas import CamelModel, StrictRequest
+from foundry_api.compute.devices import device_id_of, device_reason, find_device
 from foundry_api.compute.models import ConnectorRecord
 from foundry_api.compute.service import MachineNotFoundError
 from foundry_api.compute.targets import parse_saved
@@ -244,17 +245,53 @@ async def _find_machine(service, user_id: int, machine_id: str) -> ConnectorReco
 # -- targets and workloads ------------------------------------------------------
 
 
+class TargetDevice(CamelModel):
+    """One GPU of a machine target, as the picker shows it."""
+
+    device_id: str
+    name: str | None = None
+    vram_mb: int | None = None
+    free_vram_mb: int | None = None
+    available: bool = True
+    reason: str | None = None
+
+
 class TargetOut(CamelModel):
     type: str
     machine_id: str | None = None
     name: str | None = None
     available: bool = True
     reason: str | None = None
+    devices: list[TargetDevice] | None = None
 
 
 class TargetsOut(CamelModel):
     default: str
+    default_device_id: str | None = None
     targets: list[TargetOut]
+
+
+def _device_targets(connector: ConnectorRecord, descriptor: workloads.WorkloadDescriptor) -> list[TargetDevice] | None:
+    """The machine's reported GPUs as target devices, in the machine's order; None when it reports none.
+
+    An offline machine's free memory is stale: its devices carry no ``freeVramMb`` and ``busy`` is not judged.
+    """
+    gpus = [g for g in (connector.capabilities or {}).get("gpus") or [] if isinstance(g, dict)]
+    if not gpus:
+        return None
+    online = connector.online()
+    devices = []
+    for g in gpus:
+        reason = device_reason(g, descriptor, online)
+        devices.append(TargetDevice(
+            device_id=device_id_of(g),
+            name=g.get("name"),
+            vram_mb=g.get("vramMb"),
+            free_vram_mb=None if not online else g.get("freeVramMb"),
+            available=reason is None,
+            reason=reason,
+        ))
+    return devices
 
 
 class WorkloadOut(CamelModel):
@@ -302,9 +339,15 @@ async def targets(
     """The data behind the "where to run" picker for one workload.
 
     ``default`` is the choice remembered for this workload (``cloud`` when none
-    was saved). A machine's ``reason`` when it is not available: ``offline``,
-    ``paused``, ``not_enough_vram``, ``gpus_disabled`` (every GPU was turned off on the machine),
-    ``update_required`` or ``workload_not_allowed``.
+    was saved) and ``defaultDeviceId`` the remembered device when the saved
+    choice names one the machine still reports. A machine's ``reason`` when it
+    is not available: ``offline``, ``paused``, ``not_enough_vram``,
+    ``gpus_disabled`` (every GPU was turned off on the machine),
+    ``update_required`` or ``workload_not_allowed``. Each machine target lists
+    its ``devices`` — the machine's reported GPUs, in order — each with its own
+    ``reason`` when it cannot take this workload: ``disabled``, ``too_small``
+    or ``busy`` (an offline machine's devices carry no ``freeVramMb`` and are
+    never ``busy``).
     """
     job_kind = _kind_from_query(kind)
     container = request.app.state.container
@@ -315,21 +358,29 @@ async def targets(
     minimum = request.app.state.container.settings.connector_min_version
     saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
     default = saved.get("computeTargets", {}).get(job_kind.value)
-    saved_type, saved_id = parse_saved(default)
+    saved_type, saved_id, saved_device = parse_saved(default)
     default = "cloud" if saved_type == "cloud" else "machine"
+    descriptor = workloads.descriptor(job_kind)
+    machines = [c for c in await service.list_machines(user.user_id) if not c.revoked]
     machine_targets = []
-    for connector in await service.list_machines(user.user_id):
-        if connector.revoked:
-            continue
+    for connector in machines:
         reason = _machine_target_reason(connector, job_kind, service, minimum)
         machine_targets.append(TargetOut(
             type="machine", machine_id=connector.connector_id, name=connector.name,
             available=reason is None, reason=reason,
+            devices=_device_targets(connector, descriptor),
         ))
     # A remembered machine that was removed since reads as "any of my machines".
     if saved_id and any(t.machine_id == saved_id for t in machine_targets):
         default = f"machine:{saved_id}"
-    return TargetsOut(default=default, targets=[TargetOut(type="cloud", available=True), *machine_targets])
+    # The remembered device is offered only while the remembered machine still reports it.
+    default_device_id = None
+    if saved_device and saved_id:
+        remembered = next((c for c in machines if c.connector_id == saved_id), None)
+        if remembered is not None and find_device(remembered.capabilities, saved_device) is not None:
+            default_device_id = saved_device
+    return TargetsOut(default=default, default_device_id=default_device_id,
+                      targets=[TargetOut(type="cloud", available=True), *machine_targets])
 
 
 @router.get("/workloads", response_model=list[WorkloadOut], operation_id="compute_workloads",

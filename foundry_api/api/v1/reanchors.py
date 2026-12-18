@@ -19,6 +19,8 @@ from foundry_api.api.schemas import CamelModel, StrictRequest
 from foundry_api.auth.access import require_job_access
 from foundry_api.compute.targets import (
     ComputeTarget,
+    DeviceNotFound,
+    DeviceUnavailable,
     MachineNotFound,
     NoMachines,
     TargetNotAllowed,
@@ -81,7 +83,7 @@ async def start_reanchor(
             JobKind.REANCHOR_RUN, body.target, user.user_id,
             compute=request.app.state.container.services.get("compute"), saved=saved_choice,
         )
-    except (TargetNotAllowed, MachineNotFound, NoMachines) as exc:
+    except (TargetNotAllowed, MachineNotFound, NoMachines, DeviceNotFound, DeviceUnavailable) as exc:
         raise to_http(exc) from exc
     try:
         kwargs: dict = {}
