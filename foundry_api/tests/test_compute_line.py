@@ -23,6 +23,7 @@ def make_run(
     queued_at: datetime | None = None,
     attempt_id: str = "attempt-1",
     machine_id: str = "",
+    device_id: str = "",
 ) -> RunRecord:
     return RunRecord(
         job_id="1001",
@@ -34,6 +35,7 @@ def make_run(
         placement_type="machine",
         pool_id=pool_id,
         requested_machine_id=machine_id,
+        requested_device_id=device_id,
     )
 
 
@@ -82,6 +84,20 @@ def test_a_requested_machine_is_stored_on_the_row():
     line = LocalWorkLine(repo)
     run(line.put(make_run(machine_id="AG-DESK-PC")))
     assert repo.list_for_pool("pool-1")[0]["machineId"] == "AG-DESK-PC"
+
+
+def test_a_device_pin_is_stored_on_the_row():
+    repo = FakeLocalWorkRepository()
+    line = LocalWorkLine(repo)
+    run(line.put(make_run(device_id="GPU-0")))
+    assert repo.list_for_pool("pool-1")[0]["deviceId"] == "GPU-0"
+
+
+def test_an_unpinned_run_stores_an_empty_device_id():
+    repo = FakeLocalWorkRepository()
+    line = LocalWorkLine(repo)
+    run(line.put(make_run()))
+    assert repo.list_for_pool("pool-1")[0]["deviceId"] == ""
 
 
 def test_put_refuses_a_kind_that_is_not_offloadable():

@@ -21,11 +21,13 @@ MACHINE: PlacementType = "machine"
 
 @dataclass(frozen=True)
 class Placement:
-    """Where a run is to execute. ``machine_id`` empty means any machine in the pool."""
+    """Where a run is to execute. ``machine_id`` empty means any machine in the pool;
+    ``device_id`` empty means no device was pinned."""
 
     type: PlacementType = CLOUD
     pool_id: str = ""
     machine_id: str = ""
+    device_id: str = ""
 
     @property
     def is_machine(self) -> bool:

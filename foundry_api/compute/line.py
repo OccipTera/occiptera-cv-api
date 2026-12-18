@@ -52,6 +52,7 @@ class LocalWorkLine:
             "attemptId": run.attempt_id,
             "kind": run.kind.value,
             "machineId": run.requested_machine_id,
+            "deviceId": run.requested_device_id,
             "minVramMb": d.resources.min_vram_mb if d.resources is not None else 0,
             "runtimeRole": d.runtime,
         }

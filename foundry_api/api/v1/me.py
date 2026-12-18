@@ -58,6 +58,22 @@ class TrainingDefaults(StrictRequest):
     preset: Literal["fast", "balanced", "best"] | None = None
 
 
+def _is_compute_choice(choice: str) -> bool:
+    """``cloud``, ``machine``, ``machine:<id>`` or ``machine:<id>:<deviceId>``: the device id is the GPU's uuid."""
+    import re
+
+    from foundry_api.compute.devices import DEVICE_ID_MAX, DEVICE_ID_PATTERN
+
+    if choice in ("cloud", "machine"):
+        return True
+    if not choice.startswith("machine:"):
+        return False
+    machine_id, sep, device_id = choice[len("machine:"):].partition(":")
+    if not 1 <= len(machine_id) <= 64:
+        return False
+    return not sep or (len(device_id) <= DEVICE_ID_MAX and re.fullmatch(DEVICE_ID_PATTERN, device_id) is not None)
+
+
 class Preferences(StrictRequest):
     """Interface choices that follow you between browsers. Every field is optional;
     ``PATCH`` changes only the fields you send."""
@@ -68,7 +84,7 @@ class Preferences(StrictRequest):
     terminal_dock_collapsed: bool | None = None
     # The remembered "where to run" choice per workload kind (the cloud, or one of
     # the user's machines). Keys are offloadable kinds, values "cloud", "machine" (any of
-    # them) or "machine:<id>" (one machine).
+    # them), "machine:<id>" (one machine) or "machine:<id>:<deviceId>" (one GPU of it).
     compute_targets: dict[str, str] | None = None
 
     @field_validator("class_palette")
@@ -95,8 +111,10 @@ class Preferences(StrictRequest):
                 raise ValueError(f"computeTargets key {kind!r} is not a workload kind") from None
             if not workloads.offloadable(job_kind):
                 raise ValueError(f"computeTargets key {kind!r} cannot run on a machine")
-            if choice not in ("cloud", "machine") and not (choice.startswith("machine:") and 1 <= len(choice) - 8 <= 64):
-                raise ValueError(f"computeTargets[{kind}] must be 'cloud', 'machine' or 'machine:<id>'")
+            if not _is_compute_choice(choice):
+                raise ValueError(
+                    f"computeTargets[{kind}] must be 'cloud', 'machine', 'machine:<id>' or 'machine:<id>:<deviceId>'"
+                )
         return value
 
 

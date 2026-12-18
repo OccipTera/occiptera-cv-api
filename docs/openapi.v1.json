@@ -468,8 +468,21 @@
       },
       "ComputeTarget": {
         "additionalProperties": false,
-        "description": "``{\"type\": \"cloud\"}`` or ``{\"type\": \"machine\", \"machineId\": \"AG\u2026\"}`` (no id = any of my machines).",
+        "description": "``{\"type\": \"cloud\"}`` or ``{\"type\": \"machine\", \"machineId\": \"AG\u2026\", \"deviceId\": \"GPU-\u2026\"}``\n(no machine id = any of my machines; a device id pins one GPU of that machine).",
         "properties": {
+          "deviceId": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deviceid"
+          },
           "machineId": {
             "anyOf": [
               {
@@ -2238,6 +2251,28 @@
       "Placement": {
         "description": "Where a run runs (the run views carry it; cloud runs send none).",
         "properties": {
+          "deviceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deviceid"
+          },
+          "deviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Devicename"
+          },
           "machineId": {
             "anyOf": [
               {
@@ -3112,12 +3147,89 @@
         "title": "StartTrainingRun",
         "type": "object"
       },
+      "TargetDevice": {
+        "description": "One GPU of a machine target, as the picker shows it.",
+        "properties": {
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "deviceId": {
+            "title": "Deviceid",
+            "type": "string"
+          },
+          "freeVramMb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freevrammb"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "vramMb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vrammb"
+          }
+        },
+        "required": [
+          "deviceId"
+        ],
+        "title": "TargetDevice",
+        "type": "object"
+      },
       "TargetOut": {
         "properties": {
           "available": {
             "default": true,
             "title": "Available",
             "type": "boolean"
+          },
+          "devices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TargetDevice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Devices"
           },
           "machineId": {
             "anyOf": [
@@ -3168,6 +3280,17 @@
           "default": {
             "title": "Default",
             "type": "string"
+          },
+          "defaultDeviceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defaultdeviceid"
           },
           "targets": {
             "items": {
@@ -4388,7 +4511,7 @@
     },
     "/api/v1/compute/targets": {
       "get": {
-        "description": "The data behind the \"where to run\" picker for one workload.\n\n``default`` is the choice remembered for this workload (``cloud`` when none\nwas saved). A machine's ``reason`` when it is not available: ``offline``,\n``paused``, ``not_enough_vram``, ``gpus_disabled`` (every GPU was turned off on the machine),\n``update_required`` or ``workload_not_allowed``.",
+        "description": "The data behind the \"where to run\" picker for one workload.\n\n``default`` is the choice remembered for this workload (``cloud`` when none\nwas saved) and ``defaultDeviceId`` the remembered device when the saved\nchoice names one the machine still reports. A machine's ``reason`` when it\nis not available: ``offline``, ``paused``, ``not_enough_vram``,\n``gpus_disabled`` (every GPU was turned off on the machine),\n``update_required`` or ``workload_not_allowed``. Each machine target lists\nits ``devices`` \u2014 the machine's reported GPUs, in order \u2014 each with its own\n``reason`` when it cannot take this workload: ``disabled``, ``too_small``\nor ``busy`` (an offline machine's devices carry no ``freeVramMb`` and are\nnever ``busy``).",
         "operationId": "compute_targets",
         "parameters": [
           {

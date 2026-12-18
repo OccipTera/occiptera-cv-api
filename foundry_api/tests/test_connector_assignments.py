@@ -25,11 +25,12 @@ def _auth(credential: str) -> dict:
     return {"Authorization": f"Connector {credential}"}
 
 
-def start_machine_run(container, kind: JobKind, pool_id: str, machine_id: str = "", job: str = "1001", user_id: int = 1000):
+def start_machine_run(container, kind: JobKind, pool_id: str, machine_id: str = "", job: str = "1001", user_id: int = 1000,
+                      device_id: str = ""):
     return asyncio.run(
         container.services["runs"].start_run(
             job, kind, user_id, REQUEST,
-            placement=Placement(type="machine", pool_id=pool_id, machine_id=machine_id),
+            placement=Placement(type="machine", pool_id=pool_id, machine_id=machine_id, device_id=device_id),
         )
     )
 
@@ -173,6 +174,79 @@ def test_gpus_are_chosen_by_uuid_most_free_vram_first(env):
     assert res.status_code == 200
     # The one GPU it takes is the most free that meets the minimum.
     assert res.json()["gpuUuids"] == ["GPU-big"]
+
+
+def test_a_pinned_run_is_handed_exactly_the_pinned_gpu_even_when_another_has_more_free_memory(env):
+    client, container, _ = env
+    body = pair_machine(client)
+    pool = body["poolId"]
+    start_machine_run(container, JobKind.TRACKING_RUN, pool, job="1001", device_id="GPU-pinned")  # one GPU, 6000 MB
+    body_offer = {
+        "freeGpus": [
+            {"uuid": "GPU-pinned", "freeVramMb": 7000},
+            {"uuid": "GPU-big", "freeVramMb": 24000},
+        ],
+        "freeRamMb": 40000,
+        "freeDiskGb": 410,
+        "freeSlots": 1,
+        "roles": ["tracking"],
+        "kinds": ["tracking.run"],
+    }
+    res = client.post("/connector/v1/assignments:next", json=body_offer, headers=_auth(body["credential"]))
+    assert res.status_code == 200
+    # The pin wins over the most-free-VRAM rule: exactly the pinned GPU, not the bigger one.
+    assert res.json()["gpuUuids"] == ["GPU-pinned"]
+
+
+def test_a_pinned_run_is_not_handed_to_an_offer_without_its_gpu(env):
+    client, container, fakes = env
+    body = pair_machine(client)
+    pool = body["poolId"]
+    run = start_machine_run(container, JobKind.TRACKING_RUN, pool, job="1001", device_id="GPU-pinned")
+    # The offer holds another GPU with plenty of memory, but not the pinned one: the row is skipped.
+    res = client.post("/connector/v1/assignments:next", json=offer(gpu_uuid="GPU-other"), headers=_auth(body["credential"]))
+    assert res.status_code == 204
+    fresh = asyncio.run(container.services["runs"].get("1001", run.attempt_id))
+    assert fresh.state is RunState.QUEUED
+    assert fakes["line_repo"].list_for_pool(pool)  # the row stays in the line
+
+
+def test_a_pinned_run_is_skipped_when_the_offered_pinned_gpu_has_too_little_free_memory(env):
+    client, container, fakes = env
+    body = pair_machine(client)
+    pool = body["poolId"]
+    run = start_machine_run(container, JobKind.TRACKING_RUN, pool, job="1001", device_id="GPU-pinned")  # needs 6000 MB
+    # The pinned GPU is offered, but with too little free memory: the row is skipped.
+    res = client.post("/connector/v1/assignments:next", json=offer(gpu_uuid="GPU-pinned", free_vram=4000),
+                      headers=_auth(body["credential"]))
+    assert res.status_code == 204
+    fresh = asyncio.run(container.services["runs"].get("1001", run.attempt_id))
+    assert fresh.state is RunState.QUEUED
+    assert fakes["line_repo"].list_for_pool(pool)
+    # With enough free memory the same row is taken, on exactly the pinned GPU.
+    res = client.post("/connector/v1/assignments:next", json=offer(gpu_uuid="GPU-pinned", free_vram=21000),
+                      headers=_auth(body["credential"]))
+    assert res.status_code == 200
+    assert res.json()["gpuUuids"] == ["GPU-pinned"]
+
+
+def test_the_run_assigned_audit_says_whether_the_run_was_pinned(env, caplog):
+    import logging
+
+    client, container, _ = env
+    body = pair_machine(client)
+    pool = body["poolId"]
+    headers = _auth(body["credential"])
+    caplog.set_level(logging.INFO, logger="foundry.audit")
+    start_machine_run(container, JobKind.TRACKING_RUN, pool, job="1001")  # unpinned
+    res = client.post("/connector/v1/assignments:next", json=offer(), headers=headers)
+    assert res.status_code == 200
+    start_machine_run(container, JobKind.TRACKING_RUN, pool, job="1002", device_id="GPU-pinned")
+    res = client.post("/connector/v1/assignments:next", json=offer(gpu_uuid="GPU-pinned"), headers=headers)
+    assert res.status_code == 200
+    assigned = [r for r in caplog.records if r.name == "foundry.audit" and r.audit_event == "compute.run_assigned"]
+    # The line serves oldest first: the unpinned run's assignment is audited first.
+    assert [r.audit_fields["pinned"] for r in assigned] == [False, True]
 
 
 def test_release_does_not_use_up_a_try_and_three_releases_make_the_machine_busy(env):

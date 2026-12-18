@@ -39,6 +39,8 @@ from foundry_api.auth.ownership import (
 )
 from foundry_api.compute.targets import (
     ComputeTarget,
+    DeviceNotFound,
+    DeviceUnavailable,
     MachineNotFound,
     NoMachines,
     TargetNotAllowed,
@@ -161,7 +163,7 @@ async def dispatch_training(job_id: str, body: StartTrainingRun, request: Reques
             JobKind.TRAINING_RUN, body.target, user.user_id,
             compute=request.app.state.container.services.get("compute"), saved=saved_choice,
         )
-    except (TargetNotAllowed, MachineNotFound, NoMachines) as exc:
+    except (TargetNotAllowed, MachineNotFound, NoMachines, DeviceNotFound, DeviceUnavailable) as exc:
         raise to_http(exc) from exc
     try:
         await runs.ensure_capacity(user.user_id)

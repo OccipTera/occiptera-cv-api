@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from cvf_core.domain.workloads import WorkloadDescriptor
+from foundry_api.compute.devices import gpu_uuid_for
 from foundry_api.compute.run_token import mint_run_token
 from foundry_api.compute.workloads import bundle_for
 from foundry_api.dispatch.runs import RunRecord
@@ -28,14 +29,24 @@ ENV_ALLOWLIST = (
 Offer = dict[str, Any]
 
 
-def choose_gpus(offer: Offer, descriptor: WorkloadDescriptor) -> list[str]:
+def choose_gpus(offer: Offer, descriptor: WorkloadDescriptor, device_id: str = "") -> list[str]:
     """The GPUs a run takes, by UUID: the most free VRAM first, each meeting the
     descriptor's per-GPU minimum, as many as the descriptor asks (none for a CPU-only workload).
 
     UUIDs, not indexes: ``nvidia-smi`` numbers GPUs by PCI bus and CUDA by
     speed, so on a mixed machine index 0 can be two different cards.
+
+    A pinned run (``device_id`` non-empty) takes exactly that GPU, and only when
+    the offer holds it with enough free memory; otherwise it takes none.
     """
     if descriptor.resources is None or descriptor.resources.gpus <= 0:
+        return []
+    if device_id:
+        pinned = gpu_uuid_for(device_id)
+        for g in offer.get("freeGpus") or []:
+            if (isinstance(g, dict) and str(g.get("uuid") or "") == pinned
+                    and int(g.get("freeVramMb") or 0) >= descriptor.resources.min_vram_mb):
+                return [pinned]
         return []
     need = descriptor.resources.gpus
     minimum = descriptor.resources.min_vram_mb
@@ -70,7 +81,7 @@ def build_assignment(
     assert resources is not None  # an offloadable kind always declares resources
     role = descriptor.runtime
     bundle = bundle_for(role)
-    gpu_uuids = choose_gpus(offer, descriptor)
+    gpu_uuids = choose_gpus(offer, descriptor, run.requested_device_id)
     env = {
         "WORKER_MODE": "assigned",
         "WORKER_API_URL": api_public_url,

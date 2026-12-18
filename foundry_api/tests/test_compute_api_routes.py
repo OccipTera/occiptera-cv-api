@@ -193,7 +193,7 @@ def test_a_paired_machine_appears_online_with_its_gpus(env):
     headers = {"Authorization": f"Connector {paired['credential']}"}
     client.post("/connector/v1/heartbeat", json={
         "connectorVersion": "0.1.0", "status": "idle",
-        "capabilities": {"gpus": [{"name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
+        "capabilities": {"gpus": [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
     }, headers=headers)
     res = client.get("/api/v1/compute/machines")
     assert res.status_code == 200
@@ -270,7 +270,7 @@ def test_targets_list_an_available_machine(env):
     headers = {"Authorization": f"Connector {paired['credential']}"}
     client.post("/connector/v1/heartbeat", json={
         "connectorVersion": "0.1.0", "status": "idle",
-        "capabilities": {"gpus": [{"name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
+        "capabilities": {"gpus": [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
     }, headers=headers)
     res = client.get("/api/v1/compute/targets", params={"kind": "tracking.run"})
     body = res.json()
@@ -303,7 +303,7 @@ def test_targets_reason_is_paused_when_the_machine_is_paused(env):
     headers = {"Authorization": f"Connector {paired['credential']}"}
     client.post("/connector/v1/heartbeat", json={
         "connectorVersion": "0.1.0", "status": "idle",
-        "capabilities": {"gpus": [{"name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
+        "capabilities": {"gpus": [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
     }, headers=headers)
     row = fakes["connector_repo"].get(paired["poolId"], paired["connectorId"])
     fakes["connector_repo"].update_if_match(
@@ -321,7 +321,7 @@ def test_targets_reason_is_not_enough_vram_when_the_free_vram_is_low(env):
     # 4 GB free, but tracking needs 6 GB.
     client.post("/connector/v1/heartbeat", json={
         "connectorVersion": "0.1.0", "status": "idle",
-        "capabilities": {"gpus": [{"name": "RTX 3050", "vramMb": 8192, "freeVramMb": 4096}]},
+        "capabilities": {"gpus": [{"uuid": "GPU-0", "name": "RTX 3050", "vramMb": 8192, "freeVramMb": 4096}]},
     }, headers=headers)
     machine = [t for t in client.get("/api/v1/compute/targets", params={"kind": "tracking.run"}).json()["targets"]
                if t["type"] == "machine"][0]
@@ -334,7 +334,7 @@ def test_targets_reason_is_update_required_when_the_connector_is_old(env):
     headers = {"Authorization": f"Connector {paired['credential']}"}
     client.post("/connector/v1/heartbeat", json={
         "connectorVersion": "0.0.9", "status": "idle",
-        "capabilities": {"gpus": [{"name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
+        "capabilities": {"gpus": [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
     }, headers=headers)
     machine = [t for t in client.get("/api/v1/compute/targets", params={"kind": "tracking.run"}).json()["targets"]
                if t["type"] == "machine"][0]
@@ -347,7 +347,7 @@ def test_targets_reason_is_workload_not_allowed_when_the_kind_is_switched_off(en
     headers = {"Authorization": f"Connector {paired['credential']}"}
     client.post("/connector/v1/heartbeat", json={
         "connectorVersion": "0.1.0", "status": "idle",
-        "capabilities": {"gpus": [{"name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
+        "capabilities": {"gpus": [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
     }, headers=headers)
     # The machine only allows tracking, not training.
     row = fakes["connector_repo"].get(paired["poolId"], paired["connectorId"])
@@ -369,7 +369,7 @@ def test_targets_default_is_the_saved_choice_for_the_kind(env):
     headers = {"Authorization": f"Connector {paired['credential']}"}
     client.post("/connector/v1/heartbeat", json={
         "connectorVersion": "0.1.0", "status": "idle",
-        "capabilities": {"gpus": [{"name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
+        "capabilities": {"gpus": [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
     }, headers=headers)
     client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": "machine"}})
     body = client.get("/api/v1/compute/targets", params={"kind": "tracking.run"}).json()
@@ -580,6 +580,82 @@ def test_a_cloud_run_has_no_placement_or_waiting(env):
     assert body.get("waiting") is None
 
 
+def test_a_pinned_run_view_shows_the_device(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    body = res.json()
+    assert body["placement"]["deviceId"] == "GPU-0"
+    assert body["placement"]["deviceName"] == "RTX 3090"
+
+
+def test_an_unpinned_machine_run_view_has_no_device_fields(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    run_id = _start_machine_run(client, container, fakes, paired)
+    body = client.get(f"/api/v1/jobs/1004/tracking-runs/{run_id}").json()
+    assert body["placement"]["deviceId"] is None
+    assert body["placement"]["deviceName"] is None
+
+
+def test_a_pinned_queued_run_whose_device_is_gone_says_device_unavailable(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    # The machine stops reporting the pinned GPU.
+    _beat_gpus(client, paired, [{"uuid": "GPU-1", "name": "Other", "vramMb": 24576, "freeVramMb": 21000}])
+    body = client.get(f"/api/v1/jobs/1004/tracking-runs/{run_id}").json()
+    assert body["waiting"]["reason"] == "device_unavailable"
+
+
+def test_a_pinned_queued_run_whose_device_is_disabled_says_device_unavailable(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    # The pinned GPU is disabled afterwards.
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000, "disabled": True}])
+    body = client.get(f"/api/v1/jobs/1004/tracking-runs/{run_id}").json()
+    assert body["waiting"]["reason"] == "device_unavailable"
+
+
+def test_a_pinned_run_on_an_offline_machine_still_says_machine_offline(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    # The machine goes offline: the offline reason stays first, whatever the device says.
+    row = fakes["connector_repo"].get(paired["poolId"], paired["connectorId"])
+    fakes["connector_repo"].update_if_match(
+        {"PartitionKey": paired["poolId"], "RowKey": paired["connectorId"],
+         "lastSeenAt": (datetime.now(UTC) - timedelta(hours=1)).isoformat()},
+        row["etag"],
+    )
+    body = client.get(f"/api/v1/jobs/1004/tracking-runs/{run_id}").json()
+    assert body["waiting"]["reason"] == "machine_offline"
+
+
+def test_a_healthy_pinned_queued_run_shows_the_old_waiting_reasons(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    # The machine is online and idle and the pinned GPU is healthy: the reason is the old one.
+    body = client.get(f"/api/v1/jobs/1004/tracking-runs/{run_id}").json()
+    assert body["waiting"]["reason"] == "queued"
+
+
 # -- the remembered choice -------------------------------------------------------
 
 
@@ -614,9 +690,9 @@ def test_machines_report_a_disabled_gpu(env):
     client, _, _ = env
     paired = pair_machine(client)
     _beat_gpus(client, paired, [
-        {"name": "A", "vramMb": 24576, "freeVramMb": 21000, "disabled": True},
-        {"name": "B", "vramMb": 24576, "freeVramMb": 21000},
-        {"name": "C", "vramMb": 24576, "freeVramMb": 21000, "disabled": "yes"},
+        {"uuid": "GPU-0", "name": "A", "vramMb": 24576, "freeVramMb": 21000, "disabled": True},
+        {"uuid": "GPU-1", "name": "B", "vramMb": 24576, "freeVramMb": 21000},
+        {"uuid": "GPU-2", "name": "C", "vramMb": 24576, "freeVramMb": 21000, "disabled": "yes"},
     ])
     gpus = client.get("/api/v1/compute/machines").json()["items"][0]["gpus"]
     assert [g["disabled"] for g in gpus] == [True, False, False]
@@ -625,7 +701,7 @@ def test_machines_report_a_disabled_gpu(env):
 def test_targets_reason_is_gpus_disabled_when_every_gpu_is_off(env):
     client, _, _ = env
     paired = pair_machine(client)
-    _beat_gpus(client, paired, [{"name": "A", "vramMb": 24576, "freeVramMb": 21000, "disabled": True}])
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "A", "vramMb": 24576, "freeVramMb": 21000, "disabled": True}])
     machine = _target(client)
     assert machine["available"] is False and machine["reason"] == "gpus_disabled"
 
@@ -634,8 +710,8 @@ def test_a_disabled_gpu_that_would_fit_does_not_hide_not_enough_vram(env):
     client, _, _ = env
     paired = pair_machine(client)
     _beat_gpus(client, paired, [
-        {"name": "Small", "vramMb": 8192, "freeVramMb": 4096},
-        {"name": "Big", "vramMb": 24576, "freeVramMb": 21000, "disabled": True},
+        {"uuid": "GPU-0", "name": "Small", "vramMb": 8192, "freeVramMb": 4096},
+        {"uuid": "GPU-1", "name": "Big", "vramMb": 24576, "freeVramMb": 21000, "disabled": True},
     ])
     machine = _target(client)
     assert machine["available"] is False and machine["reason"] == "not_enough_vram"
@@ -645,7 +721,225 @@ def test_a_machine_with_an_enabled_gpu_that_fits_is_available_beside_a_disabled_
     client, _, _ = env
     paired = pair_machine(client)
     _beat_gpus(client, paired, [
-        {"name": "Off", "vramMb": 24576, "freeVramMb": 21000, "disabled": True},
-        {"name": "On", "vramMb": 24576, "freeVramMb": 21000},
+        {"uuid": "GPU-0", "name": "Off", "vramMb": 24576, "freeVramMb": 21000, "disabled": True},
+        {"uuid": "GPU-1", "name": "On", "vramMb": 24576, "freeVramMb": 21000},
     ])
     assert _target(client)["available"] is True
+
+
+# -- the device pin -----------------------------------------------------------------
+
+
+def _start_pinned(client, container, paired, device_id):
+    _seed_trackable(container)
+    return client.post(
+        "/api/v1/jobs/1004/tracking-runs",
+        json={"modelId": "-1", "target": {"type": "machine", "machineId": paired["connectorId"], "deviceId": device_id}},
+    )
+
+
+def test_starting_tracking_with_a_device_pin_records_it_on_the_run(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    row = fakes["run_repo"].get("1004", res.json()["runId"])
+    assert row["requestedDeviceId"] == "GPU-0"
+    assert row["requestedMachineId"] == paired["connectorId"]
+
+
+def test_starting_tracking_for_an_unknown_device_is_404(env):
+    client, container, _ = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-X")
+    assert res.status_code == 404
+    assert res.json()["code"] == "compute.device_not_found"
+
+
+def test_starting_tracking_for_another_users_device_is_404(env):
+    client, container, _ = env
+    _seed_trackable(container)
+    paired = pair_machine(client, name="Desk PC")
+    with _as_user(client, OTHER) as other:
+        other_machine = pair_machine(other, name="Other box")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    client.post("/connector/v1/heartbeat", json={
+        "connectorVersion": "0.1.0", "status": "idle",
+        "capabilities": {"gpus": [{"uuid": "GPU-X", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}]},
+    }, headers={"Authorization": f"Connector {other_machine['credential']}"})
+    # The pin is looked up in the chosen machine's own GPUs only: the other user's device is not found.
+    res = _start_pinned(client, container, paired, "GPU-X")
+    assert res.status_code == 404
+    assert res.json()["code"] == "compute.device_not_found"
+
+
+def test_each_machine_target_lists_its_own_devices(env):
+    client, container, _ = env
+    _seed_trackable(container)
+    first = pair_machine(client, name="Desk PC")
+    second = pair_machine(client, name="Laptop")
+    _beat_gpus(client, first, [
+        {"uuid": "GPU-A0", "name": "A0", "vramMb": 24576, "freeVramMb": 21000},
+        {"uuid": "GPU-A1", "name": "A1", "vramMb": 24576, "freeVramMb": 21000},
+    ])
+    _beat_gpus(client, second, [
+        {"uuid": "GPU-B0", "name": "B0", "vramMb": 24576, "freeVramMb": 21000},
+        {"uuid": "GPU-B1", "name": "B1", "vramMb": 24576, "freeVramMb": 21000},
+    ])
+    body = client.get("/api/v1/compute/targets", params={"kind": "tracking.run"}).json()
+    by_id = {t["machineId"]: t for t in body["targets"] if t["type"] == "machine"}
+    assert [d["deviceId"] for d in by_id[first["connectorId"]]["devices"]] == ["GPU-A0", "GPU-A1"]
+    assert [d["deviceId"] for d in by_id[second["connectorId"]]["devices"]] == ["GPU-B0", "GPU-B1"]
+    # A device of the first machine sent with the second machine's id is not found.
+    res = client.post(
+        "/api/v1/jobs/1004/tracking-runs",
+        json={"modelId": "-1", "target": {"type": "machine", "machineId": second["connectorId"], "deviceId": "GPU-A0"}},
+    )
+    assert res.status_code == 404
+    assert res.json()["code"] == "compute.device_not_found"
+
+
+def test_starting_tracking_for_a_disabled_device_is_409(env):
+    client, container, _ = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000, "disabled": True}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 409
+    assert res.json()["code"] == "compute.device_disabled"
+
+
+def test_starting_tracking_for_a_too_small_device_is_422(env):
+    client, container, _ = env
+    paired = pair_machine(client, name="Desk PC")
+    # 4 GB of memory, but tracking needs 6 GB.
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3050", "vramMb": 4096, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 422
+    assert res.json()["code"] == "compute.device_too_small"
+
+
+def test_starting_tracking_for_a_busy_device_is_409(env):
+    client, container, _ = env
+    paired = pair_machine(client, name="Desk PC")
+    # The GPU has the memory, but only 4 GB of it is free and tracking needs 6 GB.
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 4096}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 409
+    assert res.json()["code"] == "compute.device_busy"
+
+
+def test_a_device_id_without_a_machine_id_or_with_the_cloud_is_422(env):
+    client, container, _ = env
+    _seed_trackable(container)
+    assert client.post("/api/v1/jobs/1004/tracking-runs",
+                       json={"modelId": "-1", "target": {"type": "machine", "deviceId": "GPU-0"}}).status_code == 422
+    assert client.post("/api/v1/jobs/1004/tracking-runs",
+                       json={"modelId": "-1", "target": {"type": "cloud", "deviceId": "GPU-0"}}).status_code == 422
+
+
+def test_an_offline_machines_devices_carry_no_free_vram_and_a_pin_is_accepted(env):
+    client, container, fakes = env
+    _seed_trackable(container)
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 4096}])
+    row = fakes["connector_repo"].get(paired["poolId"], paired["connectorId"])
+    fakes["connector_repo"].update_if_match(
+        {"PartitionKey": paired["poolId"], "RowKey": paired["connectorId"],
+         "lastSeenAt": (datetime.now(UTC) - timedelta(hours=1)).isoformat()},
+        row["etag"],
+    )
+    machine = _target(client)
+    assert machine["reason"] == "offline"
+    devices = machine["devices"]
+    assert len(devices) == 1
+    assert devices[0]["deviceId"] == "GPU-0"
+    # An offline machine's free memory is stale: it is not sent, and busy is not judged.
+    assert "freeVramMb" not in devices[0]
+    assert devices[0]["available"] is True and "reason" not in devices[0]
+    # A pin on the offline machine's device is accepted: the run waits for it.
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    assert fakes["run_repo"].get("1004", res.json()["runId"])["requestedDeviceId"] == "GPU-0"
+
+
+def test_a_saved_device_pin_that_is_gone_starts_on_the_machine_with_no_device(env):
+    client, container, fakes = env
+    _seed_trackable(container)
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    saved = f"machine:{paired['connectorId']}:GPU-X"
+    assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": saved}}).status_code == 200
+    res = client.post("/api/v1/jobs/1004/tracking-runs", json={"modelId": "-1"})
+    assert res.status_code == 202, res.text
+    row = fakes["run_repo"].get("1004", res.json()["runId"])
+    assert row["requestedMachineId"] == paired["connectorId"]
+    assert row["requestedDeviceId"] == ""
+
+
+def test_a_saved_good_device_pin_is_used(env):
+    client, container, fakes = env
+    _seed_trackable(container)
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    saved = f"machine:{paired['connectorId']}:GPU-0"
+    assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": saved}}).status_code == 200
+    res = client.post("/api/v1/jobs/1004/tracking-runs", json={"modelId": "-1"})
+    assert res.status_code == 202, res.text
+    assert fakes["run_repo"].get("1004", res.json()["runId"])["requestedDeviceId"] == "GPU-0"
+
+
+def test_compute_targets_preference_accepts_and_refuses_device_forms(env):
+    client, _, _ = env
+    paired = pair_machine(client)
+    machine_id = paired["connectorId"]
+    # Accepted: a device pin, and a device id that contains a colon.
+    assert client.patch("/api/v1/me/preferences",
+                       json={"computeTargets": {"tracking.run": f"machine:{machine_id}:GPU-0"}}).status_code == 200
+    assert client.patch("/api/v1/me/preferences",
+                       json={"computeTargets": {"tracking.run": f"machine:{machine_id}:GPU-0:extra"}}).status_code == 200
+    # Refused: an empty machine id, an empty device, a device that does not match the pattern, a device over the limit.
+    assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": "machine:"}}).status_code == 422
+    assert client.patch("/api/v1/me/preferences",
+                       json={"computeTargets": {"tracking.run": f"machine:{machine_id}:"}}).status_code == 422
+    assert client.patch("/api/v1/me/preferences",
+                       json={"computeTargets": {"tracking.run": f"machine:{machine_id}:GPU 0"}}).status_code == 422
+    assert client.patch("/api/v1/me/preferences",
+                       json={"computeTargets": {"tracking.run": f"machine:{machine_id}:{'G' * 129}"}}).status_code == 422
+
+
+def test_targets_default_device_id_is_the_saved_device_while_the_machine_reports_it(env):
+    client, _, _ = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [
+        {"uuid": "GPU-0", "name": "A", "vramMb": 24576, "freeVramMb": 21000},
+        {"uuid": "GPU-1", "name": "B", "vramMb": 24576, "freeVramMb": 21000},
+    ])
+    # No saved choice: no default device.
+    assert "defaultDeviceId" not in client.get("/api/v1/compute/targets", params={"kind": "tracking.run"}).json()
+    # A saved device the machine reports: offered, and the default names the machine.
+    saved = f"machine:{paired['connectorId']}:GPU-1"
+    assert client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": saved}}).status_code == 200
+    body = client.get("/api/v1/compute/targets", params={"kind": "tracking.run"}).json()
+    assert body["defaultDeviceId"] == "GPU-1"
+    assert body["default"] == f"machine:{paired['connectorId']}"
+    # A saved device the machine does not report: not offered.
+    client.patch("/api/v1/me/preferences", json={"computeTargets": {"tracking.run": f"machine:{paired['connectorId']}:GPU-X"}})
+    assert "defaultDeviceId" not in client.get("/api/v1/compute/targets", params={"kind": "tracking.run"}).json()
+
+
+def test_retarget_clears_the_requested_device_id(env):
+    client, container, fakes = env
+    _seed_trackable(container)
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    assert fakes["run_repo"].get("1004", run_id)["requestedDeviceId"] == "GPU-0"
+    res = client.post(f"/api/v1/jobs/1004/runs/{run_id}/retarget", json={"target": {"type": "cloud"}})
+    assert res.status_code == 200, res.text
+    row = fakes["run_repo"].get("1004", run_id)
+    assert row["requestedDeviceId"] == ""
+    assert row["requestedMachineId"] == ""

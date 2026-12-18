@@ -217,6 +217,7 @@ class RunService:
             placement_type=MACHINE if on_machine else CLOUD,
             pool_id=placement.pool_id if on_machine else "",
             requested_machine_id=placement.machine_id if on_machine else "",
+            requested_device_id=placement.device_id if on_machine else "",
             queue_prefix=get_tunables().dispatch_queue_prefix,
         )
         created = await asyncio.to_thread(self._repo.create, run.to_entity())
@@ -280,6 +281,7 @@ class RunService:
             run.placement_type = CLOUD
             run.pool_id = ""
             run.requested_machine_id = ""
+            run.requested_device_id = ""
             run.queued_at = utcnow()
             run.waiting_since = None
             return run

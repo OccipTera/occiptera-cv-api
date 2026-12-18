@@ -36,6 +36,7 @@ from foundry_api.api.connector.schemas import (
 from foundry_api.audit import audit
 from foundry_api.compute.assignment import build_assignment
 from foundry_api.compute.bundle_store import BundleUnavailable
+from foundry_api.compute.devices import gpu_uuid_for
 from foundry_api.compute.models import ConnectorRecord
 from foundry_api.compute.service import MachineNotFoundError, PairingCodeInvalid
 from foundry_api.compute.workloads import bundle_for
@@ -349,6 +350,10 @@ def build_router() -> APIRouter:
             machine_id = str(row.get("machineId") or "")
             if machine_id and machine_id != connector.connector_id:
                 continue
+            # A row pinned to a device is only this machine's when the offer holds that GPU with enough free memory.
+            device_id = str(row.get("deviceId") or "")
+            if device_id and offered_gpus.get(gpu_uuid_for(device_id), -1) < descriptor.resources.min_vram_mb:
+                continue
             # The kind must be allowed by the server for this machine and offered by the connector.
             if kind_value not in machine_kinds or kind_value not in offer_kinds:
                 continue
@@ -388,7 +393,8 @@ def build_router() -> APIRouter:
                     await service.delete_line_row(connector.pool_id, str(row["RowKey"]))
                 continue
             audit("compute.run_assigned", user=run.user_id, pool=connector.pool_id,
-                  connector=connector.connector_id, job=run.job_id, attempt=run.attempt_id)
+                  connector=connector.connector_id, job=run.job_id, attempt=run.attempt_id,
+                  pinned=bool(run.requested_device_id))
             settings = request.app.state.container.settings
             assignment = build_assignment(
                 run=run,
