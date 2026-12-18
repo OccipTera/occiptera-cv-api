@@ -47,6 +47,8 @@ class DatasetView(CamelModel):
     source_job_ids: list[str]
     # The first source job's video file; None once that job is gone.
     source_video: str | None = None
+    # What people call the first source job; None once that job is gone.
+    job_name: str | None = None
     job_deleted: bool = False
     version_count: int = 0
     newest_version: DatasetVersion | None = None
@@ -93,13 +95,16 @@ async def _dataset_view(request: Request, dataset: dict[str, Any]) -> dict[str, 
     newest = (ready or versions or [None])[0]
     job_service = get_job_service(request)
     first_job = await job_service.get_job(dataset["sourceJobIds"][0]) if dataset["sourceJobIds"] else None
+    if first_job is not None:
+        await job_service.ensure_names([first_job])
     outputs = 0
     for job_id in dataset["sourceJobIds"]:
         for output in await outputs_api._outputs(request, job_id, None):
             if output["versionId"] in {v["versionId"] for v in versions}:
                 outputs += 1
     return {
-        **dataset, "sourceVideo": first_job.video_file if first_job else None, "jobDeleted": first_job is None,
+        **dataset, "sourceVideo": first_job.video_file if first_job else None,
+        "jobName": job_service.display_name(first_job) if first_job else None, "jobDeleted": first_job is None,
         "versionCount": len(versions), "newestVersion": _version_view(newest) if newest else None,
         "frameCount": newest["frameCount"] if newest else 0, "classCounts": newest["classCounts"] if newest else {},
         "outputsCount": outputs,

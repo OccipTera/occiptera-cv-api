@@ -188,3 +188,33 @@ def test_a_waiting_run_shows_the_stage_as_queued(env):
     entries = {i["jobId"]: i for i in client.get("/api/v1/jobs").json()["items"]}
     assert entries["job-wait-q"]["live"]["stage"] == "queued"
     assert entries["job-wait-r"]["live"]["stage"] == "queued"
+
+
+def test_a_job_created_with_a_name_keeps_it_cleaned(env):
+    client, container = env
+    res = client.post("/api/v1/jobs", json={"name": "  Night   shift  ", "classes": []})
+    assert res.status_code == 201 and res.json()["name"] == "Night shift"
+    assert container.job_repo.get(res.json()["jobId"])["name"] == "Night shift"
+    assert client.get("/api/v1/jobs").json()["items"][0]["name"] == "Night shift"
+
+
+def test_a_name_longer_than_the_limit_is_cut_to_80_characters(env):
+    client, _ = env
+    res = client.post("/api/v1/jobs", json={"name": "x" * 120})
+    assert res.status_code == 201 and res.json()["name"] == "x" * 80
+
+
+@pytest.mark.parametrize("name", ["", "   ", "\t\n"])
+def test_an_empty_name_is_refused_and_creates_no_job(env, name):
+    client, container = env
+    before = client.get("/api/v1/jobs").json()["total"]
+    res = client.post("/api/v1/jobs", json={"name": name})
+    assert res.status_code == 422
+    assert client.get("/api/v1/jobs").json()["total"] == before
+
+
+def test_omitting_the_name_keeps_the_default(env):
+    client, container = env
+    res = client.post("/api/v1/jobs", json={"classes": []})
+    assert res.status_code == 201 and res.json()["name"] == "Untitled job"
+    assert not container.job_repo.get(res.json()["jobId"]).get("name")

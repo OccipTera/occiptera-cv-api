@@ -213,6 +213,7 @@ class JobList(CamelModel):
 
 class CreateJob(StrictRequest):
     classes: list[ClassIn] = Field(default_factory=list, max_length=MAX_CLASSES)
+    name: str | None = Field(default=None, description="Optional job name, 1 to 80 characters once trimmed.")
 
 
 @router.get(
@@ -540,14 +541,22 @@ async def create_job(
 ) -> JobCard:
     """Creates an empty draft owned by you, with the given classes, in one call
     (instead of reserving an id, saving the draft and adding each class)."""
+    name = None
+    if "name" in body.model_fields_set and body.name is not None:
+        name = clean_name(body.name)
+        if not name:
+            raise HTTPException(status_code=422, detail="Job name must be 1 to 80 characters.")
     container = request.app.state.container
     job_id = str(await asyncio.to_thread(container.counter_repo.allocate, "job_id", get_tunables().first_job_id))
-    job = await get_job_service(request).upsert_job(job_id, draft=True, user_id=user.user_id)
+    service = get_job_service(request)
+    job = await service.upsert_job(job_id, draft=True, user_id=user.user_id)
+    if name:
+        job = await service.rename(job_id, name)
     classes = get_classes_service(request)
     for item in body.classes:
         await classes.create(job_id, item.model_dump(exclude_none=True))
     response.headers["Location"] = f"/api/v1/jobs/{job_id}"
-    card = job.to_summary_dict()
+    card = {**job.to_summary_dict(), "name": service.display_name(job)}
     return JobCard(**{to_camel(k): v for k, v in card.items()})
 
 

@@ -508,6 +508,18 @@
             "maxItems": 200,
             "title": "Classes",
             "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional job name, 1 to 80 characters once trimmed.",
+            "title": "Name"
           }
         },
         "title": "CreateJob",
@@ -927,6 +939,17 @@
             "default": false,
             "title": "Jobdeleted",
             "type": "boolean"
+          },
+          "jobName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobname"
           },
           "name": {
             "title": "Name",
