@@ -115,7 +115,7 @@ def check(version: dict[str, Any], class_names: dict[str, str] | None) -> list[R
         elif unnamed:
             found.append(ReadinessWarning(
                 "unnamed_class", "warn",
-                f"Classes {_listed([_cut(name_of(i)) or f'class {i}' for i in unnamed])} have no real names, "
+                f"Classes {_listed([_cut(name_of(i)) or i for i in unnamed])} have no real names, "
                 f"so the trained model will report what it finds under those names.",
                 "Rename the classes in the job and publish again.", tuple(unnamed)))
 
