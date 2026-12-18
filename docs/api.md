@@ -200,6 +200,10 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 
 | Code | HTTP | Meaning |
 |---|---|---|
+| `compute.device_busy` | 409 | The device is busy; try another or wait. |
+| `compute.device_disabled` | 409 | The device was turned off on the machine. |
+| `compute.device_not_found` | 404 | The device does not exist on that machine. |
+| `compute.device_too_small` | 422 | The device does not have the memory this workload needs. |
 | `compute.machine_not_found` | 404 | The machine does not exist or is not yours. |
 | `compute.no_machines` | 409 | You have no machine paired yet. |
 | `compute.retarget_conflict` | 409 | The run was picked up on the machine before it could move. |

@@ -580,6 +580,82 @@ def test_a_cloud_run_has_no_placement_or_waiting(env):
     assert body.get("waiting") is None
 
 
+def test_a_pinned_run_view_shows_the_device(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    body = res.json()
+    assert body["placement"]["deviceId"] == "GPU-0"
+    assert body["placement"]["deviceName"] == "RTX 3090"
+
+
+def test_an_unpinned_machine_run_view_has_no_device_fields(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    run_id = _start_machine_run(client, container, fakes, paired)
+    body = client.get(f"/api/v1/jobs/1004/tracking-runs/{run_id}").json()
+    assert body["placement"]["deviceId"] is None
+    assert body["placement"]["deviceName"] is None
+
+
+def test_a_pinned_queued_run_whose_device_is_gone_says_device_unavailable(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    # The machine stops reporting the pinned GPU.
+    _beat_gpus(client, paired, [{"uuid": "GPU-1", "name": "Other", "vramMb": 24576, "freeVramMb": 21000}])
+    body = client.get(f"/api/v1/jobs/1004/tracking-runs/{run_id}").json()
+    assert body["waiting"]["reason"] == "device_unavailable"
+
+
+def test_a_pinned_queued_run_whose_device_is_disabled_says_device_unavailable(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    # The pinned GPU is disabled afterwards.
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000, "disabled": True}])
+    body = client.get(f"/api/v1/jobs/1004/tracking-runs/{run_id}").json()
+    assert body["waiting"]["reason"] == "device_unavailable"
+
+
+def test_a_pinned_run_on_an_offline_machine_still_says_machine_offline(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    # The machine goes offline: the offline reason stays first, whatever the device says.
+    row = fakes["connector_repo"].get(paired["poolId"], paired["connectorId"])
+    fakes["connector_repo"].update_if_match(
+        {"PartitionKey": paired["poolId"], "RowKey": paired["connectorId"],
+         "lastSeenAt": (datetime.now(UTC) - timedelta(hours=1)).isoformat()},
+        row["etag"],
+    )
+    body = client.get(f"/api/v1/jobs/1004/tracking-runs/{run_id}").json()
+    assert body["waiting"]["reason"] == "machine_offline"
+
+
+def test_a_healthy_pinned_queued_run_shows_the_old_waiting_reasons(env):
+    client, container, fakes = env
+    paired = pair_machine(client, name="Desk PC")
+    _beat_gpus(client, paired, [{"uuid": "GPU-0", "name": "RTX 3090", "vramMb": 24576, "freeVramMb": 21000}])
+    res = _start_pinned(client, container, paired, "GPU-0")
+    assert res.status_code == 202, res.text
+    run_id = res.json()["runId"]
+    # The machine is online and idle and the pinned GPU is healthy: the reason is the old one.
+    body = client.get(f"/api/v1/jobs/1004/tracking-runs/{run_id}").json()
+    assert body["waiting"]["reason"] == "queued"
+
+
 # -- the remembered choice -------------------------------------------------------
 
 

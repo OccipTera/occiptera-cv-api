@@ -8,6 +8,9 @@ from typing import Any, Generic, TypeVar
 from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
+from cvf_core.domain import workloads
+from foundry_api.compute.devices import device_reason, find_device
+
 T = TypeVar("T")
 
 
@@ -35,6 +38,8 @@ class Placement(CamelModel):
     machine_id: str | None = None
     machine_name: str | None = None
     requested: str = "any"
+    device_id: str | None = None
+    device_name: str | None = None
 
 
 class Waiting(CamelModel):
@@ -57,11 +62,21 @@ def placement_view(run: Any, machines: list[Any] | None = None) -> Placement | N
     name = None
     if machines:
         name = next((m.name for m in machines if m.connector_id == machine_id), None)
+    device_id = getattr(run, "requested_device_id", "") or None
+    device_name = None
+    if device_id and machines:
+        machine = next((m for m in machines if m.connector_id == machine_id), None)
+        if machine is not None:
+            gpu = find_device(machine.capabilities, device_id)
+            if gpu is not None:
+                device_name = str(gpu.get("name") or "") or None
     return Placement(
         type="machine",
         machine_id=machine_id or None,
         machine_name=name,
         requested=getattr(run, "requested_machine_id", "") or "any",
+        device_id=device_id,
+        device_name=device_name,
     )
 
 
@@ -85,9 +100,22 @@ def waiting_view(run: Any, machines: list[Any] | None) -> Waiting | None:
             machine = candidates[0]
             if not machine.online():
                 reason = "machine_offline"
+            elif _device_unavailable(run, machine):
+                reason = "device_unavailable"
             elif machine.status == "paused" or machine.status == "busy":
                 reason = "machine_busy"
             elif machine.preparing:
                 reason = "machine_preparing"
     since = getattr(run, "queued_at", None)
     return Waiting(reason=reason, since=since.isoformat() if since else None)
+
+
+def _device_unavailable(run: Any, machine: Any) -> bool:
+    """True when a pinned run's device is gone from the machine's report or cannot take the workload."""
+    device_id = getattr(run, "requested_device_id", "")
+    if not device_id:
+        return False
+    gpu = find_device(machine.capabilities, device_id)
+    if gpu is None:
+        return True
+    return device_reason(gpu, workloads.descriptor(run.kind), True) is not None
