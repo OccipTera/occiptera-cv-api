@@ -116,6 +116,15 @@ class VersionService:
         row = await asyncio.to_thread(self._repo.get, job_id, version_id)
         return self._view(entities.version_from_entity(row)) if row else None
 
+    async def class_colors(self, job_id: str) -> dict[str, str]:
+        """The job's class id -> colour map, read live from its class list; empty when the job or its classes are gone."""
+        try:
+            classes = await self._c.services["classes"].list(job_id)
+        except Exception as exc:  # noqa: BLE001  colours are decoration: a failed read must not fail the view
+            logger.warning("Could not read a job's class colours (%s).", type(exc).__name__)
+            return {}
+        return {str(c["id"]): c["color"] for c in classes if c.get("id") is not None and isinstance(c.get("color"), str) and c["color"]}
+
     async def class_names(self, job_id: str, version_id: str) -> dict[str, str] | None:
         """The class id -> name map from the version's manifest, or None when the manifest is missing or unusable."""
         if version_id in self._class_names:

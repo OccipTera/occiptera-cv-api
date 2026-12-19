@@ -202,3 +202,27 @@ def test_the_dataset_carries_the_name_of_its_job(env):
                         headers={"If-Match": client.get(f"/api/v1/jobs/{JOB}").headers["ETag"]}).status_code == 200
     assert client.get(f"/api/v1/datasets/{dataset_id}").json()["jobName"] == "Night shift"
     assert client.get("/api/v1/datasets").json()["items"][0]["jobName"] == "Night shift"
+
+
+def test_class_colours_come_live_from_the_job_on_the_dataset_and_version_views(env):
+    client, container = env
+    version = _ready(client)
+    ds, vid = version["datasetId"], version["versionId"]
+
+    assert client.get(f"/api/v1/datasets/{ds}").json()["classColors"] == {"0": "#111111"}
+    assert client.get("/api/v1/datasets").json()["items"][0]["classColors"] == {"0": "#111111"}
+    assert client.get(f"/api/v1/datasets/{ds}/versions/{vid}").json()["classColors"] == {"0": "#111111"}
+    assert client.get(f"/api/v1/jobs/{JOB}/versions/{vid}").json()["classColors"] == {"0": "#111111"}
+
+
+def test_a_class_without_a_colour_or_a_deleted_job_gives_no_entry(env):
+    client, container = env
+    version = _ready(client)
+    ds, vid = version["datasetId"], version["versionId"]
+
+    from foundry_api.storage import entities  # noqa: PLC0415
+    container.class_repo.upsert(entities.class_to_entity(JOB, {"id": "0", "name": "car", "color": ""}))
+    assert client.get(f"/api/v1/datasets/{ds}").json()["classColors"] == {}
+
+    container.class_repo.delete(JOB, "0")
+    assert client.get(f"/api/v1/jobs/{JOB}/versions/{vid}").json()["classColors"] == {}

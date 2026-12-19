@@ -781,6 +781,20 @@
       },
       "DatasetVersion": {
         "properties": {
+          "classColors": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classcolors"
+          },
           "classCounts": {
             "additionalProperties": {
               "type": "integer"
@@ -928,6 +942,13 @@
       },
       "DatasetView": {
         "properties": {
+          "classColors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Classcolors",
+            "type": "object"
+          },
           "classCounts": {
             "additionalProperties": {
               "type": "integer"

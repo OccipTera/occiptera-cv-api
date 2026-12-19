@@ -54,6 +54,8 @@ class DatasetView(CamelModel):
     newest_version: DatasetVersion | None = None
     frame_count: int = 0
     class_counts: dict[str, int] = Field(default_factory=dict)
+    # The newest version's job colour for each class id, read live; empty once the job is gone.
+    class_colors: dict[str, str] = Field(default_factory=dict)
     outputs_count: int = 0
     # The newest ready version's total size; null until it is measured.
     size_bytes: int | None = None
@@ -107,6 +109,7 @@ async def _dataset_view(request: Request, dataset: dict[str, Any]) -> dict[str, 
         "jobName": job_service.display_name(first_job) if first_job else None, "jobDeleted": first_job is None,
         "versionCount": len(versions), "newestVersion": _version_view(newest) if newest else None,
         "frameCount": newest["frameCount"] if newest else 0, "classCounts": newest["classCounts"] if newest else {},
+        "classColors": await get_version_service(request).class_colors(newest["jobId"]) if newest else {},
         "outputsCount": outputs,
         # The newest ready version's size; null when there is no ready version or its size is not measured yet.
         "sizeBytes": newest["sizeBytes"] if newest is not None and newest["state"] == "ready" else None,
