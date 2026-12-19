@@ -65,8 +65,8 @@ def fake_container(tmp_path, monkeypatch):
     container = build_fake_container(settings, blob_client=fake_blob, staging=staging)
 
     # Work is always dispatched through the durable queue; tests use an in-memory one.
-    from foundry_api.tests.inline_worker import KindFilterQueue
     from foundry_api.dispatch.service import RunService
+    from foundry_api.tests.inline_worker import KindFilterQueue
 
     fake_blob.ensure_containers(["job-requests"])
     container.job_queue = KindFilterQueue()

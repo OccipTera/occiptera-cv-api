@@ -27,7 +27,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus, User
-from foundry_api.tests.inline_worker import KindFilterQueue
 from cvf_core.testing.blob import FakeBlobClient
 from foundry_api.config import load_settings
 from foundry_api.dependencies import get_current_user
@@ -52,6 +51,7 @@ from foundry_api.tests.fakes.tables import (
     FakeUserRepository,
     FakeVideoRepository,
 )
+from foundry_api.tests.inline_worker import KindFilterQueue
 from foundry_api.tests.test_connector_fixtures import pair_machine
 
 SIGNING_KEY = "t" * 48
