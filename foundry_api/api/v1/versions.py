@@ -84,6 +84,8 @@ class DatasetVersion(CamelModel):
     # Only on a ready version read through the version routes: the class names from its manifest (null when unknown) and the
     # advisory readiness warnings (empty when nothing fires). Both are null on a version that is not ready.
     class_names: dict[str, str] | None = None
+    # The job's colour for each class id, read live (empty when the job or a class is gone). Only on a ready version.
+    class_colors: dict[str, str] | None = None
     readiness: list[ReadinessWarningView] | None = None
 
 

@@ -167,12 +167,14 @@ class _NameSource(Protocol):
 
 
 async def with_readiness(service: _NameSource, versions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Add ``classNames`` and ``readiness`` to the ready versions; other versions get neither key."""
+    """Add ``classNames``, ``classColors`` (read live from the job) and ``readiness`` to the ready versions; other versions get neither key."""
 
     async def one(version: dict[str, Any]) -> dict[str, Any]:
         if version.get("state") != "ready":
             return version
         names = await service.class_names(version["jobId"], version["versionId"])
-        return {**version, "classNames": names, "readiness": [w.as_view() for w in check(version, names)]}
+        colors_of = getattr(service, "class_colors", None)
+        colors = await colors_of(version["jobId"]) if colors_of else {}
+        return {**version, "classNames": names, "classColors": colors, "readiness": [w.as_view() for w in check(version, names)]}
 
     return list(await asyncio.gather(*(one(v) for v in versions)))
