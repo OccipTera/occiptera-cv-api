@@ -9,8 +9,12 @@ short-lived read links to the sample prediction images the run stored:
   whose file is not named for its index all give {"items": []}
 - no blob client, or a blob error, with links to make is a 503
 - the answer carries Cache-Control: no-store
+
+Deleting a job's runs (TrainingService.delete_runs_for_job) also removes their sample
+prediction images and leaves another job's runs and images alone.
 """
 
+import asyncio
 import json
 
 import pytest
@@ -269,3 +273,44 @@ def test_an_unknown_run_is_404(client):
     """A run id that no run has is a 404, the same as another user's run."""
     res = client.get("/api/v1/training-runs/no-such-run/artifacts/predictions")
     assert res.status_code == 404
+
+
+def _seed_run_with_images(service, container, run_id: str, job_id: str) -> None:
+    _seed_run(
+        service, run_id,
+        annotationJobId=job_id, modelId="yolov8n", settings={"family": "ultralytics.detect"},
+        resultDocuments=["sample-predictions"],
+    )
+    _store_document(container, run_id, "sample-predictions", sample_predictions_document([1, 2, 3]))
+    for index in (1, 2, 3):
+        _store_image(container, run_id, index)
+
+
+def test_deleting_a_jobs_runs_removes_their_prediction_images(service, fake_container):
+    """delete_runs_for_job removes the run's document and every image under
+    {run_id}/results/predictions/; another job's run keeps all its keys."""
+    other_job, other_run = "job-other", "train-other"
+    _seed_run_with_images(service, fake_container, RUN, JOB)
+    _seed_run_with_images(service, fake_container, other_run, other_job)
+    container_name = fake_container.settings.blob.training_container
+    blob = fake_container.blob_client
+
+    def names(prefix: str) -> list[str]:
+        return [b["name"] for b in blob.list_blobs(container_name, prefix)]
+
+    deleted_images = [keys.training_prediction_key(RUN, i) for i in (1, 2, 3)]
+    assert set(deleted_images) <= set(names(f"{RUN}/"))
+    kept_before = names(f"{other_run}/")
+    assert len(kept_before) == 4
+
+    orphaned = asyncio.run(service.delete_runs_for_job(JOB))
+
+    assert orphaned == []
+    assert names(f"{RUN}/") == []
+    for key in deleted_images:
+        assert key not in names("")
+    assert names(f"{other_run}/") == kept_before
+    assert RUN not in service._runs
+    assert other_run in service._runs
+    assert service._training_repo.get_run(RUN) is None
+    assert service._training_repo.get_run(other_run) is not None
