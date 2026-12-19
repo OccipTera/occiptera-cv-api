@@ -20,6 +20,7 @@ from typing import Any
 
 from cvf_core.blob import keys
 from cvf_core.domain.catalog import load_catalog
+from cvf_core.domain.dataset_views import layout_needs
 from cvf_core.domain.state_machine import RunState
 from cvf_core.domain.training_contract import load_training_contract
 from cvf_core.domain.training_results import (
@@ -478,8 +479,11 @@ class TrainingService:
 
         run_id = f"train-{uuid.uuid4().hex}"
         training_container = self._c.settings.blob.training_container
+        family_entry = TRAINING_CONTRACT.family(family) if family is not None else None
+        task = family_entry.task if family_entry is not None else "detect"
         settings: dict[str, Any] = {
             "family": family,
+            "task": task,
             "parameters": parameters,
             "epochs": parameters.get("epochs"),
             "batchSize": parameters.get("batchSize"),
@@ -500,30 +504,33 @@ class TrainingService:
         )
         epochs_val = parameters.get("epochs", "?")
         batch_val = parameters.get("batchSize", "?")
-        await self.publish_log(run_id, f"Queued DETECT training run with base model '{model_id}' "
+        await self.publish_log(run_id, f"Queued {task.upper()} training run with base model '{model_id}' "
                                        f"({epochs_val} epochs, batch {batch_val}).")
+        payload: dict[str, Any] = {
+            "run_id": run_id,
+            "tenant_id": str(user_id) if user_id else None,
+            "dataset_job_id": job_id,
+            "version_id": version_id,
+            "version_container": self._c.settings.blob.dataset_version_container,
+            "version_prefix": keys.version_prefix(job_id, version_id),
+            "dataset_container": self._c.settings.blob.dataset_container,
+            "data_container": training_container,
+            "artifact_container": training_container,
+            "artifact_key": keys.training_key(run_id, "models/best.pt"),
+            "source_video": source_video,
+            "modelId": model_id,
+            "task": task,
+            "family": family,
+            "parameters": parameters,
+            "epochs": parameters.get("epochs"),
+            "batchSize": parameters.get("batchSize"),
+            "imgsz": parameters.get("imageSize"),
+        }
+        if family_entry is not None and "masks" in layout_needs(family_entry.layout):
+            payload["dataset_masks"] = "masks/"
         await runs.start_run(
             job_id, JobKind.TRAINING_RUN, user_id,
-            {
-                "run_id": run_id,
-                "tenant_id": str(user_id) if user_id else None,
-                "dataset_job_id": job_id,
-                "version_id": version_id,
-                "version_container": self._c.settings.blob.dataset_version_container,
-                "version_prefix": keys.version_prefix(job_id, version_id),
-                "dataset_container": self._c.settings.blob.dataset_container,
-                "data_container": training_container,
-                "artifact_container": training_container,
-                "artifact_key": keys.training_key(run_id, "models/best.pt"),
-                "source_video": source_video,
-                "modelId": model_id,
-                "task": "detect",
-                "family": family,
-                "parameters": parameters,
-                "epochs": parameters.get("epochs"),
-                "batchSize": parameters.get("batchSize"),
-                "imgsz": parameters.get("imageSize"),
-            },
+            payload,
             attempt_id=run_id,
             placement=placement,
         )

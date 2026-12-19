@@ -467,6 +467,77 @@ def test_start_dispatches_and_completes(env, model_id, tmp_path):
     assert sequences == list(range(1, len(sequences) + 1))
 
 
+@pytest.mark.parametrize("model_id", ["yolov8n", "yolo26n"])
+def test_a_detection_run_queues_exactly_the_detect_request_and_no_masks(env, model_id, tmp_path):
+    """The queued request is the full document the worker reads: every key, and no ``dataset_masks``
+    (the workload grant keys on its presence, so a detection run must not carry it)."""
+    import asyncio
+
+    from cvf_core.blob import keys
+    from cvf_core.domain.catalog import load_catalog
+
+    client, container, runs = _seed(env, tmp_path)
+    run_id = _start_run_and_wait_for_request(
+        client, runs, model_id=model_id, epochs=3, batchSize=8, imageSize=960
+    )
+    payload = asyncio.run(runs.read_request(_wait_queued(runs, run_id)))
+
+    version_id = "dsv_test00000001"
+    expected = {
+        "tenant_id": None,
+        "dataset_job_id": "job-1",
+        "version_container": container.settings.blob.dataset_version_container,
+        "dataset_container": container.settings.blob.dataset_container,
+        "data_container": container.settings.blob.training_container,
+        "artifact_container": container.settings.blob.training_container,
+        "modelId": model_id,
+        "task": "detect",
+        "family": load_catalog().training_model(model_id).family,
+        "parameters": {"epochs": 3, "batchSize": 8, "imageSize": 960},
+        "epochs": 3,
+        "batchSize": 8,
+        "imgsz": 960,
+    }
+    run_specific = {
+        "run_id": run_id,
+        "version_id": version_id,
+        "version_prefix": keys.version_prefix("job-1", version_id),
+        "artifact_key": keys.training_key(run_id, "models/best.pt"),
+    }
+    assert {key: payload[key] for key in expected} == expected
+    assert {key: payload[key] for key in run_specific} == run_specific
+    assert set(payload) == set(expected) | set(run_specific) | {"source_video"}
+    assert "dataset_masks" not in payload
+    assert payload["source_video"]["key"].endswith("v.mp4")
+    assert payload["source_video"]["etag"]
+    settings = container.services["training"]._runs[run_id]["settings"]
+    assert settings["task"] == "detect"
+
+
+def test_a_segmentation_run_asks_for_masks_and_records_the_segment_task(env, tmp_path):
+    """A run on a segmentation model sends ``task: segment``, the segment family and the
+    ``dataset_masks`` grant, and records the task on the run's settings."""
+    import asyncio
+
+    client, container, runs = _seed(env, tmp_path)
+    run_id = _start_run_and_wait_for_request(client, runs, model_id="yolo26s-seg")
+    payload = asyncio.run(runs.read_request(_wait_queued(runs, run_id)))
+
+    assert payload["task"] == "segment"
+    assert payload["family"] == "ultralytics.segment"
+    assert payload["dataset_masks"] == "masks/"
+    settings = container.services["training"]._runs[run_id]["settings"]
+    assert settings["task"] == "segment"
+
+
+def test_the_segment_run_logs_the_segment_task(env, tmp_path):
+    _, _, training_service, _, _ = env
+    client, _, runs = _seed(env, tmp_path)
+    run_id = _start_run_and_wait_for_request(client, runs, model_id="yolo26s-seg")
+    messages = [entry.get("message", "") for entry in _captured_events(training_service, run_id)]
+    assert any("Queued SEGMENT training run" in message for message in messages)
+
+
 def test_a_started_run_is_preparing_until_the_worker_reports_training(env, tmp_path):
     _, _, training_service, _, _ = env
     client, _, runs = _seed(env, tmp_path)
