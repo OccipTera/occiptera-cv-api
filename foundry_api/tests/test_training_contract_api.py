@@ -30,8 +30,11 @@ def test_the_contract_route_serves_the_whole_contract(versions_env):
     res = client.get("/api/v1/catalog/training-contract")
     assert res.status_code == 200, res.text
     body = res.json()
-    for key in ("families", "parameters", "presets", "metrics", "charts", "tiles", "documents"):
+    for key in ("tasks", "families", "parameters", "presets", "metrics", "charts", "tiles", "documents"):
         assert key in body, key
+    segment = next(f for f in body["families"] if f["id"] == "ultralytics.segment")
+    assert segment["task"] == "segment"
+    assert segment["layout"] == "yolo-polygons"
 
 
 def test_the_training_models_listing_carries_the_family(versions_env):
@@ -40,6 +43,8 @@ def test_the_training_models_listing_carries_the_family(versions_env):
     assert items, "the catalog lists no training models"
     for item in items:
         assert item["family"] == load_catalog().training_model(item["id"]).family
+    seg_ids = {item["id"] for item in items if item["family"] == "ultralytics.segment"}
+    assert seg_ids == {"yolo26n-seg", "yolo26s-seg", "yolo26m-seg"}
 
 
 # ---------------------------------------------------------------------------------------------
