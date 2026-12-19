@@ -443,10 +443,11 @@ class VideoUploadService:
         await asyncio.to_thread(self._c.video_repo.upsert, ready)
         await self._c.cache.delete("video:list")
         await self._publish(job, video_id, "upload.ready", "Video ready.", "info", STATUS_READY)
+        await self._notify_outcome(job, video_id, completed=True)
         # The probe's facts are on the row now: decide the playback copy (refresh runs decide in apply_refresh).
         await PlaybackService(self._c).decide(job_id, video_id)
 
-    async def on_probe_failed(self, run) -> None:
+    async def on_probe_failed(self, run, *, cancelled: bool = False) -> None:
         if run.attempt_id.startswith(REFRESH_ATTEMPT_PREFIX):
             # The video passed its check long ago: a failed refresh never rejects or removes it.
             await FrameTableService(self._c).refresh_failed(run)
@@ -461,6 +462,9 @@ class VideoUploadService:
         job = await self._c.services["job"].get_job(run.job_id)
         if job is not None:
             await self._publish(job, str(row["RowKey"]), "upload.rejected", REASONS[code], "warning", STATUS_REJECTED)
+            if not cancelled:
+                # A cancelled probe tells nobody: the person asked for it.
+                await self._notify_outcome(job, str(row["RowKey"]), completed=False, body=REASONS[code])
 
     async def _find_by_prefix(self, job_id: str, stem: str) -> dict[str, Any] | None:
         for row in await asyncio.to_thread(self._c.video_repo.list_for_job, job_id):
@@ -477,6 +481,31 @@ class VideoUploadService:
             "message": message, "data": {"uploadId": video_id, "uploadStatus": status},
         })
 
+    async def _notify_outcome(self, job, video_id: str, *, completed: bool, body: str = "") -> None:
+        """One notification for the job's owner when the video check ends. Best effort: a notification
+        failure never fails the probe handling, so everything is wrapped and nothing is raised."""
+        try:
+            notifications = self._c.services.get("notifications")
+            if notifications is None:
+                return
+            jobs = self._c.services["job"]
+            await jobs.ensure_names([job])
+            name = jobs.display_name(job) or job.job_id
+            if completed:
+                await notifications.notify(
+                    job.user_id, type="upload.completed", level="success",
+                    title=f"Video ready: {name}", body="",
+                    source={"jobId": job.job_id}, dedupe_key=f"upload:{video_id}",
+                )
+            else:
+                await notifications.notify(
+                    job.user_id, type="upload.failed", level="error",
+                    title=f"Video refused: {name}", body=body,
+                    source={"jobId": job.job_id}, dedupe_key=f"upload:{video_id}",
+                )
+        except Exception:  # noqa: BLE001 - a notification failure must never fail the probe handling
+            logger.warning("Could not notify the owner of job %s about the video check", job.job_id, exc_info=True)
+
 
 class _ProbeListener:
     def __init__(self, service: VideoUploadService) -> None:
@@ -489,4 +518,4 @@ class _ProbeListener:
         await self._service.on_probe_failed(run)
 
     async def on_cancelled(self, run) -> None:
-        await self._service.on_probe_failed(run)
+        await self._service.on_probe_failed(run, cancelled=True)
