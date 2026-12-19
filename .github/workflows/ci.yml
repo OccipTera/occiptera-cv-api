@@ -100,7 +100,7 @@ jobs:
         working-directory: api
         env:
           UI_FIXTURES_DIR: ${{ github.workspace }}/ui/src/test/fixtures
-        run: python -m pytest -q foundry_api/tests/test_web_contract_fixtures.py
+        run: python -m pytest -q foundry_api/tests/test_web_contract_fixtures.py foundry_api/tests/test_web_contract_fixtures_compute.py
 
   image:
     # The shared build workflow asks for an OIDC token (it needs one only to push); a caller must grant

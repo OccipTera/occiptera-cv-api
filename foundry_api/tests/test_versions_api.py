@@ -421,7 +421,7 @@ def test_a_finished_export_answers_with_a_short_link_as_json_when_asked(env):
     runs = container.services["runs"]
     run = asyncio.run(runs.get(JOB, export_id))
     run.state = RunState.COMPLETED
-    container.run_repo.update_if_match(run.to_entity(), run.etag)
+    assert container.run_repo.update_if_match(run.to_entity(), run.etag)
     container.blob_client.upload_bytes(b"zip", container.settings.blob.training_container, exports.export_zip_key(JOB, export_id))
 
     link = client.get(f"/api/v1/jobs/{JOB}/exports/{export_id}/download", params={"redirect": "false"})

@@ -217,3 +217,86 @@ def test_measure_size_later_starts_only_one_measurement_while_one_is_running(env
 
     asyncio.run(drive())
     assert calls == [version_id]
+
+def test_measurements_of_different_versions_run_one_at_a_time(env, monkeypatch):
+    client, container = env
+    service = container.services["versions"]
+    lock = threading.Lock()
+    state = {"running": 0, "max": 0}
+    both_started = threading.Event()
+    calls: list[str] = []
+
+    def slow(job_id, vid):
+        with lock:
+            calls.append(vid)
+            state["running"] += 1
+            state["max"] = max(state["max"], state["running"])
+            if len(calls) == 2:
+                both_started.set()
+        time.sleep(0.3)  # long enough for a second measurement to overlap when nothing serialises them
+        with lock:
+            state["running"] -= 1
+        return None
+
+    monkeypatch.setattr(service, "_measure_size", slow)
+
+    async def drive():
+        service.measure_size_later(JOB, "dsv_a")
+        service.measure_size_later(JOB, "dsv_b")  # a different version: not deduped, must wait its turn
+        deadline = time.monotonic() + 10.0
+        while service._measuring and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+
+    asyncio.run(drive())
+    assert sorted(calls) == ["dsv_a", "dsv_b"]
+    assert state["max"] == 1
+
+
+def test_the_dataset_listing_answers_null_without_waiting_for_the_blob_listing(env, monkeypatch):
+    client, container = env
+    original = container.blob_client.list_blobs
+    version_container = container.settings.blob.dataset_version_container
+
+    def failing(name, prefix=""):
+        if name == version_container:
+            raise RuntimeError("the listing failed")
+        return original(name, prefix)
+
+    monkeypatch.setattr(container.blob_client, "list_blobs", failing)
+    version = _wait_ready(client, _publish(client).json()["versionId"])
+    assert version["state"] == "ready" and version["sizeBytes"] is None
+
+    release = threading.Event()
+    inline_calls: list[str] = []
+    version_listings: list[str] = []
+
+    def gated(name, prefix=""):
+        if name != version_container or not prefix.startswith(keys.version_prefix(JOB, version["versionId"])):
+            return original(name, prefix)
+        version_listings.append(prefix)
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            assert release.wait(10)  # a worker thread: held until the test lets it go
+        else:
+            inline_calls.append(prefix)  # on the event loop, i.e. inside the request: the bug
+        return original(name, prefix)
+
+    monkeypatch.setattr(container.blob_client, "list_blobs", gated)
+
+    first = client.get("/api/v1/datasets").json()["items"]
+    assert first[0]["sizeBytes"] is None
+    assert inline_calls == []
+    release.set()
+    expected = sum(blob["size"] for blob in original(version_container, keys.version_prefix(JOB, version["versionId"])))
+    deadline = time.monotonic() + 10.0
+    items = first
+    while time.monotonic() < deadline:
+        items = client.get("/api/v1/datasets").json()["items"]
+        if items[0]["sizeBytes"] is not None:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError("the size never appeared")
+    assert items[0]["sizeBytes"] == expected
+    assert version_listings and inline_calls == []

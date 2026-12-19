@@ -27,7 +27,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus, User
-from cvf_core.queue.job_queue import InMemoryJobQueue
 from cvf_core.testing.blob import FakeBlobClient
 from foundry_api.config import load_settings
 from foundry_api.dependencies import get_current_user
@@ -52,6 +51,7 @@ from foundry_api.tests.fakes.tables import (
     FakeUserRepository,
     FakeVideoRepository,
 )
+from foundry_api.tests.inline_worker import KindFilterQueue
 from foundry_api.tests.test_connector_fixtures import pair_machine
 
 SIGNING_KEY = "t" * 48
@@ -135,7 +135,7 @@ def env(tmp_path, monkeypatch):
         compute_pool_repo=pool_repo,
         connector_repo=connector_repo,
         pairing_code_repo=pairing_repo,
-        job_queue=InMemoryJobQueue(),
+        job_queue=KindFilterQueue(),
     )
     container.provision_storage = False
 
