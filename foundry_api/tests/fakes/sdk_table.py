@@ -11,6 +11,7 @@ import json
 from typing import Any
 
 from azure.core.exceptions import ResourceNotFoundError
+from azure.data.tables import UpdateMode
 from azure.data.tables._deserialize import _convert_to_entity
 from azure.data.tables._serialize import _add_entity_properties
 
@@ -21,6 +22,9 @@ class SdkTableClient:
 
     def upsert_entity(self, entity: dict[str, Any], mode: Any = None) -> None:
         sent = json.loads(json.dumps(_add_entity_properties(entity)))
+        if mode == UpdateMode.REPLACE:  # the sent row is the whole row
+            self.wire[sent["RowKey"]] = sent
+            return
         stored = self.wire.setdefault(sent["RowKey"], {})
         for name in sent:  # MERGE: a property that is sent replaces its old type too
             stored.pop(f"{name}@odata.type", None)
@@ -34,13 +38,16 @@ class SdkTableClient:
         return _convert_to_entity(dict(self.wire[row_key]))
 
     def update_entity(self, entity: dict[str, Any], mode: Any = None) -> None:
-        """MERGE into an existing row; the same 404 as ``get_entity`` when it is missing."""
+        """MERGE (the default) or REPLACE an existing row; the same 404 as ``get_entity`` when it is missing."""
         sent = json.loads(json.dumps(_add_entity_properties(entity)))
         row_key = sent["RowKey"]
         if row_key not in self.wire:
             error = ResourceNotFoundError("not found")
             error.status_code = 404  # what the repository checks
             raise error
+        if mode == UpdateMode.REPLACE:
+            self.wire[row_key] = sent
+            return
         stored = self.wire[row_key]
         for name in sent:
             if name in ("PartitionKey", "RowKey"):
