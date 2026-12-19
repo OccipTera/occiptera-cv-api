@@ -12,12 +12,53 @@ import asyncio
 import json
 import tempfile
 import threading
+import uuid
 from pathlib import Path
 
 from cvf_core.blob import StagingArea, keys
 from cvf_core.domain.quality_check import perform_quality_check
-from cvf_core.queue.messages import JobKind
+from cvf_core.queue.job_queue import InMemoryJobQueue, ReceivedMessage
+from cvf_core.queue.messages import JobKind, JobMessage
 from foundry_api.dispatch.service import RunConflict, RunNotFound
+
+
+class KindFilterQueue(InMemoryJobQueue):
+    """The in-memory queue, plus a receive that can be limited to some kinds of job.
+
+    ``jobs-media`` carries probe, quality and export runs. The inline worker handles only quality runs, so it must
+    leave the others alone: a test drives those runs itself, and a worker that claimed one first would race it.
+    """
+
+    __test__ = False  # not a test class, whatever pytest makes of the name
+
+    def receive(self, queue, visibility_timeout, kinds=None):
+        if kinds is None:
+            return super().receive(queue, visibility_timeout)
+        now = self._clock()
+        for stored in self._queues[queue]:
+            if stored.visible_at <= now and JobMessage.from_wire(stored.wire).kind in kinds:
+                stored.visible_at = now + visibility_timeout
+                stored.dequeue_count += 1
+                stored.pop_receipt = uuid.uuid4().hex
+                return ReceivedMessage(
+                    message=JobMessage.from_wire(stored.wire), message_id=stored.message_id,
+                    pop_receipt=stored.pop_receipt, dequeue_count=stored.dequeue_count, queue=queue,
+                )
+        return None
+
+
+class _OnlyKinds:
+    """What the worker's runner sees of the queue: only messages of the kinds it handles."""
+
+    def __init__(self, queue: KindFilterQueue, kinds) -> None:
+        self._queue = queue
+        self._kinds = frozenset(kinds)
+
+    def receive(self, queue, visibility_timeout):
+        return self._queue.receive(queue, visibility_timeout, self._kinds)
+
+    def __getattr__(self, name):
+        return getattr(self._queue, name)
 
 
 class DirectWorkerApi:
@@ -88,9 +129,10 @@ class InlineWorker:
         from cvf_core.worker.runner import Runner, RunnerConfig
 
         config = RunnerConfig(heartbeat_seconds=1, poll_min_seconds=0.05, poll_max_seconds=0.05)
+        handlers = {JobKind.QUALITY_RUN: _quality_handler(fake_blob, container.settings)}
         self._runner = Runner(
-            container.job_queue, DirectWorkerApi(container.services["runs"]),
-            {JobKind.QUALITY_RUN: _quality_handler(fake_blob, container.settings)}, ["jobs-media"], config,
+            _OnlyKinds(container.job_queue, handlers), DirectWorkerApi(container.services["runs"]),
+            handlers, ["jobs-media"], config,
         )
         self._thread = threading.Thread(target=self._runner.run_forever, daemon=True, name="inline-worker")
 
