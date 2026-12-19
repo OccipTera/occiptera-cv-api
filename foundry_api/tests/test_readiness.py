@@ -61,8 +61,22 @@ def test_unnamed_rules_and_unknown_names():
     empty = check(_v(), {"0": "car", "1": ""})[0]
     assert empty.reason == "Class 1 has no name, so the trained model will report what it finds under its number."
     both = check(_v(), {"0": "0", "1": "class_1"})[0]
-    assert both.reason == "Classes 0 and 1 have no real names, so the trained model will report what it finds under those names."
+    assert both.reason == "Classes 0 and class_1 have no real names, so the trained model will report what it finds under those names."
     assert both.next_step == "Rename the classes in the job and publish again."
+
+
+def test_unnamed_reason_lists_names():
+    two = [w for w in check(_v(counts={"0": 100, "1": 100}), {"0": "7", "1": "class_3"}) if w.code == "unnamed_class"][0]
+    assert two.reason == "Classes 7 and class_3 have no real names, so the trained model will report what it finds under those names."
+    assert two.class_ids == ("0", "1")
+    four = [w for w in check(_v(counts={str(i): 100 for i in range(4)}),
+                             {"0": "7", "1": "8", "2": "9", "3": "10"}) if w.code == "unnamed_class"][0]
+    assert four.reason.startswith("Classes 7, 8, 9 and 1 more have no real names")
+    assert four.class_ids == ("0", "1", "2", "3")
+    blank = [w for w in check(_v(counts={"0": 100, "1": 100, "2": 100}),
+                              {"0": "7", "1": "  ", "2": "class_3"}) if w.code == "unnamed_class"][0]
+    assert blank.reason.startswith("Classes 7, 1 and class_3 have no real names")
+    assert blank.class_ids == ("0", "1", "2")
 
 
 def test_class_rare_thresholds_and_needs_two_classes():
@@ -101,6 +115,13 @@ def test_class_rare_reason_says_which_condition_is_true():
     # mixed with share only: bus is only under the share, van is under both, so the share sentence is the true one
     assert _rare_reason({"0": 2000, "1": 100, "2": 9}, three) == (
         "bus and van have few labelled boxes compared with the average of 703 per class. The model will often miss them.")
+
+
+def test_class_rare_singular():
+    assert _rare_reason({"0": 1000, "1": 1}, NAMES) == (
+        "person has 1 labelled box, under a quarter of the average of 500 per class. The model will often miss it.")
+    assert _rare_reason({"0": 1000, "1": 2}, NAMES) == (
+        "person has 2 labelled boxes, under a quarter of the average of 501 per class. The model will often miss it.")
 
 
 def test_many_names_are_listed_with_and_k_more_and_every_id_is_kept():

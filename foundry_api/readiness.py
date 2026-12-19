@@ -115,7 +115,8 @@ def check(version: dict[str, Any], class_names: dict[str, str] | None) -> list[R
         elif unnamed:
             found.append(ReadinessWarning(
                 "unnamed_class", "warn",
-                f"Classes {_listed(unnamed)} have no real names, so the trained model will report what it finds under those names.",
+                f"Classes {_listed([_cut(name_of(i)).strip() or i for i in unnamed])} have no real names, "
+                f"so the trained model will report what it finds under those names.",
                 "Rename the classes in the job and publish again.", tuple(unnamed)))
 
     if len(counts) >= 2:
@@ -127,11 +128,12 @@ def check(version: dict[str, Any], class_names: dict[str, str] | None) -> list[R
         # The reason only says what is true of every class it names: below the share, below the floor, or one of the two.
         if len(rare) == 1:
             name = _cut(name_of(rare[0]))
+            box = "box" if counts[rare[0]] == 1 else "boxes"
             why = (f"under a quarter of the average of {shown} per class" if rare[0] in under_share
                    else f"fewer than {t.rare_min_boxes}")
             found.append(ReadinessWarning(
                 "class_rare", "warn",
-                f"{name} has {counts[rare[0]]} labelled boxes, {why}. The model will often miss it.",
+                f"{name} has {counts[rare[0]]} labelled {box}, {why}. The model will often miss it.",
                 f"Label more {name}s in the job and publish again, or remove the class if you do not need it.", (rare[0],)))
         elif rare:
             names = _listed([_cut(name_of(i)) for i in rare])
