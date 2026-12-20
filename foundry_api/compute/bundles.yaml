@@ -1,7 +1,7 @@
 bundles:
   tracking:
-    version: "0.1.0"
-    manifestSha256: "c51e7e8ca3a40e54dab6341a521ba007da4ec4fb9267d50d6ab215f75a4684f1"
+    version: "0.2.0"
+    manifestSha256: "a52e118dc6d1d33481559e1c1bfde591a1099d4ce1f634b17104ae63ceba6d9d"
     platforms: ["win-x64"]
   training:
     version: "0.3.0"
