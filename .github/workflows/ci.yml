@@ -73,13 +73,11 @@ jobs:
         with:
           repository: OccipTera/occiptera-cv-infrastructure
           ref: development
-          token: ${{ secrets.CROSS_REPO_TOKEN }}
           path: infra
       - uses: actions/checkout@v7
         with:
           repository: OccipTera/occiptera-cv-ui
           ref: development
-          token: ${{ secrets.CROSS_REPO_TOKEN }}
           path: ui
       - uses: actions/setup-python@v7
         with:
