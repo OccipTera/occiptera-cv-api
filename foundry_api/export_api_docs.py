@@ -11,7 +11,7 @@ from pathlib import Path
 
 from foundry_api.export_openapi import build_schema
 
-HEADER = """# CV Foundry API (v1)
+HEADER = """# OccipLab API (v1)
 
 > Generated from the running app by `python -m foundry_api.export_api_docs`. Do not edit by hand.
 > The machine-readable contract is [`openapi.v1.json`](openapi.v1.json); in a running

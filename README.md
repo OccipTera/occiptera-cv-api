@@ -1,6 +1,6 @@
 # occiptera-cv-api
 
-The CV Foundry API (FastAPI). It owns identity, job state and the rules: the public routes under `/api/v1`,
+The OccipLab API (FastAPI). It owns identity, job state and the rules: the public routes under `/api/v1`,
 the worker-only routes under `/internal/v1`, the dispatch and reconciler for background runs, and the
 server-sent event streams. It decodes no video; the workers do that.
 

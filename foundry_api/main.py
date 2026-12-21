@@ -48,7 +48,7 @@ def _unhandled_response(method: str, path: str, exc: Exception):
 # when enabled (local dev by default) — production does not publish them.
 _DOCS_ENABLED = _DEFAULT_SETTINGS.docs_enabled
 app = FastAPI(
-    title="CV Foundry API",
+    title="OccipLab API",
     description="Backend API for video annotation, tracking, dataset review and training",
     version="0.1.0",
     docs_url="/docs" if _DOCS_ENABLED else None,
@@ -280,7 +280,7 @@ async def lifespan(app: FastAPI):
             "This is for LOCAL DEVELOPMENT ONLY; production must use "
             "oidc (and set AUTH_REQUIRE_PRODUCTION=true)."
         )
-    logger.info("CV Foundry API ready (auth mode: %s)", settings.auth.mode)
+    logger.info("OccipLab API ready (auth mode: %s)", settings.auth.mode)
     import asyncio as _asyncio
     from concurrent.futures import ThreadPoolExecutor
 
@@ -318,7 +318,7 @@ app.router.lifespan_context = lifespan
 # Root endpoint for API health check
 @app.get("/")
 async def root():
-    return {"message": "CV Foundry API"}
+    return {"message": "OccipLab API"}
 
 # Include our routes
 from foundry_api.api.health import router as health_router  # noqa: E402
