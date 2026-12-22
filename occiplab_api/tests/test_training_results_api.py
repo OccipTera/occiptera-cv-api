@@ -92,7 +92,7 @@ def test_completed_run_with_documents_returns_series_epochs_best_epoch_and_matri
     assert result["documents"]["confusion-matrix"]["matrix"] == [[0, 0], [1, 3]]
 
 
-def test_oversized_and_malformed_documents_are_skipped_with_warning(service, container, caplog):
+def test_oversized_and_malformed_documents_are_skipped_with_warning(service, container, caplog, monkeypatch):
     """Oversized (more than MAX_DOCUMENT_BYTES) and malformed (not JSON; also a matrix that is not
     square) documents: the row's points are returned, there is no documents entry for it, a warning is
     logged, and no exception. The oversized one must not be downloaded."""
@@ -128,6 +128,10 @@ def test_oversized_and_malformed_documents_are_skipped_with_warning(service, con
 
     container.blob_client.download_bytes = spy_download
 
+    # The service logger has its own handler and does not propagate; let caplog see it for this test.
+    import occiplab_api.services.training_service as training_service_module
+
+    monkeypatch.setattr(training_service_module.logger, "propagate", True)
     with caplog.at_level(logging.WARNING, logger="occiplab_api.services.training_service"):
         result = asyncio.run(service.get_run_metrics("train-bad"))
 

@@ -131,3 +131,44 @@ def test_preparing_is_stored_for_the_web_app_to_show(env):
 
     row = fakes["connector_repo"].get(body["poolId"], body["connectorId"])
     assert json.loads(row["preparingJson"]) == preparing
+
+
+_BAD_VERSIONS = ["", "garbage", "\u00b2", "1.2.3.4.5", "9" * 10000, "1.2.\u0663", "0.6.0\n", "\uff10.6.0", "0.6.0-dev"]
+
+
+def test_unparseable_versions_read_as_below_and_never_raise():
+    from occiplab_api.compute.service import version_below
+
+    for bad in _BAD_VERSIONS:
+        assert version_below(bad, "0.6.0") is True
+    assert version_below("0.5.9", "0.6.0") is True
+    assert version_below("0.6.0", "0.6.0") is False
+    assert version_below("0.6.1", "0.6.0") is False
+    assert version_below("1.0", "0.6.0") is False
+
+
+def test_a_garbage_version_in_a_heartbeat_is_stored_empty_and_answers_update_required(env):
+    client, _, fakes = env
+    body = pair_machine(client, version="0.2.0")
+    headers = _auth(body["credential"])
+    from occiplab_api.tests.test_connector_fixtures import offer
+
+    for bad in _BAD_VERSIONS[1:]:
+        res = client.post("/connector/v1/heartbeat", json=_hb(version=bad), headers=headers)
+        assert res.status_code == 200, bad[:20]
+        assert res.json()["message"] == "update_required"
+        assert fakes["connector_repo"].get(body["poolId"], body["connectorId"])["connectorVersion"] == ""
+        res = client.post("/connector/v1/assignments:next", json=offer(), headers=headers)
+        assert res.status_code == 426
+        # a good heartbeat afterwards restores it
+        res = client.post("/connector/v1/heartbeat", json=_hb(version="0.2.0"), headers=headers)
+        assert res.json()["message"] is None
+
+
+def test_a_garbage_version_at_pair_time_is_stored_empty(env):
+    client, _, fakes = env
+    for bad in _BAD_VERSIONS[1:]:
+        body = pair_machine(client, version=bad)
+        assert fakes["connector_repo"].get(body["poolId"], body["connectorId"])["connectorVersion"] == "", bad[:20]
+    good = pair_machine(client, version="0.6.0")
+    assert fakes["connector_repo"].get(good["poolId"], good["connectorId"])["connectorVersion"] == "0.6.0"

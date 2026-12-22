@@ -224,3 +224,40 @@ def _stream_mechanics_only(monkeypatch):
     (the gate has its own tests in test_user_events.py)."""
     for module in ("occiplab_api.realtime.publisher", "occiplab_api.realtime.hub", "occiplab_api.api.v1.realtime"):
         monkeypatch.setattr(f"{module}.for_user", lambda event: dict(event))
+
+
+def _post_events(client, run, events):
+    url = f"/internal/v1/worker/jobs/{JOB}/attempts/{run.attempt_id}/events:batch"
+    return client.post(url, json={"workerId": "w1", "events": events}, headers={"Authorization": f"Bearer {SECRET}"})
+
+
+def test_history_collapses_repeated_lines_and_progress(env):
+    client, container = env
+    ready = {"type": "log", "level": "info", "scope": "tracking", "event": "tracking.model_loaded", "message": "Tracking model ready."}
+    tick = {"type": "progress", "level": "info", "scope": "tracking", "event": "tracking.progress",
+            "message": "Tracking: 34%", "data": {"percent": 34}}
+    for event in (ready, tick, tick, ready, tick):
+        publish_raw = {**event, "jobId": JOB}
+        from occiplab_api.auth.service import USER_ID_BASE
+        asyncio.run(container.events.publish(USER_ID_BASE, publish_raw))
+    items = client.get(f"/api/v1/jobs/{JOB}/logs", params={"minLevel": "debug"}).json()["items"]
+    assert [e["event"] for e in items].count("tracking.model_loaded") == 1
+    assert [e["event"] for e in items].count("tracking.progress") <= 1
+
+
+def test_events_batch_ignores_progress_of_a_replaced_attempt(env):
+    client, container = env
+    runs = container.services["runs"]
+    old = asyncio.run(runs.start_run(JOB, JobKind.TRACKING_RUN, 1000, {}))
+    asyncio.run(runs.claim(JOB, old.attempt_id, "w1", 1))
+    progress = {"type": "progress", "event": "tracking.progress", "scope": "tracking", "data": {"percent": 50}}
+    log = {"type": "log", "level": "info", "event": "tracking.output", "message": "hello"}
+    assert _post_events(client, old, [progress, log]).json()["accepted"] == 2
+    newer = dataclasses.replace(old, attempt_id=old.attempt_id + "z")   # a newer attempt for the same job
+
+    async def attempts(job_id):
+        return [old, newer]
+
+    runs.list_for_job = attempts
+    res = _post_events(client, old, [progress, log])
+    assert res.status_code == 202 and res.json()["accepted"] == 1   # the old attempt's progress is dropped, its log kept

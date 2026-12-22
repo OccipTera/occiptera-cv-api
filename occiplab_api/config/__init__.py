@@ -20,6 +20,7 @@ directly, so tests can build their own ``Settings`` with fakes.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -134,7 +135,7 @@ class Settings:
     # and AUTH_REQUIRE_PRODUCTION is set.
     run_token_signing_key: str = ""
     # The oldest connector version the server still hands work to.
-    connector_min_version: str = "0.1.0"
+    connector_min_version: str = "0.6.0"
     # The address a connector and its workers reach this API on (given to a machine when it pairs). Required to pair.
     api_public_url: str = ""
     # The address of the web app, given to a connector when it pairs so its tray can open it. An https address; empty = not given.
@@ -186,6 +187,12 @@ def _check_production(
             "AUTH_REQUIRE_PRODUCTION is set but this configuration is not production-safe:\n  - "
             + "\n  - ".join(problems)
         )
+
+
+# One ASCII pattern for every connector version the API reads or stores: one to four dotted
+# groups of at most nine digits (no Unicode digits, no huge integers). The longest match is 39.
+VERSION_RE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9}){0,3}")
+MAX_VERSION_LENGTH = 39
 
 
 def load_settings() -> Settings:
@@ -261,6 +268,13 @@ def load_settings() -> Settings:
     # API docs expose the full route surface, so they default to on only for
     # local development (auth disabled). ``API_DOCS_ENABLED`` overrides;
     # production (AUTH_REQUIRE_PRODUCTION) refuses to run with docs on.
+    connector_min_version = env_str("CONNECTOR_MIN_VERSION", "0.6.0").strip() or "0.6.0"
+    if len(connector_min_version) > MAX_VERSION_LENGTH or not VERSION_RE.fullmatch(connector_min_version):
+        raise ValueError(
+            "CONNECTOR_MIN_VERSION must be dotted numbers such as 0.6.0 "
+            "(one to four groups of up to nine digits)"
+        )
+
     docs_enabled = env_bool("API_DOCS_ENABLED", auth_mode == "disabled")
     if require_production and docs_enabled:
         raise ValueError(
@@ -299,7 +313,7 @@ def load_settings() -> Settings:
         run_token_signing_key=os.environ.get("RUN_TOKEN_SIGNING_KEY", ""),
         api_public_url=os.environ.get("API_PUBLIC_URL", "").strip().rstrip("/"),
         web_app_url=os.environ.get("WEB_APP_URL", "").strip(),
-        connector_min_version=env_str("CONNECTOR_MIN_VERSION", "0.1.0").strip() or "0.1.0",
+        connector_min_version=connector_min_version,
         blob_connector_account_url=os.environ.get("BLOB_CONNECTOR_ACCOUNT_URL", "").strip(),
         storage_migrations_enabled=env_bool("STORAGE_MIGRATIONS_ENABLED", True),
     )
