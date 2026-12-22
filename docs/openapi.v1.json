@@ -400,15 +400,32 @@
             "title": "Id",
             "type": "string"
           },
+          "licence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence"
+          },
           "name": {
             "title": "Name",
+            "type": "string"
+          },
+          "tier": {
+            "title": "Tier",
             "type": "string"
           }
         },
         "required": [
           "id",
           "name",
-          "family"
+          "family",
+          "tier"
         ],
         "title": "CatalogModel",
         "type": "object"

@@ -21,6 +21,7 @@ from typing import Any
 from cvf_core.blob import keys
 from cvf_core.domain.catalog import load_catalog
 from cvf_core.domain.dataset_views import layout_needs
+from cvf_core.domain.licences import licence_files
 from cvf_core.domain.state_machine import RunState
 from cvf_core.domain.training_contract import load_training_contract
 from cvf_core.domain.training_results import (
@@ -50,6 +51,9 @@ ALLOWED_MODELS = load_catalog().training_model_ids
 TRAINING_CONTRACT = load_training_contract()
 
 TRAINING_TERMINAL_STATUSES = {"COMPLETED", "FAILED", "CANCELLED"}
+
+# How long a completed run may spend storing its licence files before the API moves on.
+LICENSE_STORAGE_TIMEOUT_SECONDS = 20
 
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -575,6 +579,43 @@ class TrainingService:
                       user_id=0, state=RunState(status)),
         )
 
+    async def _store_licence(self, run_id: str) -> None:
+        """Store the licence files of the run's base model under ``models/licence/``.
+
+        The model id comes from the stored run record, never from the worker's result. A run whose
+        model id is missing or the catalogue does not know gets its (stale) licence prefix cleared
+        and nothing written. A blob failure is logged as the exception class only (never the
+        message, which may carry a URL) and never blocks the run. Idempotent: a second completion
+        leaves the same files.
+        """
+        try:
+            await self._ensure_loaded()
+            model_id = self._runs.get(run_id, {}).get("modelId")
+            if not model_id or load_catalog().training_model(model_id) is None:
+                logger.warning("Licence files not stored for run %s", run_id)
+                try:
+                    await asyncio.to_thread(
+                        self._blob.delete_prefix,
+                        self._c.settings.blob.training_container,
+                        keys.training_key(run_id, "models/licence/"),
+                    )
+                except Exception:  # noqa: BLE001 - clearing a stale prefix is best effort
+                    pass
+                return
+            files = licence_files(model_id, run_id)
+            container = self._c.settings.blob.training_container
+            await asyncio.to_thread(
+                self._blob.delete_prefix, container, keys.training_key(run_id, "models/licence/")
+            )
+            for name, data in files.items():
+                content_type = "application/json" if name.endswith(".json") else "text/plain; charset=utf-8"
+                await asyncio.to_thread(
+                    self._blob.upload_bytes, data, container,
+                    keys.training_key(run_id, f"models/licence/{name}"), content_type,
+                )
+        except Exception as exc:  # noqa: BLE001 - licence storage never blocks the run
+            logger.warning("Licence files not stored for run %s: %s", run_id, type(exc).__name__)
+
     async def _finalize_completed(
         self, run_id: str, job_id: str, model_path: str | None, metrics: Any
     ) -> None:
@@ -630,6 +671,12 @@ class TrainingService:
                 run.attempt_id, persist=False, resultDocuments=_known_document_types(run.result["results"])
             )
         metrics = run.result.get("metrics_final")
+        try:
+            await asyncio.wait_for(
+                self._store_licence(run.attempt_id), timeout=LICENSE_STORAGE_TIMEOUT_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001 - licence storage never delays completion
+            logger.warning("Licence files not stored for run %s: %s", run.attempt_id, type(exc).__name__)
         await self._finalize_completed(run.attempt_id, run.job_id, run.result.get("modelPath"), metrics)
 
     async def _on_run_failed(self, run) -> None:
