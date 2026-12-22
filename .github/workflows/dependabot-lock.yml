@@ -1,0 +1,109 @@
+name: Dependabot lock
+
+# Dependabot bumps the pins in requirements_api.txt but cannot regenerate the hashed requirements_api.lock, so the pin test and the
+# "Dependency locks are current" step fail on every pip bump. This workflow regenerates the lock and commits it to the Dependabot branch.
+#
+# Safety:
+# - It runs from the workflow file on the base branch (pull_request_target) and never checks out or runs the pull request's code.
+#   The only thing taken from the pull request is the text of requirements_api.txt, read through the API at the pull request's head commit.
+# - It acts only on pull requests opened by dependabot[bot] from a branch of this repository, against development, that change nothing but
+#   requirements_api.txt (and the lock).
+# - The compile job has a read-only token. Only the commit job can write (contents: write), and it runs no pull request code: it checks
+#   the compiled text and sends it with the contents API.
+# - It never approves, merges or enables auto-merge. The owner reviews and merges the pull request as usual.
+# GitHub does not start CI for a commit made with the workflow token, so after this commit the owner closes and reopens the pull request
+# to run CI on it (the pull request shows no checks until then).
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    branches: [development]
+    paths: [requirements_api.txt]
+
+permissions: {}
+
+concurrency:
+  group: dependabot-lock-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    if: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Only requirements_api.txt and its lock may differ
+        run: |
+          set -euo pipefail
+          extra=$(gh api "repos/$REPO/pulls/$PR/files" --paginate -q '.[].filename' | grep -v -x -e requirements_api.txt -e requirements_api.lock || true)
+          if [ -n "$extra" ]; then
+            echo "::error::The pull request changes other files, so the lock is not regenerated automatically: $extra"
+            exit 1
+          fi
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Compile the lock from the pull request's requirements_api.txt
+        run: |
+          set -euo pipefail
+          mkdir work
+          gh api "repos/$REPO/contents/requirements_api.txt?ref=$HEAD_SHA" -H "Accept: application/vnd.github.raw+json" > work/requirements_api.txt
+          pip install uv
+          cd work
+          uv pip compile requirements_api.txt --python-platform linux --python-version 3.12 --generate-hashes --no-header -o requirements_api.lock
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lock
+          path: work/requirements_api.lock
+          if-no-files-found: error
+          retention-days: 1
+
+  commit:
+    needs: compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: lock
+      - name: Check the compiled text is a hashed requirements file
+        run: |
+          set -euo pipefail
+          test -s requirements_api.lock
+          grep -q -- '--hash=sha256:' requirements_api.lock
+          # Only requirement lines, hashes and comments: nothing that could add an index, a URL or an option.
+          ! grep -v -E '^([A-Za-z0-9._-]+(\[[A-Za-z0-9._,-]+\])?==[A-Za-z0-9._!+-]+( ; .*)? \\|    --hash=sha256:[0-9a-f]{64}( \\)?|    # via.*|    #.*|[[:space:]]*|#.*)$' requirements_api.lock
+      - name: Commit the lock to the Dependabot branch if it changed
+        run: |
+          set -euo pipefail
+          tip=$(gh api "repos/$REPO/git/ref/heads/$BRANCH" -q .object.sha)
+          if [ "$tip" != "$HEAD_SHA" ]; then
+            echo "The branch moved on after this run started; the next run handles it."
+            exit 0
+          fi
+          current=$(gh api "repos/$REPO/contents/requirements_api.lock?ref=$HEAD_SHA" -q '.sha + " " + .content')
+          blob=${current%% *}
+          if [ "$(printf '%s' "${current#* }" | base64 -d | sha256sum | cut -d' ' -f1)" = "$(sha256sum requirements_api.lock | cut -d' ' -f1)" ]; then
+            echo "requirements_api.lock is already current."
+            exit 0
+          fi
+          jq -n --arg message "Regenerate requirements_api.lock for the updated requirements_api.txt" \
+            --arg content "$(base64 -w0 requirements_api.lock)" --arg sha "$blob" --arg branch "$BRANCH" \
+            '{message: $message, content: $content, sha: $sha, branch: $branch}' > body.json
+          gh api -X PUT "repos/$REPO/contents/requirements_api.lock" --input body.json > /dev/null
+          echo "Committed the regenerated lock to $BRANCH. Close and reopen the pull request to run CI on it."
