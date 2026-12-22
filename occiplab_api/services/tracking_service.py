@@ -447,15 +447,15 @@ class TrackingService:
         # The one overall percent for the run (Q27): weighted by stage, so the
         # job row, the live event and every bar agree.
         percent = overall_percent(run.state, run.stage, run.progress)
-        job.progress = percent
-        job.current_frame = run.current_frame
-        job.total_frames = run.total_frames
         last = self._last_progress_event.get(run.job_id)
         stage = run.stage or "tracking"
         repeat = last is not None and last[0] == run.attempt_id and (
             percent < last[1] or (percent == last[1] and run.current_frame == last[2] and stage == last[3])
         )  # the same tick again, or one that would send the bar backwards
         if not repeat:
+            job.progress = percent
+            job.current_frame = run.current_frame
+            job.total_frames = run.total_frames
             self._last_progress_event[run.job_id] = (run.attempt_id, percent, run.current_frame, stage)
         if self._c.events is not None and not repeat:
             await self._c.events.publish(job.user_id or None, {

@@ -30,6 +30,7 @@ def _service():
         return None
 
     service = object.__new__(TrackingService)
+    service.job = job
     service._jobs = SimpleNamespace(get_live=lambda _id: job, persist=persist)
     service._c = SimpleNamespace(events=events)
     service._last_progress_persist = {}
@@ -62,3 +63,10 @@ def test_a_new_attempt_starts_again_from_its_own_percent():
     asyncio.run(service._on_run_progress(_run(50.0, 250, attempt="a1")))
     asyncio.run(service._on_run_progress(_run(5.0, 20, attempt="a2")))
     assert len(events.sent) == 2
+
+
+def test_the_job_row_does_not_go_backwards_either():
+    service, _ = _service()
+    asyncio.run(service._on_run_progress(_run(50.0, 250)))
+    asyncio.run(service._on_run_progress(_run(20.0, 100)))
+    assert service.job.current_frame == 250
