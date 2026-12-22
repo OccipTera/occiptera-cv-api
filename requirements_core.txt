@@ -1,2 +1,2 @@
 # The shared core package, installed from its release tag (the Dockerfile does this with the "core_token" BuildKit secret the workflows pass).
-occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-core.git@v0.11.0
+occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-core.git@v0.12.0
