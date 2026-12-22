@@ -70,6 +70,17 @@ def get_training_service(request: Request):
     return request.app.state.container.services["training"]
 
 
+def get_package_service(request: Request):
+    """The model package service, made on first use and kept on the container."""
+    container = request.app.state.container
+    service = container.services.get("model_package")
+    if service is None:
+        from occiplab_api.services.model_package import PackageService
+
+        service = container.services["model_package"] = PackageService(container)
+    return service
+
+
 def get_dataset_service(request: Request):
     return request.app.state.container.services["dataset"]
 
@@ -93,6 +104,7 @@ __all__ = [
     "get_version_service",
     "get_review_service",
     "get_training_service",
+    "get_package_service",
     "get_dataset_service",
     "get_video_service",
     "get_user_service",

@@ -18,6 +18,7 @@ from cvf_core.blob import keys
 from cvf_core.blob.client import BlobStorageError
 from cvf_core.domain.catalog import load_catalog
 from cvf_core.domain.licences import effective_licence, effective_tier, licence_json
+from cvf_core.domain.model_package import download_filename
 from cvf_core.domain.models import User
 from cvf_core.domain.training_contract import load_training_contract, resolve_parameters, validate_parameters
 from cvf_core.domain.training_results import MAX_PREDICTION_BYTES
@@ -48,9 +49,10 @@ from occiplab_api.compute.targets import (
     resolve_placement,
     to_http,
 )
-from occiplab_api.dependencies import get_current_user, get_training_service
+from occiplab_api.dependencies import get_current_user, get_package_service, get_training_service
 from occiplab_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from occiplab_api.services.entitlements import allows
+from occiplab_api.services.model_package import PackageStorageError
 
 router = APIRouter(tags=["Training runs"])
 
@@ -118,6 +120,32 @@ class PredictionImage(CamelModel):
 
 class PredictionImages(CamelModel):
     items: list[PredictionImage]
+
+
+class PackageWeights(CamelModel):
+    file: str
+    format: str
+    format_label: str
+    size: int
+    sha256: str | None
+    recorded_sha256: str | None
+    checksum: str = Field(description="verified, computed, mismatch or unavailable")
+
+
+class PackageFile(CamelModel):
+    name: str
+    size: int
+
+
+class ModelPackage(CamelModel):
+    """A completed run's model package as the API builds it (the stored copy is only compared, never served)."""
+
+    manifest: dict[str, Any] | None
+    source: str = Field(description="package when the worker's package was read, else synthesised")
+    weights: PackageWeights
+    licence: dict[str, Any] | None
+    tier: str
+    files: list[PackageFile]
 
 
 async def _run_owner_check(run_id: str, user: User, request: Request) -> None:
@@ -196,22 +224,31 @@ async def dispatch_training(job_id: str, body: StartTrainingRun, request: Reques
 
 
 async def _model_link(run_id: str, request: Request) -> str:
-    """A short-lived read-only link to the run's trained weights."""
+    """A short-lived read-only link to the run's trained weights, signed as an attachment of a fixed type."""
     service = get_training_service(request)
     metrics = await service.get_run_metrics(run_id)
     if metrics is None:
         raise HTTPException(status_code=404, detail=f"Unknown training run: {run_id}")
     container = request.app.state.container.settings.blob.training_container
+    # The key is derived from the run id, never read from a stored file.
     key = keys.training_key(run_id, "models/best.pt")
     if metrics.get("modelPath") != f"blob://{container}/{key}":
         raise HTTPException(status_code=404, detail="This run has no trained model")
     blob_client = request.app.state.container.blob_client
     if blob_client is None:
         raise HTTPException(status_code=503, detail="Blob storage is unavailable")
+    row = await service.run_row(run_id) or {}
+    family_id = (row.get("settings") or {}).get("family") if isinstance(row.get("settings"), dict) else None
+    family = load_training_contract().family(family_id) if isinstance(family_id, str) else None
+    weights_file = family.artifact.weights_file if family else "best.pt"
+    name = download_filename(str(row.get("modelId") or ""), run_id, weights_file)
     try:
         if await asyncio.to_thread(blob_client.get_size, container, key) is None:
             raise HTTPException(status_code=404, detail="The trained model is no longer available")
-        return await asyncio.to_thread(blob_client.generate_download_sas, container, key)
+        return await asyncio.to_thread(
+            blob_client.generate_download_sas, container, key,
+            content_disposition=f'attachment; filename="{name}"', content_type="application/octet-stream",
+        )
     except BlobStorageError as exc:
         raise HTTPException(status_code=503, detail="Blob storage is unavailable") from exc
 
@@ -347,8 +384,66 @@ async def download_model(
     opens the returned short-lived link itself."""
     link = await _model_link(run_id, request)
     if not redirect:
-        return JSONResponse({"url": link}, headers={"Cache-Control": "no-store"})
+        return JSONResponse(
+            {"url": link}, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+        )
     return RedirectResponse(link, status_code=302)
+
+
+@router.get("/api/v1/training-runs/{run_id}/package", response_model=ModelPackage,
+            dependencies=[Depends(require_run_access)],
+            operation_id="trainingRuns_package", summary="The model package of a completed run")
+async def run_package(
+    run_id: str,
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+):
+    """The run's weights facts, checksum state, licence and file list. Built by the API from its own records;
+    the checksum is the API's hash of the weights now in storage."""
+    try:
+        package = await get_package_service(request).describe(run_id, str(user.user_id))
+    except PackageStorageError as exc:
+        raise HTTPException(status_code=503, detail="Training runs are unavailable") from exc
+    if package is None:
+        raise HTTPException(status_code=404, detail="This run has no trained model")
+    response.headers["Cache-Control"] = "no-store"
+    return package
+
+
+@router.get("/api/v1/training-runs/{run_id}/package/files/{name:path}",
+            dependencies=[Depends(require_run_access)],
+            operation_id="trainingRuns_packageFile", summary="Download model.json or a licence file of a run's package",
+            responses={200: {"description": "The file as an attachment.", "content": {
+                "application/json": {}, "text/plain": {}}}})
+async def run_package_file(
+    run_id: str,
+    name: str,
+    request: Request,
+    user: User = Depends(get_current_user),
+):
+    """Only ``model.json`` and the run's licence files, as bytes the API built; any other name is a 404."""
+    # The router's ``$`` also matches before a trailing newline, so ``model.json%0A`` would reach here as ``model.json``.
+    if request.scope.get("path", "").partition("/package/files/")[2] != name:
+        raise HTTPException(status_code=404, detail="No such file in this run's package")
+    try:
+        found = await get_package_service(request).file(run_id, name, str(user.user_id))
+    except PackageStorageError as exc:
+        raise HTTPException(status_code=503, detail="Training runs are unavailable") from exc
+    if found is None:
+        raise HTTPException(status_code=404, detail="No such file in this run's package")
+    body, content_type, file_name = found
+    return Response(
+        content=body,
+        media_type=None,
+        headers={
+            "Content-Type": content_type,
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            "Content-Length": str(len(body)),
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/api/v1/training-runs/{run_id}/artifacts/predictions", response_model=PredictionImages,
