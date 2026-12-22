@@ -1999,6 +1999,64 @@
         "title": "Model",
         "type": "object"
       },
+      "ModelPackage": {
+        "description": "A completed run's model package as the API builds it (the stored copy is only compared, never served).",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/PackageFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "licence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest"
+          },
+          "source": {
+            "description": "package when the worker's package was read, else synthesised",
+            "title": "Source",
+            "type": "string"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          },
+          "weights": {
+            "$ref": "#/components/schemas/PackageWeights"
+          }
+        },
+        "required": [
+          "manifest",
+          "source",
+          "weights",
+          "licence",
+          "tier",
+          "files"
+        ],
+        "title": "ModelPackage",
+        "type": "object"
+      },
       "Notification": {
         "properties": {
           "body": {
@@ -2229,6 +2287,82 @@
           }
         },
         "title": "OutputResult",
+        "type": "object"
+      },
+      "PackageFile": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "size"
+        ],
+        "title": "PackageFile",
+        "type": "object"
+      },
+      "PackageWeights": {
+        "properties": {
+          "checksum": {
+            "description": "verified, computed, mismatch or unavailable",
+            "title": "Checksum",
+            "type": "string"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "formatLabel": {
+            "title": "Formatlabel",
+            "type": "string"
+          },
+          "recordedSha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recordedsha256"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "format",
+          "formatLabel",
+          "size",
+          "sha256",
+          "recordedSha256",
+          "checksum"
+        ],
+        "title": "PackageWeights",
         "type": "object"
       },
       "PairingCodeOut": {
@@ -8831,6 +8965,100 @@
           }
         },
         "summary": "Cancel a training run",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/package": {
+      "get": {
+        "description": "The run's weights facts, checksum state, licence and file list. Built by the API from its own records;\nthe checksum is the API's hash of the weights now in storage.",
+        "operationId": "trainingRuns_package",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPackage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The model package of a completed run",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/package/files/{name}": {
+      "get": {
+        "description": "Only ``model.json`` and the run's licence files, as bytes the API built; any other name is a 404.",
+        "operationId": "trainingRuns_packageFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/plain": {}
+            },
+            "description": "The file as an attachment."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download model.json or a licence file of a run's package",
         "tags": [
           "Training runs"
         ]

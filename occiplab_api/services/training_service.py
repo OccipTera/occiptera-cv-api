@@ -341,6 +341,12 @@ class TrainingService:
         runs.sort(key=lambda r: str(r.get("startedAt") or ""), reverse=True)
         return runs
 
+    async def run_row(self, run_id: str) -> dict[str, Any] | None:
+        """A copy of the stored run row (the server's own record), or None for an unknown run."""
+        await self._ensure_loaded()
+        run = self._runs.get(run_id)
+        return dict(run) if isinstance(run, dict) else None
+
     async def get_run_metrics(self, run_id: str) -> dict[str, Any] | None:
         await self._ensure_loaded()
         run = self._runs.get(run_id)

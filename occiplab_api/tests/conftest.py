@@ -34,6 +34,32 @@ os.environ.setdefault("RATE_LIMIT_WRITE_PER_MINUTE", "1000000")
 os.environ.setdefault("RATE_LIMIT_READ_PER_MINUTE", "1000000")
 
 
+def _record_download_headers(fake_blob, monkeypatch):
+    """Make the fake's download links take (and remember) the attachment headers the real client signs.
+
+    ``fake_blob.signed`` lists ``(key, content_disposition, content_type)`` of every download link made. Core's own
+    fake ignores the two headers until it learns them; this is then a no-op wrapper.
+    """
+    import inspect
+
+    from cvf_core.testing.blob import FakeBlobClient
+
+    signed: list[tuple[str, str | None, str | None]] = []
+    fake_blob.signed = signed
+    original = FakeBlobClient.generate_download_sas
+    takes_headers = "content_disposition" in inspect.signature(original).parameters
+
+    def generate_download_sas(self, container, key, expiry_seconds=None, *, internal=False,
+                              content_disposition=None, content_type=None):
+        signed.append((key, content_disposition, content_type))
+        if takes_headers:
+            return original(self, container, key, expiry_seconds, internal=internal,
+                            content_disposition=content_disposition, content_type=content_type)
+        return original(self, container, key, expiry_seconds, internal=internal)
+
+    monkeypatch.setattr(FakeBlobClient, "generate_download_sas", generate_download_sas)
+
+
 @pytest.fixture()
 def fake_container(tmp_path, monkeypatch):
     """Build the app against in-memory fake repositories.
@@ -54,6 +80,7 @@ def fake_container(tmp_path, monkeypatch):
     settings = load_settings()
     # Blob-backed video flow: a FakeBlobClient over a temp dir (no Azurite).
     fake_blob = FakeBlobClient(tmp_path / "blob")
+    _record_download_headers(fake_blob, monkeypatch)
     fake_blob.ensure_containers(
         (
             settings.blob.video_container,
