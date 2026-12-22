@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -71,11 +72,23 @@ class PairedMachine:
     pool_id: str
 
 
+# One ASCII pattern for every version the API reads or stores: one to four dotted
+# groups of at most nine digits (no Unicode digits, no huge integers).
+_VERSION_RE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9}){0,3}")
+MAX_VERSION_LENGTH = 32
+
+
 def _version_tuple(text: str) -> tuple[int, ...] | None:
-    parts = str(text).split(".")
-    if not parts or not all(p.isdigit() for p in parts):
+    value = str(text)
+    if len(value) > MAX_VERSION_LENGTH or not _VERSION_RE.fullmatch(value):
         return None
-    return tuple(int(p) for p in parts)
+    return tuple(int(p) for p in value.split("."))
+
+
+def _clean_version(value: Any) -> str:
+    """The version as stored: itself when it matches the pattern, otherwise empty."""
+    text = str(value or "")
+    return text if _version_tuple(text) is not None else ""
 
 
 def version_below(version: str, minimum: str) -> bool:
@@ -159,7 +172,7 @@ class ComputeService:
         )
         await asyncio.to_thread(self._pairing.add, record.to_entity())
         shown = display_code(code)
-        return PairingCode(code=shown, expires_at=record.expires_at, command=f"foundry-connector pair {shown}")
+        return PairingCode(code=shown, expires_at=record.expires_at, command=f"occiplab-connector pair {shown}")
 
     async def pair(self, code: str, machine: dict[str, Any], *, now: datetime | None = None) -> PairedMachine:
         """Pair a machine with a code: mark the code used (ETag-guarded, single use),
@@ -198,7 +211,7 @@ class ComputeService:
             os=str(machine.get("os") or ""),
             os_version=str(machine.get("osVersion") or ""),
             arch=str(machine.get("arch") or ""),
-            connector_version=str(machine.get("connectorVersion") or ""),
+            connector_version=_clean_version(machine.get("connectorVersion")),
             credential_hash=hash_secret(secret),
             credential_created_at=now,
             created_at=now,
@@ -244,7 +257,13 @@ class ComputeService:
             {"jobId": str(r.get("jobId") or ""), "attemptId": str(r.get("attemptId") or "")}
             for r in (body.get("running") or []) if isinstance(r, dict)
         ][:8]
-        version = str(body.get("connectorVersion") or connector.connector_version)
+        reported = str(body.get("connectorVersion") or "")
+        if not reported:
+            version = connector.connector_version
+        elif _version_tuple(reported) is None:
+            version = ""  # not a version we can read: stored empty, so it reads as below the minimum
+        else:
+            version = reported
 
         entity: dict[str, Any] = {
             "PartitionKey": connector.pool_id,

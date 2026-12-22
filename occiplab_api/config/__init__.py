@@ -134,7 +134,7 @@ class Settings:
     # and AUTH_REQUIRE_PRODUCTION is set.
     run_token_signing_key: str = ""
     # The oldest connector version the server still hands work to.
-    connector_min_version: str = "0.1.0"
+    connector_min_version: str = "0.6.0"
     # The address a connector and its workers reach this API on (given to a machine when it pairs). Required to pair.
     api_public_url: str = ""
     # The address of the web app, given to a connector when it pairs so its tray can open it. An https address; empty = not given.
@@ -299,7 +299,7 @@ def load_settings() -> Settings:
         run_token_signing_key=os.environ.get("RUN_TOKEN_SIGNING_KEY", ""),
         api_public_url=os.environ.get("API_PUBLIC_URL", "").strip().rstrip("/"),
         web_app_url=os.environ.get("WEB_APP_URL", "").strip(),
-        connector_min_version=env_str("CONNECTOR_MIN_VERSION", "0.1.0").strip() or "0.1.0",
+        connector_min_version=env_str("CONNECTOR_MIN_VERSION", "0.6.0").strip() or "0.6.0",
         blob_connector_account_url=os.environ.get("BLOB_CONNECTOR_ACCOUNT_URL", "").strip(),
         storage_migrations_enabled=env_bool("STORAGE_MIGRATIONS_ENABLED", True),
     )

@@ -128,7 +128,7 @@ def test_the_code_lives_ten_minutes(env):
 def test_the_command_uses_the_display_spelling_with_the_dash(env):
     client, _, _ = env
     res = client.post("/api/v1/compute/pairing-codes").json()
-    assert res["command"] == f"foundry-connector pair {res['code']}"
+    assert res["command"] == f"occiplab-connector pair {res['code']}"
     assert res["code"] == display_code(res["code"].replace("-", ""))
 
 
