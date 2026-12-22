@@ -42,7 +42,7 @@ jobs:
       - name: Type check (mypy)
         run: |
           pip install mypy==2.4.1
-          python -m mypy foundry_api --exclude tests --ignore-missing-imports
+          python -m mypy occiplab_api --exclude tests --ignore-missing-imports
       - name: Tests
         run: python -m pytest -q
       - name: Configuration docs are current
@@ -56,7 +56,7 @@ jobs:
           git diff --exit-code requirements_api.lock
       - name: API docs and contract are current
         run: |
-          python -m foundry_api.export_api_docs
+          python -m occiplab_api.export_api_docs
           git diff --exit-code docs/api.md docs/openapi.v1.json
       - name: API style rules (Spectral)
         run: npx --yes @stoplight/spectral-cli@6.15.0 lint docs/openapi.v1.json --fail-severity warn
@@ -93,12 +93,12 @@ jobs:
         working-directory: api
         env:
           INFRA_DIR: ${{ github.workspace }}/infra
-        run: python -m pytest -q foundry_api/tests/test_infra_settings.py
+        run: python -m pytest -q occiplab_api/tests/test_infra_settings.py
       - name: The web app's fixtures are real API responses
         working-directory: api
         env:
           UI_FIXTURES_DIR: ${{ github.workspace }}/ui/src/test/fixtures
-        run: python -m pytest -q foundry_api/tests/test_web_contract_fixtures.py foundry_api/tests/test_web_contract_fixtures_compute.py
+        run: python -m pytest -q occiplab_api/tests/test_web_contract_fixtures.py occiplab_api/tests/test_web_contract_fixtures_compute.py
 
   image:
     # The shared build workflow asks for an OIDC token (it needs one only to push); a caller must grant
