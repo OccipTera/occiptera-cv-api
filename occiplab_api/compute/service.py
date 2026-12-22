@@ -16,7 +16,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -24,7 +23,6 @@ from typing import Any
 from cvf_core.domain import workloads
 from cvf_core.queue.messages import JobKind, new_attempt_id
 from occiplab_api.audit import audit
-from occiplab_api.config import MAX_VERSION_LENGTH, VERSION_RE as _VERSION_RE
 from occiplab_api.compute.credentials import (
     display_code,
     hash_code,
@@ -41,6 +39,8 @@ from occiplab_api.compute.models import (
     PoolRecord,
     owner_key,
 )
+from occiplab_api.config import MAX_VERSION_LENGTH
+from occiplab_api.config import VERSION_RE as _VERSION_RE
 from occiplab_api.dispatch.runs import utcnow
 
 # A pairing code lives this long, and a user may hold at most this many unused ones.
