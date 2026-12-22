@@ -294,3 +294,14 @@ def test_a_worker_flood_stays_bounded_and_fast():
         assert snap["currentFrame"] == "9999"
 
     run(go())
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _stream_mechanics_only(monkeypatch):
+    """These tests are about ids, cursors, resume and bounds, so their free-text lines pass the user-view gate untouched
+    (the gate has its own tests in test_user_events.py)."""
+    for module in ("occiplab_api.realtime.publisher", "occiplab_api.realtime.hub", "occiplab_api.api.v1.realtime"):
+        monkeypatch.setattr(f"{module}.for_user", lambda event: dict(event))

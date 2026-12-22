@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import AsyncIterator, Callable
 
 from occiplab_api.realtime.streams import StreamBackend, StreamEntries, id_key
+from occiplab_api.realtime.user_events import for_user
 
 logger = logging.getLogger(__name__)
 
@@ -152,6 +153,12 @@ def _frame(stream_id: str, fields: dict[str, str]) -> str:
     except json.JSONDecodeError:
         payload = {}
     payload["id"] = stream_id
+    if "event" in payload:
+        # A job event written before the gate existed may still hold platform detail: show its user view only.
+        payload = for_user(payload)
+        if payload is None:
+            return ""
+        payload["id"] = stream_id
     return sse_event(payload.get("type", "log"), payload, stream_id)
 
 
@@ -185,7 +192,8 @@ async def stream_events(
                 last_sent = newest
             else:
                 for stream_id, fields in entries:
-                    yield _frame(stream_id, fields)
+                    if frame := _frame(stream_id, fields):
+                        yield frame
                     last_sent = stream_id
         sub.last_sent = last_sent
         yield ": connected\n\n"
@@ -210,7 +218,8 @@ async def stream_events(
                 continue
             if id_key(stream_id) <= id_key(last_sent):
                 continue  # already delivered by the catch-up read
-            yield _frame(stream_id, fields)
+            if frame := _frame(stream_id, fields):
+                yield frame
             last_sent = stream_id
     finally:
         hub.unsubscribe(sub)

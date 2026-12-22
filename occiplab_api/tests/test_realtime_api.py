@@ -213,3 +213,14 @@ def test_an_expired_token_gets_a_reauth_event_and_the_stream_ends(env):
     # The missed event is delivered, then the stream ends asking for a fresh sign-in.
     assert kinds[-1] == "event: reauth" and any(k.startswith("id: ") for k in kinds[:-1])
     assert json.loads(frames[-1].split("data: ", 1)[1])["lastEventId"] == last
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _stream_mechanics_only(monkeypatch):
+    """These tests are about ids, cursors, resume and bounds, so their free-text lines pass the user-view gate untouched
+    (the gate has its own tests in test_user_events.py)."""
+    for module in ("occiplab_api.realtime.publisher", "occiplab_api.realtime.hub", "occiplab_api.api.v1.realtime"):
+        monkeypatch.setattr(f"{module}.for_user", lambda event: dict(event))

@@ -121,3 +121,14 @@ def test_a_finished_training_run_also_schedules_the_archive(env):
         "data": {"stage": "training", "trainingStatus": "COMPLETED", "runId": "r1"},
     }))
     assert scheduled == [JOB]
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _stream_mechanics_only(monkeypatch):
+    """These tests are about ids, cursors, resume and bounds, so their free-text lines pass the user-view gate untouched
+    (the gate has its own tests in test_user_events.py)."""
+    for module in ("occiplab_api.realtime.publisher", "occiplab_api.realtime.hub", "occiplab_api.api.v1.realtime"):
+        monkeypatch.setattr(f"{module}.for_user", lambda event: dict(event))
