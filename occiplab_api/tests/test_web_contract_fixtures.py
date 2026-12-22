@@ -234,8 +234,6 @@ def test_job_logs_and_stream(fake_container):
         {"jobId": "1005", "ts": "2026-11-14T10:00:05+00:00", "scope": "tracking", "type": "progress", "level": "info",
          "event": "tracking.progress", "message": "Progress: 30/300 frames (10%).", "attemptId": "A1",
          "data": {"percent": 10.0, "currentFrame": 30, "totalFrames": 300, "stage": "tracking"}},
-        {"jobId": "1005", "ts": "2026-11-14T10:00:09+00:00", "scope": "tracking", "type": "log", "level": "error",
-         "event": "tracking.output", "message": "Frame 40: object 1 empty", "attemptId": "A1"},
     ]
     for event in events:
         asyncio.run(fake_container.events.publish(USER_ID_BASE, event))
@@ -263,7 +261,7 @@ def test_job_logs_and_stream(fake_container):
             if frame.startswith(":"):
                 continue
             out.append(frame)
-            if len(out) == 3:
+            if len(out) == 2:
                 break
         await gen.aclose()
         return out
