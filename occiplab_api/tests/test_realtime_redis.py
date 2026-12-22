@@ -121,3 +121,11 @@ def test_snapshot_and_card_stream_on_real_redis():
             await backend.close()
 
     run(go())
+
+
+@pytest.fixture(autouse=True)
+def _stream_mechanics_only(monkeypatch):
+    """These tests are about ids, resume and delivery on a real Redis, so their free-text lines pass the user-view gate
+    untouched (the gate has its own tests in test_user_events.py)."""
+    for module in ("occiplab_api.realtime.publisher", "occiplab_api.realtime.hub", "occiplab_api.api.v1.realtime"):
+        monkeypatch.setattr(f"{module}.for_user", lambda event: dict(event))
