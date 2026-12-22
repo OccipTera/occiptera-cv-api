@@ -24,6 +24,7 @@ from typing import Any
 from cvf_core.domain import workloads
 from cvf_core.queue.messages import JobKind, new_attempt_id
 from occiplab_api.audit import audit
+from occiplab_api.config import MAX_VERSION_LENGTH, VERSION_RE as _VERSION_RE
 from occiplab_api.compute.credentials import (
     display_code,
     hash_code,
@@ -72,10 +73,6 @@ class PairedMachine:
     pool_id: str
 
 
-# One ASCII pattern for every version the API reads or stores: one to four dotted
-# groups of at most nine digits (no Unicode digits, no huge integers).
-_VERSION_RE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9}){0,3}")
-MAX_VERSION_LENGTH = 32
 
 
 def _version_tuple(text: str) -> tuple[int, ...] | None:

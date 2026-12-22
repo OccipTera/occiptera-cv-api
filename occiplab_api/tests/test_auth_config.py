@@ -79,3 +79,17 @@ def test_jwks_host_override_loaded_from_env(monkeypatch):
     monkeypatch.setenv("AUTH_JWKS_HOST_OVERRIDE", "  https://custom.ciamlogin.com  ")
     settings = load_settings()
     assert settings.auth.jwks_host_override == "https://custom.ciamlogin.com"
+
+
+@pytest.mark.parametrize("bad", ["latest", "0.6.0-dev", "\uff10.6.0", "1.2.3.4.5", "9" * 40])
+def test_an_unparseable_connector_minimum_version_refuses_to_boot(monkeypatch, bad):
+    _clear_auth_env(monkeypatch)
+    monkeypatch.setenv("CONNECTOR_MIN_VERSION", bad)
+    with pytest.raises(ValueError, match="CONNECTOR_MIN_VERSION"):
+        load_settings()
+
+
+def test_a_dotted_connector_minimum_version_loads(monkeypatch):
+    _clear_auth_env(monkeypatch)
+    monkeypatch.setenv("CONNECTOR_MIN_VERSION", "0.7.1")
+    assert load_settings().connector_min_version == "0.7.1"

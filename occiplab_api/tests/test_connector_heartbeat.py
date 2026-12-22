@@ -133,7 +133,7 @@ def test_preparing_is_stored_for_the_web_app_to_show(env):
     assert json.loads(row["preparingJson"]) == preparing
 
 
-_BAD_VERSIONS = ["", "garbage", "\u00b2", "1.2.3.4.5", "9" * 10000, "1.2.\u0663"]
+_BAD_VERSIONS = ["", "garbage", "\u00b2", "1.2.3.4.5", "9" * 10000, "1.2.\u0663", "0.6.0\n", "\uff10.6.0", "0.6.0-dev"]
 
 
 def test_unparseable_versions_read_as_below_and_never_raise():
@@ -163,3 +163,12 @@ def test_a_garbage_version_in_a_heartbeat_is_stored_empty_and_answers_update_req
         # a good heartbeat afterwards restores it
         res = client.post("/connector/v1/heartbeat", json=_hb(version="0.2.0"), headers=headers)
         assert res.json()["message"] is None
+
+
+def test_a_garbage_version_at_pair_time_is_stored_empty(env):
+    client, _, fakes = env
+    for bad in _BAD_VERSIONS[1:]:
+        body = pair_machine(client, version=bad)
+        assert fakes["connector_repo"].get(body["poolId"], body["connectorId"])["connectorVersion"] == "", bad[:20]
+    good = pair_machine(client, version="0.6.0")
+    assert fakes["connector_repo"].get(good["poolId"], good["connectorId"])["connectorVersion"] == "0.6.0"
