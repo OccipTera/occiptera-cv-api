@@ -51,12 +51,12 @@ def test_a_failure_is_one_fixed_sentence_per_category_with_the_stage():
         shown = for_user(event("tracking.failed", message="Traceback ... /srv/x", level="warning", errorCategory=category, stage="downloading"))
         assert shown["message"] == f"Tracking failed (while fetching the video). {sentence}"
         assert shown["level"] == "error"
-    assert for_user(event("tracking.failed", errorCategory="made up /srv/x"))["message"].endswith(CATEGORY_SENTENCES["unknown"])
+    assert for_user(event("tracking.failed", errorCategory="made up /srv/x"))["message"] == ""   # no stable category, no line
 
 
 def test_free_text_in_data_is_redacted():
-    shown = for_user(event("training.prepared", scope="training", note="2 frames left out; see /srv/data/a.txt at https://x.example.com/y"))
-    assert "/srv" not in shown["message"] and "example.com" not in shown["message"]
+    shown = for_user(event("training.prepared", scope="training", frames=12, note="see /srv/data/a.txt"))
+    assert shown["message"] == "Training data is ready: 12 labelled frames." and "note" not in shown["data"]
     assert for_user(event("training.prepared", scope="training"))["message"] == "Training data is ready."
     assert redact("Traceback (most recent call last):\n  File \"x.py\", line 1") == ""
 
@@ -68,7 +68,7 @@ def test_the_view_of_a_view_is_the_same_view():
 
 def test_a_notification_style_ended_event_still_passes():
     shown = for_user(event("tracking.completed", scope="tracking", etype="status", status="COMPLETED", annotationCount=42))
-    assert shown["data"]["status"] == "COMPLETED" and shown["message"] == "Tracking finished: 42 annotations."
+    assert shown["data"]["status"] == "COMPLETED" and shown["message"] == ""
 
 
 def test_no_line_names_where_it_came_from():
@@ -99,3 +99,21 @@ def test_publishing_applies_the_gate_and_reading_old_lines_does_too():
 def test_the_card_stream_is_not_touched_by_the_gate():
     card = {"jobId": "J", "status": "RUNNING", "percent": 5.0, "scope": "tracking"}
     assert '"percent":5.0' in _frame("1-3", {"d": json.dumps(card)})
+
+
+def test_odd_numbers_text_and_names_cannot_break_or_leak():
+    for bad in (float("nan"), float("inf"), 10**400, 1e308):
+        assert for_user(event("tracking.progress", percent=bad, etaSeconds=bad, elapsedSeconds=bad)) is not None
+    shown = for_user(event("tracking.progress", percent=3, stage="10.0.0.5:6379", status="cvf-redis.internal", runId="/srv/x"))
+    assert shown["data"] == {"percent": 3}
+    shown = for_user(event("/var/lib/x/secret.mp4 failed", etype="progress", percent=3))
+    assert shown["event"] == "event.unknown" and shown["message"] == ""
+    assert for_user(dict(event("tracking.started"), ts="x" * 5000))["ts"] == ""
+
+
+def test_status_events_move_the_card_without_a_line_and_a_stopped_run_is_not_finished():
+    done = for_user(event("tracking.failed", etype="status", status="FAILED", errorCategory="unknown"))
+    assert done["message"] == "" and done["data"]["status"] == "FAILED"
+    assert for_user(event("training.completed", scope="training", trainingStatus="cancelled"))["message"] == "Training was stopped."
+    assert for_user(event("training.completed", scope="training", trainingStatus="completed"))["message"] == "Training finished."
+    assert for_user(event("job.started", message="Using video file: /srv/x.mp4")) is None

@@ -18,6 +18,7 @@ again when old events are read back:
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Callable
 
@@ -88,7 +89,13 @@ _STAGE_WORDS = {
 
 
 def _number(value: Any) -> float | None:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) and abs(number) < 1e9 else None
 
 
 def _duration(seconds: Any) -> str | None:
@@ -113,6 +120,8 @@ def _count(value: Any) -> str | None:
 def _failure(scope: str, event: str, data: dict[str, Any], default_subject: str | None = None) -> str:
     subject = _SUBJECT.get(event.split(".", 1)[0], _SUBJECT.get(scope, "The job")) if default_subject is None else default_subject
     category = data.get("errorCategory")
+    if not isinstance(category, str):
+        return ""   # no stable reason: the outcome is already on the card, so no line rather than a vague one
     sentence = CATEGORY_SENTENCES.get(category if isinstance(category, str) else "", CATEGORY_SENTENCES["unknown"])
     stage = _STAGE_WORDS.get(str(data.get("stage") or ""))
     where = f" (while {stage})" if stage else ""
@@ -165,9 +174,15 @@ def _quality_done(scope: str, event: str, data: dict[str, Any]) -> str:
 
 
 def _prepared(scope: str, event: str, data: dict[str, Any]) -> str:
-    note = data.get("note")
-    clean = redact(note) if isinstance(note, str) else ""
-    return clean or "Training data is ready."
+    frames = _count(data.get("frames"))
+    return f"Training data is ready: {frames} labelled frames." if frames else "Training data is ready."
+
+
+def _training_done(scope: str, event: str, data: dict[str, Any]) -> str:
+    state = str(data.get("trainingStatus") or data.get("status") or "").lower()
+    if state in ("cancelled", "canceled", "stopped"):
+        return "Training was stopped."
+    return "Training finished."
 
 
 def _retargeted(scope: str, event: str, data: dict[str, Any]) -> str:
@@ -182,12 +197,8 @@ Renderer = Callable[[str, str, dict[str, Any]], str]
 
 # (scope, event) -> the wording. A line a user may see exists only here.
 _CATALOGUE: dict[tuple[str, str], Renderer] = {
-    ("job", "job.started"): _fixed("Job started."),
-    ("job", "job.completed"): _fixed("Job completed."),
     ("job", "job.failed"): lambda s, e, d: _failure(s, e, d),
     ("job", "job.stopped"): _fixed("The job was stopped."),
-    ("tracking", "job.started"): _fixed("Job started."),
-    ("tracking", "job.completed"): _fixed("Job completed."),
     ("tracking", "job.failed"): lambda s, e, d: _failure(s, e, d),
     ("tracking", "job.stopped"): _fixed("The job was stopped."),
     ("tracking", "tracking.started"): _tracking_started,
@@ -211,7 +222,7 @@ _CATALOGUE: dict[tuple[str, str], Renderer] = {
     ("training", "training.started"): _fixed("Training started."),
     ("training", "training.prepared"): _prepared,
     ("training", "training.progress"): _progress("Training"),
-    ("training", "training.completed"): _fixed("Training finished."),
+    ("training", "training.completed"): _training_done,
     ("training", "training.failed"): lambda s, e, d: _failure(s, e, d),
     ("upload", "upload.ready"): _fixed("Video ready."),
     ("upload", "upload.rejected"): _rejected,
@@ -224,8 +235,11 @@ _NUMBER_KEYS = frozenset({
 })
 _TEXT_KEYS = frozenset({
     "status", "stage", "errorCategory", "trainingStatus", "placementMachineId", "runId", "uploadId", "uploadStatus",
-    "qualityStatus", "note",
+    "qualityStatus",
 })
+_WORD = re.compile(r"[A-Za-z_]{1,30}")
+_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_NAME = re.compile(r"[a-z_]+(?:\.[a-z_]+)?")
 # Without a line of its own, an event stays only when it moves a bar, a status or a place.
 _STATE_KEYS = ("status", "stage", "percent", "trainingStatus", "placementMachineId")
 _NOTE_LIMIT = 300
@@ -237,13 +251,21 @@ def _clean_data(raw: Any) -> dict[str, Any]:
         return {}
     out: dict[str, Any] = {}
     for key, value in raw.items():
-        if key in _NUMBER_KEYS and isinstance(value, (int, float)) and not isinstance(value, bool):
-            out[key] = value
+        if key in _NUMBER_KEYS:
+            number = _number(value)
+            if number is not None:
+                out[key] = value
         elif key in _TEXT_KEYS and isinstance(value, str):
-            # Identifiers and state words pass through short; free text (the note) is redacted.
-            out[key] = redact(value, limit=_NOTE_LIMIT if key == "note" else _TEXT_LIMIT) if key == "note" else (
-                value[:_TEXT_LIMIT] if re.fullmatch(r"[\w .:-]{0,80}", value) else redact(value, limit=_TEXT_LIMIT)
-            )
+            if key == "errorCategory":
+                ok = value in CATEGORY_SENTENCES
+            elif key in ("runId", "uploadId"):
+                ok = bool(_ID.fullmatch(value))
+            elif key == "placementMachineId":
+                ok = value == "" or bool(_ID.fullmatch(value))
+            else:
+                ok = bool(_WORD.fullmatch(value))
+            if ok:
+                out[key] = value
     return out
 
 
@@ -256,6 +278,14 @@ def _is_known_rejection(message: str) -> bool:
 
 
 def for_user(event: dict[str, Any]) -> dict[str, Any] | None:
+    """:func:`_for_user` that never raises: an event it cannot make safe is dropped."""
+    try:
+        return _for_user(event)
+    except Exception:  # noqa: BLE001 - one odd event must not fail a batch or a stream
+        return None
+
+
+def _for_user(event: dict[str, Any]) -> dict[str, Any] | None:
     """The user's view of one event, or ``None`` when nothing of it is for a user.
 
     Idempotent: the view of a view is the same view, so it is safe to apply at publish and on read.
@@ -266,8 +296,14 @@ def for_user(event: dict[str, Any]) -> dict[str, Any] | None:
     render = _CATALOGUE.get((scope, name))
     out = dict(event)
     out["data"] = data
+    ts = str(event.get("ts") or "")
+    out["ts"] = ts if len(ts) <= 40 else ""
+    if not _NAME.fullmatch(name):
+        out["event"] = name = "event.unknown"
     if render is not None:
         message = render(scope, name, data)
+        if event.get("type") == "status":
+            message = ""   # a status event moves the card; the line for the outcome comes from its log event
         if name == "upload.rejected":
             raw = str(event.get("message") or "")
             message = raw if _is_known_rejection(raw) else message

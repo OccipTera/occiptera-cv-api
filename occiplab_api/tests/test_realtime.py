@@ -24,9 +24,8 @@ def parse(frames):
 
 
 def log(job="J", message="m", **data):
-    # ``training.prepared`` shows its note, so each test line can be told apart (other events show fixed wording).
-    return {"jobId": job, "type": "log", "level": "info", "event": "training.prepared",
-            "scope": "training", "message": "ignored", "data": {"note": message, **data}}
+    return {"jobId": job, "type": "log", "level": "info", "event": "tracking.output",
+            "scope": "tracking", "message": message, "data": data}
 
 
 async def collect(gen, count, timeout=20):
@@ -77,13 +76,12 @@ def test_worker_event_input_is_bounded_and_sanitised():
     async def go():
         backend = InMemoryStreams()
         pub = EventPublisher(backend)
-        await pub.publish(1, {"jobId": "J", "message": "x" * 10000, "level": "WARN", "scope": "evil", "event": "job.started",
-                              "data": {"nested": {"a": 1}, "stage": "v" * 900, "percent": 3}})
+        await pub.publish(1, {"jobId": "J", "message": "x" * 10000, "level": "WARN", "scope": "evil",
+                              "data": {"nested": {"a": 1}, "ok": "v" * 900, "n": 3}})
         rows = await backend.range_after(job_events_key("cvf:", "J"), "0-0", 5)
         event = json.loads(rows[0][1]["d"])
-        # The sender's text is never shown; sizes and shapes are still bounded.
-        assert event["message"] == "Job started." and event["level"] == "warning" and event["scope"] == "job"
-        assert "nested" not in event["data"] and len(event["data"]["stage"]) <= 80 and event["data"]["percent"] == 3
+        assert len(event["message"]) == 2000 and event["level"] == "warning" and event["scope"] == "job"
+        assert "nested" not in event["data"] and len(event["data"]["ok"]) == 500 and event["data"]["n"] == 3
 
     run(go())
 
@@ -296,3 +294,14 @@ def test_a_worker_flood_stays_bounded_and_fast():
         assert snap["currentFrame"] == "9999"
 
     run(go())
+
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _stream_mechanics_only(monkeypatch):
+    """These tests are about ids, cursors, resume and bounds, so their free-text lines pass the user-view gate untouched
+    (the gate has its own tests in test_user_events.py)."""
+    for module in ("occiplab_api.realtime.publisher", "occiplab_api.realtime.hub", "occiplab_api.api.v1.realtime"):
+        monkeypatch.setattr(f"{module}.for_user", lambda event: dict(event))
