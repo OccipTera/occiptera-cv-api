@@ -330,3 +330,4 @@ def test_training_runs(api, fake_container, monkeypatch):
     assert detail.status_code == 200, detail.text
     _check("training-run-detail.json", detail.json())
     _check("training-models.json", api.get("/api/v1/catalog/training-models").json())
+    _check("training-contract.json", api.get("/api/v1/catalog/training-contract").json())
