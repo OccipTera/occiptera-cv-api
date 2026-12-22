@@ -162,3 +162,8 @@ def test_history_read_drops_a_lower_percent_written_before_the_fix():
     lines = [_tick(34), _tick(90), _tick(35), _tick(88)]
     kept = [e["data"]["percent"] for e in lines if not _repeats_previous(for_user(e), seen)]
     assert kept == [34, 90]
+
+
+def test_an_event_without_an_attempt_does_not_reset_the_mark():
+    got = _published([_tick(90), _tick(88, attempt="", name="tracking.saved", etype="log"), _tick(89)])
+    assert [e["data"].get("percent") for e in got if e["type"] == "progress"] == [90]

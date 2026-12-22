@@ -138,7 +138,7 @@ class EventPublisher:
         if isinstance(status, str) and status in TERMINAL_STATUSES:
             self._high_percent.pop(job_id, None)
             return True
-        if isinstance(percent, bool) or not isinstance(percent, (int, float)):
+        if not attempt or isinstance(percent, bool) or not isinstance(percent, (int, float)):  # no attempt (an API log line): not held back, mark untouched
             return True
         known = self._high_percent.get(job_id)
         if known is None or known[0] != attempt or percent >= known[1]:
