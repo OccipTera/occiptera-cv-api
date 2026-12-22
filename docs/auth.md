@@ -38,7 +38,7 @@ an older client working.
 - A route with `{job_id}` in its path carries the `require_job_access` dependency, and a
   training-run route carries `require_run_access`. Both return **404** — not 403 — when
   the job or run is missing *or* belongs to someone else, so ids cannot be probed.
-- `backend/foundry_api/tests/test_route_authorisation.py` walks the route table and
+- `backend/occiplab_api/tests/test_route_authorisation.py` walks the route table and
   fails if a new `/api/v1` route lacks the right dependency. Add the dependency to the
   router or route; do not rely on the handler remembering.
 - Workers authenticate to `/internal/v1/worker` in one of two ways. Locally, with `WORKER_SHARED_SECRET` (at least 32
@@ -60,7 +60,7 @@ an older client working.
 
 ## Audit events
 
-Sensitive actions write one structured line each on the `foundry.audit` logger, carrying opaque
+Sensitive actions write one structured line each on the `occiplab.audit` logger, carrying opaque
 ids only (internal user id, job id, video id, a reason code), never names, e-mail addresses,
 tokens or file names. Route that logger to its own sink in production.
 
@@ -93,6 +93,6 @@ https. Inline styles are allowed because React sets style attributes.
 - Entra app registrations: `infra/entra/entra_setup.py` creates them (API app with `access_as_user` and the `Worker` role, SPA app)
   through Microsoft Graph; it has not been run against a real tenant, so read its `--dry-run` output first.
 - One shared auth package for all services (the API now uses `cvf_core.auth` for
-  token checks and `foundry_api/auth` for the rest; merging them is cosmetic).
+  token checks and `occiplab_api/auth` for the rest; merging them is cosmetic).
 - The CSP has not been checked in a browser against the deployed site, and the Observatory
   scan from the plan's acceptance list has not been run.

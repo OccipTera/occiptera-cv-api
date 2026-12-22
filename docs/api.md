@@ -1,6 +1,6 @@
 # OccipLab API (v1)
 
-> Generated from the running app by `python -m foundry_api.export_api_docs`. Do not edit by hand.
+> Generated from the running app by `python -m occiplab_api.export_api_docs`. Do not edit by hand.
 > The machine-readable contract is [`openapi.v1.json`](openapi.v1.json); in a running
 > development server the interactive reference is at `/docs`.
 
