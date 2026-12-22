@@ -17,9 +17,9 @@ from occiplab_api.tests.test_versions_api import env as versions_env  # noqa: F4
 RFDETR_MODELS = ["rfdetr-large", "rfdetr-medium", "rfdetr-nano", "rfdetr-small"]
 
 
-def test_the_catalogue_serves_the_four_rfdetr_models(env):  # noqa: F811
-    client, *_ = env
-    items = client.get("/training/models").json()
+def test_the_catalogue_serves_the_four_rfdetr_models(versions_env):  # noqa: F811
+    client, _ = versions_env
+    items = client.get("/api/v1/catalog/training-models").json()
     assert sorted(m["id"] for m in items if m.get("family") == "rfdetr.detect") == RFDETR_MODELS
 
 
@@ -39,7 +39,7 @@ def test_an_rfdetr_run_queues_a_detect_request_with_no_masks_and_no_augmentation
     assert "dataset_masks" not in payload
     assert "augmentation" not in payload["parameters"]
     settings = container.services["training"]._runs[run_id]["settings"]
-    assert settings["task"] == "detect" and settings.get("family", "rfdetr.detect") == "rfdetr.detect"
+    assert settings["task"] == "detect"  # the run record keeps the task; the family travels in the queued request, asserted above
 
 
 def test_a_completed_rfdetr_run_stores_the_apache_licence(env, tmp_path):  # noqa: F811
