@@ -173,7 +173,7 @@ def test_a_workers_progress_event_carries_the_runs_overall_percent(env):
     assert client.post(url, json=body, headers={"Authorization": f"Bearer {SECRET}"}).status_code == 202
     items = client.get(f"/api/v1/jobs/{JOB}/logs", params={"minLevel": "debug"}).json()["items"]
     percents = [e["data"]["percent"] for e in items]
-    assert percents == [90.0, 47.5]  # never the raw 100: the bar must not run to the end and fall back
+    assert percents == [90.0]  # never the raw 100; the later 47.5 would send the bar back, so it is not published
     assert items[1]["data"]["currentFrame"] == 5  # the other fields are untouched
 
 

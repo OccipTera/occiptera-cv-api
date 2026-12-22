@@ -162,8 +162,9 @@ def _tracking_started(scope: str, event: str, data: dict[str, Any]) -> str:
 
 
 def _tracking_done(scope: str, event: str, data: dict[str, Any]) -> str:
+    # The worker sends this when the annotations are made, before they are saved: it is not the end of the run.
     count = _count(data.get("annotationCount"))
-    return f"Tracking finished: {count} annotations." if count else "Tracking finished."
+    return f"Annotations ready: {count}." if count else "Annotations ready."
 
 
 def _quality_done(scope: str, event: str, data: dict[str, Any]) -> str:
@@ -304,6 +305,8 @@ def _for_user(event: dict[str, Any]) -> dict[str, Any] | None:
         message = render(scope, name, data)
         if event.get("type") == "status":
             message = ""   # a status event moves the card; the line for the outcome comes from its log event
+            if name == "tracking.completed":
+                message = "Tracking finished."   # the run's one ended event, published after the results are saved
         if name == "upload.rejected":
             raw = str(event.get("message") or "")
             message = raw if _is_known_rejection(raw) else message
