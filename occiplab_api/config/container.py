@@ -340,7 +340,11 @@ def build_container(
                     line_repo=line_repo,
                 )
                 # The artifact broker: what a run may read and write, and the signed links it is given.
-                from occiplab_api.compute.artifact_links import LinkIssuer, MemoryLinkCounter, RedisLinkCounter
+                from occiplab_api.compute.artifact_links import (
+                    LinkIssuer,
+                    MemoryLinkCounter,
+                    RedisLinkCounter,
+                )
                 from occiplab_api.compute.artifact_scope import ArtifactAccess
 
                 container.services["artifact_access"] = ArtifactAccess(
