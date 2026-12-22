@@ -289,8 +289,15 @@ async def events_batch(job_id: str, attempt_id: str, body: EventsBatchRequest, r
         raise HTTPException(status_code=409, detail="lease_lost")
     events = request.app.state.container.events
     accepted = 0
+    # A run that has ended, or an attempt that a newer one replaced, must not move the card or the history again.
+    stale = run.state in TERMINAL
+    if not stale:
+        attempts = await service.list_for_job(job_id)
+        stale = bool(attempts) and attempts[-1].attempt_id != attempt_id
     if events is not None:
         for raw in body.events:
+            if stale and raw.get("type") in ("progress", "status"):
+                continue
             event = _with_overall_percent(run, dict(raw))
             event["jobId"] = job_id            # never trust the worker's job id
             event["attemptId"] = attempt_id

@@ -230,6 +230,7 @@ class TrackingService:
     def __init__(self, container: Container) -> None:
         self._c = container
         self._last_progress_persist: dict[str, float] = {}
+        self._last_progress_event: dict[str, tuple[str, float, int | None, str]] = {}  # job -> (attempt, percent, frame, stage)
         self._jobs = container.services["job"]
         self._quality = container.services["quality"]
         self._dataset = container.services["dataset"]
@@ -446,10 +447,17 @@ class TrackingService:
         # The one overall percent for the run (Q27): weighted by stage, so the
         # job row, the live event and every bar agree.
         percent = overall_percent(run.state, run.stage, run.progress)
-        job.progress = percent
-        job.current_frame = run.current_frame
-        job.total_frames = run.total_frames
-        if self._c.events is not None:
+        last = self._last_progress_event.get(run.job_id)
+        stage = run.stage or "tracking"
+        repeat = last is not None and last[0] == run.attempt_id and (
+            percent < last[1] or (percent == last[1] and run.current_frame == last[2] and stage == last[3])
+        )  # the same tick again, or one that would send the bar backwards
+        if not repeat:
+            job.progress = percent
+            job.current_frame = run.current_frame
+            job.total_frames = run.total_frames
+            self._last_progress_event[run.job_id] = (run.attempt_id, percent, run.current_frame, stage)
+        if self._c.events is not None and not repeat:
             await self._c.events.publish(job.user_id or None, {
                 "jobId": run.job_id, "attemptId": run.attempt_id, "scope": "tracking", "type": "progress",
                 "event": "tracking.progress",
@@ -466,15 +474,18 @@ class TrackingService:
 
     async def _on_run_completed(self, run) -> None:
         self._last_progress_persist.pop(run.job_id, None)
+        self._last_progress_event.pop(run.job_id, None)
         await self._finish_success(run.job_id)
 
     async def _on_run_failed(self, run) -> None:
         self._last_progress_persist.pop(run.job_id, None)
+        self._last_progress_event.pop(run.job_id, None)
         await self._finish_failure(run.job_id)
 
     async def _on_run_cancelled(self, run) -> None:
         """A stopped run leaves nothing behind: the job is back to its state before tracking."""
         self._last_progress_persist.pop(run.job_id, None)
+        self._last_progress_event.pop(run.job_id, None)
         await self._abort_run(run.job_id)
 
     async def _move_objects(

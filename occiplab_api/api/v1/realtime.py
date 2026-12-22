@@ -102,6 +102,19 @@ class LogPage(CamelModel):
     source: str = "live"
 
 
+def _repeats_previous(event: dict[str, Any], last_seen: dict[str, Any]) -> bool:
+    """True when this line says what the previous line of its kind said (a retry or a repeated heartbeat).
+
+    Progress lines are compared with the previous progress line and the rest with the previous other line, so a
+    progress tick between two identical "model ready" lines does not hide the repeat.
+    """
+    slot = "progress" if event.get("type") == "progress" else "line"
+    key = (event.get("event"), event.get("message"), json.dumps(event.get("data"), sort_keys=True, default=str))
+    repeated = last_seen.get(slot) == key
+    last_seen[slot] = key
+    return repeated
+
+
 @router.get("/jobs/{job_id}/logs", response_model=LogPage, operation_id="logs_list",
             summary="History of a job's events")
 async def job_logs(
@@ -142,6 +155,7 @@ async def job_logs(
         raise HTTPException(status_code=503, detail="Live updates are unavailable.") from exc
 
     items: list[dict[str, Any]] = []
+    last_seen: dict[str, Any] = {}   # the previous progress line and the previous other line, to collapse repeats
     for stream_id, fields in rows:
         try:
             event = json.loads(fields.get("d", "{}"))
@@ -149,7 +163,7 @@ async def job_logs(
             continue
         event["id"] = stream_id
         event = for_user(event)   # old lines are shown as the gate would have let them through
-        if event is not None and keep(event):
+        if event is not None and keep(event) and not _repeats_previous(event, last_seen):
             items.append(event)
 
     oldest_in_stream = await backend.first_id(key)
@@ -167,9 +181,10 @@ async def job_logs(
             raise HTTPException(status_code=503, detail="History is unavailable.") from exc
         if rows:
             source = "archive"
+            last_seen = {}
             for stream_id, event in rows:
                 shown = for_user(event)
-                if shown is not None and keep(shown):
+                if shown is not None and keep(shown) and not _repeats_previous(shown, last_seen):
                     items.append(shown)
             first_returned = rows[0][0]
             first_archived = await archive.first_id(job.user_id, job_id)
