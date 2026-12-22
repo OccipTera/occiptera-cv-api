@@ -167,14 +167,14 @@ def test_a_workers_progress_event_carries_the_runs_overall_percent(env):
     asyncio.run(container.services["runs"].claim(JOB, run.attempt_id, "w1", 1))
     url = f"/internal/v1/worker/jobs/{JOB}/attempts/{run.attempt_id}/events:batch"
     body = {"workerId": "w1", "events": [
-        {"type": "progress", "event": "tracking.progress", "scope": "tracking", "data": {"percent": 100}},
         {"type": "progress", "event": "tracking.progress", "scope": "tracking", "data": {"percent": 50, "currentFrame": 5}},
+        {"type": "progress", "event": "tracking.progress", "scope": "tracking", "data": {"percent": 100}},
     ]}
     assert client.post(url, json=body, headers={"Authorization": f"Bearer {SECRET}"}).status_code == 202
     items = client.get(f"/api/v1/jobs/{JOB}/logs", params={"minLevel": "debug"}).json()["items"]
     percents = [e["data"]["percent"] for e in items]
-    assert percents == [90.0]  # never the raw 100; the later 47.5 would send the bar back, so it is not published
-    assert items[1]["data"]["currentFrame"] == 5  # the other fields are untouched
+    assert percents == [47.5, 90.0]  # never the raw 100: the bar must not run to the end and fall back
+    assert items[0]["data"]["currentFrame"] == 5  # the other fields are untouched
 
 
 def _jwt_expiring_at(exp: float) -> str:
