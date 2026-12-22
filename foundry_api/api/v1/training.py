@@ -17,6 +17,7 @@ from pydantic import Field, StrictFloat, StrictInt, StrictStr, field_validator
 from cvf_core.blob import keys
 from cvf_core.blob.client import BlobStorageError
 from cvf_core.domain.catalog import load_catalog
+from cvf_core.domain.licences import effective_licence, effective_tier, licence_json
 from cvf_core.domain.models import User
 from cvf_core.domain.training_contract import load_training_contract, resolve_parameters, validate_parameters
 from cvf_core.domain.training_results import MAX_PREDICTION_BYTES
@@ -49,6 +50,7 @@ from foundry_api.compute.targets import (
 )
 from foundry_api.dependencies import get_current_user, get_training_service
 from foundry_api.idempotency import IdempotencyStore, fingerprint, validate_key
+from foundry_api.services.entitlements import allows
 
 router = APIRouter(tags=["Training runs"])
 
@@ -105,6 +107,8 @@ class CatalogModel(CamelModel):
     id: str
     name: str
     family: str
+    tier: str
+    licence: dict | None = None
 
 
 class PredictionImage(CamelModel):
@@ -121,13 +125,16 @@ async def _run_owner_check(run_id: str, user: User, request: Request) -> None:
     await ensure_run_owner(user, run_id, request)
 
 
-def _contract_values(body: StartTrainingRun) -> tuple[str | None, dict[str, Any], bool]:
+def _contract_values(body: StartTrainingRun, user: User) -> tuple[str | None, dict[str, Any], bool]:
     """The family, the resolved parameters and the preset-changed flag for a start body, checked
     against the training contract. An unknown model has no family: the service's own model check
-    answers those (a 400), so the contract step is skipped for them."""
+    answers those (a 400), so the contract step is skipped for them. A model whose tier the
+    account lacks is refused here, before anything is queued or recorded."""
     model = load_catalog().training_model(body.model_id)
     if model is None:
         return None, {}, False
+    if not allows(user, effective_tier(model.id)):
+        raise HTTPException(status_code=403, detail="This model needs a licence your account does not have.")
     values: dict[str, Any] = dict(body.parameters or {})
     for name, value in (("epochs", body.epochs), ("batchSize", body.batch_size), ("imageSize", body.image_size)):
         if value is None:
@@ -154,7 +161,7 @@ async def dispatch_training(job_id: str, body: StartTrainingRun, request: Reques
         raise HTTPException(status_code=503, detail="Work dispatch is not configured.")
     from foundry_api.dispatch.service import RunLimitReached
 
-    family, parameters, preset_changed = _contract_values(body)
+    family, parameters, preset_changed = _contract_values(body, user)
     # Where the run goes: the request's target, else the saved choice, else the cloud.
     saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
     saved_choice = (saved.get("computeTargets") or {}).get(JobKind.TRAINING_RUN.value)
@@ -381,7 +388,14 @@ async def prediction_links(
 @router.get("/api/v1/catalog/training-models", response_model=list[CatalogModel],
             operation_id="catalog_trainingModels", summary="Base models available for training")
 async def training_models(user: User = Depends(get_current_user)):
-    return [{"id": m.id, "name": m.id, "family": m.family} for m in load_catalog().training_models]
+    items = []
+    for m in load_catalog().training_models:
+        licence = effective_licence(m.id)
+        items.append({
+            "id": m.id, "name": m.id, "family": m.family, "tier": effective_tier(m.id),
+            "licence": licence_json(licence) if licence is not None else None,
+        })
+    return items
 
 
 @router.get("/api/v1/catalog/training-contract", response_model=dict[str, Any],
