@@ -52,6 +52,9 @@ TRAINING_CONTRACT = load_training_contract()
 
 TRAINING_TERMINAL_STATUSES = {"COMPLETED", "FAILED", "CANCELLED"}
 
+# How long a completed run may spend storing its licence files before the API moves on.
+LICENSE_STORAGE_TIMEOUT_SECONDS = 20
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -580,13 +583,24 @@ class TrainingService:
         """Store the licence files of the run's base model under ``models/licence/``.
 
         The model id comes from the stored run record, never from the worker's result. A run whose
-        model id is missing or the catalogue does not know skips the step entirely. A blob failure is
-        logged as the exception class only (never the message, which may carry a URL) and never
-        blocks the run. Idempotent: a second completion leaves the same files.
+        model id is missing or the catalogue does not know gets its (stale) licence prefix cleared
+        and nothing written. A blob failure is logged as the exception class only (never the
+        message, which may carry a URL) and never blocks the run. Idempotent: a second completion
+        leaves the same files.
         """
         try:
+            await self._ensure_loaded()
             model_id = self._runs.get(run_id, {}).get("modelId")
             if not model_id or load_catalog().training_model(model_id) is None:
+                logger.warning("Licence files not stored for run %s", run_id)
+                try:
+                    await asyncio.to_thread(
+                        self._blob.delete_prefix,
+                        self._c.settings.blob.training_container,
+                        keys.training_key(run_id, "models/licence/"),
+                    )
+                except Exception:  # noqa: BLE001 - clearing a stale prefix is best effort
+                    pass
                 return
             files = licence_files(model_id, run_id)
             container = self._c.settings.blob.training_container
@@ -657,7 +671,12 @@ class TrainingService:
                 run.attempt_id, persist=False, resultDocuments=_known_document_types(run.result["results"])
             )
         metrics = run.result.get("metrics_final")
-        await self._store_licence(run.attempt_id)
+        try:
+            await asyncio.wait_for(
+                self._store_licence(run.attempt_id), timeout=LICENSE_STORAGE_TIMEOUT_SECONDS
+            )
+        except Exception as exc:  # noqa: BLE001 - licence storage never delays completion
+            logger.warning("Licence files not stored for run %s: %s", run.attempt_id, type(exc).__name__)
         await self._finalize_completed(run.attempt_id, run.job_id, run.result.get("modelPath"), metrics)
 
     async def _on_run_failed(self, run) -> None:
