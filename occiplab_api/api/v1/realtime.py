@@ -26,6 +26,7 @@ from occiplab_api.dependencies import get_current_user
 from occiplab_api.realtime.hub import stream_events
 from occiplab_api.realtime.publisher import job_events_key, user_updates_key
 from occiplab_api.realtime.streams import id_key
+from occiplab_api.realtime.user_events import for_user
 
 router = APIRouter(prefix="/api/v1", tags=["Realtime"])
 
@@ -147,7 +148,8 @@ async def job_logs(
         except json.JSONDecodeError:
             continue
         event["id"] = stream_id
-        if keep(event):
+        event = for_user(event)   # old lines are shown as the gate would have let them through
+        if event is not None and keep(event):
             items.append(event)
 
     oldest_in_stream = await backend.first_id(key)
@@ -166,8 +168,9 @@ async def job_logs(
         if rows:
             source = "archive"
             for stream_id, event in rows:
-                if keep(event):
-                    items.append(event)
+                shown = for_user(event)
+                if shown is not None and keep(shown):
+                    items.append(shown)
             first_returned = rows[0][0]
             first_archived = await archive.first_id(job.user_id, job_id)
             has_older = bool(first_archived and id_key(first_returned) > id_key(first_archived))

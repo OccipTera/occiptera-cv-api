@@ -56,7 +56,10 @@ def test_tracking_routes_publish_live_speed_and_eta():
     data = sent[0]["data"]
     assert data["framesPerSecond"] == meta["frames_per_second"]
     assert data["etaSeconds"] == meta["eta_seconds"]
-    assert sent[0]["type"] == "progress"
+    # The first step (10%) is a line of its own in the terminal; the ticks after it only move the bar.
+    assert sent[0]["type"] == "log"
+    legacy_sink(sent.append, "tracking")("info", "tracking.progress", "Progress", None, 2, {"percent": 11.0})
+    assert sent[1]["type"] == "progress"
 
 
 def test_tracking_job_model_carries_transient_fps():

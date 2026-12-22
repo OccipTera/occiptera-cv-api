@@ -24,8 +24,9 @@ def parse(frames):
 
 
 def log(job="J", message="m", **data):
-    return {"jobId": job, "type": "log", "level": "info", "event": "tracking.output",
-            "scope": "tracking", "message": message, "data": data}
+    # ``training.prepared`` shows its note, so each test line can be told apart (other events show fixed wording).
+    return {"jobId": job, "type": "log", "level": "info", "event": "training.prepared",
+            "scope": "training", "message": "ignored", "data": {"note": message, **data}}
 
 
 async def collect(gen, count, timeout=20):
@@ -76,12 +77,13 @@ def test_worker_event_input_is_bounded_and_sanitised():
     async def go():
         backend = InMemoryStreams()
         pub = EventPublisher(backend)
-        await pub.publish(1, {"jobId": "J", "message": "x" * 10000, "level": "WARN", "scope": "evil",
-                              "data": {"nested": {"a": 1}, "ok": "v" * 900, "n": 3}})
+        await pub.publish(1, {"jobId": "J", "message": "x" * 10000, "level": "WARN", "scope": "evil", "event": "job.started",
+                              "data": {"nested": {"a": 1}, "stage": "v" * 900, "percent": 3}})
         rows = await backend.range_after(job_events_key("cvf:", "J"), "0-0", 5)
         event = json.loads(rows[0][1]["d"])
-        assert len(event["message"]) == 2000 and event["level"] == "warning" and event["scope"] == "job"
-        assert "nested" not in event["data"] and len(event["data"]["ok"]) == 500 and event["data"]["n"] == 3
+        # The sender's text is never shown; sizes and shapes are still bounded.
+        assert event["message"] == "Job started." and event["level"] == "warning" and event["scope"] == "job"
+        assert "nested" not in event["data"] and len(event["data"]["stage"]) <= 80 and event["data"]["percent"] == 3
 
     run(go())
 

@@ -14,6 +14,7 @@ from datetime import UTC
 from typing import Any
 
 from occiplab_api.realtime.streams import StreamBackend
+from occiplab_api.realtime.user_events import for_user
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,10 @@ class EventPublisher:
         """
         cleaned = clean_event(event)
         if not cleaned["jobId"]:
+            return None
+        # The one gate between any producer and what a user can see (see ``user_events``).
+        cleaned = for_user(cleaned)
+        if cleaned is None:
             return None
         if not cleaned["ts"]:
             cleaned["ts"] = _now_iso()

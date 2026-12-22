@@ -44,7 +44,7 @@ def publish(c, message):
     from occiplab_api.auth.service import USER_ID_BASE
 
     return asyncio.run(c.events.publish(
-        USER_ID_BASE, {"jobId": JOB, "type": "log", "level": "info", "scope": "tracking", "event": "x", "message": message}
+        USER_ID_BASE, {"jobId": JOB, "type": "log", "level": "info", "scope": "training", "event": "training.prepared", "message": "ignored", "data": {"note": message}}
     ))
 
 

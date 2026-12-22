@@ -47,11 +47,12 @@ def env(fake_container):
         yield client, fake_container
 
 
-def publish(container, message, job=JOB, level="info", scope="tracking"):
+def publish(container, message, job=JOB, level="info", scope="training"):
     from occiplab_api.auth.service import USER_ID_BASE
 
     return asyncio.run(container.events.publish(
-        USER_ID_BASE, {"jobId": job, "type": "log", "level": level, "scope": scope, "event": "x", "message": message}
+        USER_ID_BASE, {"jobId": job, "type": "log", "level": level, "scope": scope,
+                       "event": "training.prepared", "message": "ignored", "data": {"note": message}}
     ))
 
 
@@ -74,11 +75,13 @@ def test_history_filters_level_and_scope(env):
     client, container = env
     publish(container, "debug line", level="debug")
     publish(container, "info line")
-    publish(container, "bad", level="error", scope="quality")
+    publish(container, "bad", level="error")
+    asyncio.run(container.events.publish(1001, {"jobId": JOB, "type": "log", "level": "error", "scope": "quality",
+                                                "event": "quality.failed", "message": "boom at /srv/x", "data": {"errorCategory": "video_error"}}))
     default = client.get(f"/api/v1/jobs/{JOB}/logs").json()["items"]
-    assert [e["message"] for e in default] == ["info line", "bad"]  # debug hidden by default
-    assert [e["message"] for e in client.get(f"/api/v1/jobs/{JOB}/logs", params={"minLevel": "error"}).json()["items"]] == ["bad"]
-    assert [e["message"] for e in client.get(f"/api/v1/jobs/{JOB}/logs", params={"scopes": "quality"}).json()["items"]] == ["bad"]
+    assert [e["message"] for e in default] == ["info line", "bad", "Quality check failed. The video could not be read."]  # debug hidden by default
+    assert [e["message"] for e in client.get(f"/api/v1/jobs/{JOB}/logs", params={"minLevel": "error"}).json()["items"]] == ["bad", "Quality check failed. The video could not be read."]
+    assert [e["message"] for e in client.get(f"/api/v1/jobs/{JOB}/logs", params={"scopes": "quality"}).json()["items"]] == ["Quality check failed. The video could not be read."]
 
 
 def test_another_users_job_is_404_for_logs_and_stream(env):
@@ -145,7 +148,7 @@ def test_worker_events_batch_publishes_to_the_job_stream(env):
     url = f"/internal/v1/worker/jobs/{JOB}/attempts/{run.attempt_id}/events:batch"
 
     body = {"workerId": "w1", "events": [
-        {"jobId": "SOMEONE-ELSES", "type": "log", "level": "info", "event": "tracking.output", "message": "hello"},
+        {"jobId": "SOMEONE-ELSES", "type": "log", "level": "info", "event": "tracking.started", "scope": "tracking", "message": "hello"},
         {"type": "progress", "event": "tracking.progress", "scope": "tracking", "data": {"percent": 5}},
     ]}
     res = client.post(url, json=body, headers=headers)
