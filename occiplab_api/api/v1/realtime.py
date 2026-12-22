@@ -108,6 +108,14 @@ def _repeats_previous(event: dict[str, Any], last_seen: dict[str, Any]) -> bool:
     Progress lines are compared with the previous progress line and the rest with the previous other line, so a
     progress tick between two identical "model ready" lines does not hide the repeat.
     """
+    percent = (event.get("data") or {}).get("percent")
+    if event.get("type") == "progress" or str(event.get("event") or "").endswith(".progress"):
+        if isinstance(percent, (int, float)) and not isinstance(percent, bool):
+            # Lines written before the publisher kept the percent rising: a lower percent in one attempt is dropped.
+            mark = (event.get("attemptId"), event.get("scope"))
+            if last_seen.get("high", {}).get(mark, -1.0) > percent:
+                return True
+            last_seen.setdefault("high", {})[mark] = float(percent)
     slot = "progress" if event.get("type") == "progress" else "line"
     key = (event.get("event"), event.get("message"), json.dumps(event.get("data"), sort_keys=True, default=str))
     repeated = last_seen.get(slot) == key

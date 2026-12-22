@@ -85,6 +85,9 @@ class EventPublisher:
         self._last_card_percent: dict[str, float] = {}
         self._last_card_stage: dict[str, str] = {}
         self._last_card_placement: dict[str, str] = {}
+        # The highest percent shown per job, with the attempt it belongs to: whatever the producer (a worker's
+        # own mapper or the API), the percent of one attempt never goes back.
+        self._high_percent: dict[str, tuple[str, float]] = {}
         # Called with (user_id, job_id) when a job reaches a terminal status; the
         # archive uses it to copy the stream to Blob Storage.
         self.on_terminal = None
@@ -110,6 +113,8 @@ class EventPublisher:
         cleaned = for_user(raw)
         if cleaned is None:
             return None
+        if not self._keep_percent_rising(cleaned):
+            return None
         if not cleaned["ts"]:
             cleaned["ts"] = _now_iso()
         try:
@@ -120,6 +125,31 @@ class EventPublisher:
         except Exception as exc:  # noqa: BLE001 - degrade, never fail the producer
             logger.warning("Realtime publish failed (%s): %s", type(exc).__name__, exc)
             return None
+
+    def _keep_percent_rising(self, event: dict[str, Any]) -> bool:
+        """Never let the percent of one attempt go down. False when the event is a progress line that would.
+
+        An event of another kind that carries a lower percent is kept without it. A terminal status forgets the job.
+        """
+        job_id, attempt = event["jobId"], event["attemptId"]
+        data = event["data"]
+        status = data.get("status")
+        percent = data.get("percent")
+        if isinstance(status, str) and status in TERMINAL_STATUSES:
+            self._high_percent.pop(job_id, None)
+            return True
+        if not attempt or isinstance(percent, bool) or not isinstance(percent, (int, float)):  # no attempt (an API log line): not held back, mark untouched
+            return True
+        known = self._high_percent.get(job_id)
+        if known is None or known[0] != attempt or percent >= known[1]:
+            if len(self._high_percent) > 5000 and job_id not in self._high_percent:
+                self._high_percent.pop(next(iter(self._high_percent)))
+            self._high_percent[job_id] = (attempt, float(percent))
+            return True
+        if event["type"] == "progress" or str(event["event"]).endswith(".progress"):
+            return False
+        del data["percent"]
+        return True
 
     async def _update_snapshot(self, user_id, event: dict[str, Any], stream_id: str) -> None:
         job_id = event["jobId"]

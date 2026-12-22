@@ -68,7 +68,7 @@ def test_the_view_of_a_view_is_the_same_view():
 
 def test_a_notification_style_ended_event_still_passes():
     shown = for_user(event("tracking.completed", scope="tracking", etype="status", status="COMPLETED", annotationCount=42))
-    assert shown["data"]["status"] == "COMPLETED" and shown["message"] == ""
+    assert shown["data"]["status"] == "COMPLETED" and shown["message"] == "Tracking finished."
 
 
 def test_no_line_names_where_it_came_from():
@@ -117,3 +117,53 @@ def test_status_events_move_the_card_without_a_line_and_a_stopped_run_is_not_fin
     assert for_user(event("training.completed", scope="training", trainingStatus="cancelled"))["message"] == "Training was stopped."
     assert for_user(event("training.completed", scope="training", trainingStatus="completed"))["message"] == "Training finished."
     assert for_user(event("job.started", message="Using video file: /srv/x.mp4")) is None
+
+
+def test_the_workers_early_completed_line_is_not_called_finished_and_the_ended_event_is():
+    early = for_user(event("tracking.completed", annotationCount=1410))
+    assert early["message"] == "Annotations ready: 1,410."
+    ended = for_user(event("tracking.completed", etype="status", status="COMPLETED"))
+    assert ended["message"] == "Tracking finished."
+
+
+def _published(events):
+    async def go():
+        backend = InMemoryStreams()
+        pub = EventPublisher(backend)
+        for e in events:
+            await pub.publish(1, e)
+        rows = await backend.range_after(job_events_key("cvf:", "J"), "0-0", 100)
+        return [json.loads(r[1]["d"]) for r in rows]
+    return asyncio.run(go())
+
+
+def _tick(percent, attempt="a1", name="tracking.progress", etype="progress", **extra):
+    e = event(name, etype=etype, percent=percent, **extra)
+    e["attemptId"] = attempt
+    return e
+
+
+def test_the_percent_of_one_attempt_never_goes_down_whoever_sent_it():
+    got = _published([_tick(16), _tick(13), _tick(56), _tick(60), _tick(57), _tick(91), _tick(87),
+                      _tick(80, name="tracking.saved", etype="log")])
+    assert [e["data"]["percent"] for e in got if e["type"] == "progress"] == [16, 56, 60, 91]
+    assert "percent" not in got[-1]["data"] and got[-1]["message"] == "Results saved."
+
+
+def test_a_new_attempt_starts_again_and_a_finished_run_is_forgotten():
+    got = _published([_tick(80, "a1"), _tick(5, "a2"), _tick(100, name="tracking.completed", etype="status", status="COMPLETED"),
+                      _tick(95, "a2")])
+    assert [e["data"]["percent"] for e in got] == [80, 5, 100, 95]
+
+
+def test_history_read_drops_a_lower_percent_written_before_the_fix():
+    from occiplab_api.api.v1.realtime import _repeats_previous
+    seen: dict = {}
+    lines = [_tick(34), _tick(90), _tick(35), _tick(88)]
+    kept = [e["data"]["percent"] for e in lines if not _repeats_previous(for_user(e), seen)]
+    assert kept == [34, 90]
+
+
+def test_an_event_without_an_attempt_does_not_reset_the_mark():
+    got = _published([_tick(90), _tick(88, attempt="", name="tracking.saved", etype="log"), _tick(89)])
+    assert [e["data"].get("percent") for e in got if e["type"] == "progress"] == [90]
