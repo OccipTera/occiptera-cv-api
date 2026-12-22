@@ -1,7 +1,7 @@
 """``/api/v1/compute`` — the user side of local compute.
 
 A signed-in user creates a one-time pairing code and hands it to the machine
-(it runs ``foundry-connector pair <code>``). The code is shown once, lives ten
+(it runs ``occiplab-connector pair <code>``). The code is shown once, lives ten
 minutes and is single use; a user keeps at most three unused codes. The
 write route is rate limited like the others (the middleware) and, on top of
 that, at most 10 codes per hour per user.

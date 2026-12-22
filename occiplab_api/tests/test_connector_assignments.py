@@ -147,7 +147,7 @@ def test_the_env_is_exactly_the_allowlist_and_the_token_is_not_in_it(env):
     assert set(assignment["env"]) == set(ENV_ALLOWLIST)
     assert assignment["env"]["WORKER_MODE"] == "assigned"
     assert assignment["env"]["WORKER_API_URL"] == "https://api.example.com"
-    assert assignment["env"]["FOUNDRY_WORKER_ID"] == f"connector:{body['connectorId']}"
+    assert assignment["env"]["OCCIPLAB_WORKER_ID"] == f"connector:{body['connectorId']}"
     # The run token is a field, never an environment variable.
     assert "runToken" in assignment and JWT_SHAPE.match(assignment["runToken"])
     assert not any("token" in k.lower() for k in assignment["env"])

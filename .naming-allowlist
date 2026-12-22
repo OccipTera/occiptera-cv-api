@@ -5,11 +5,5 @@
 # a real external tenant host used as test data, kept
 ^occiplab_api/tests/test_auth_claims\.py:[0-9]+:.*occipterafoundry
 
-# the run environment names, renamed to OCCIPLAB_* in phase B
-^occiplab_api/compute/assignment\.py:[0-9]+:.*FOUNDRY_[A-Z_]+
-^occiplab_api/tests/test_connector_assignments\.py:[0-9]+:.*FOUNDRY_[A-Z_]+
-
 # the connector command and executable name foundry-connector, renamed in phase C
 ^occiplab_api/api/v1/compute\.py:[0-9]+:.*foundry-connector
-^occiplab_api/compute/service\.py:[0-9]+:.*foundry-connector
-^occiplab_api/tests/test_connector_pairing\.py:[0-9]+:.*foundry-connector

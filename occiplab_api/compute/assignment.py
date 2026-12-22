@@ -19,10 +19,10 @@ from occiplab_api.dispatch.runs import RunRecord
 ENV_ALLOWLIST = (
     "WORKER_MODE",
     "WORKER_API_URL",
-    "FOUNDRY_JOB_ID",
-    "FOUNDRY_ATTEMPT_ID",
-    "FOUNDRY_KIND",
-    "FOUNDRY_WORKER_ID",
+    "OCCIPLAB_JOB_ID",
+    "OCCIPLAB_ATTEMPT_ID",
+    "OCCIPLAB_KIND",
+    "OCCIPLAB_WORKER_ID",
 )
 
 # The offer: what the connector can take right now (the ``assignments:next`` body).
@@ -85,10 +85,10 @@ def build_assignment(
     env = {
         "WORKER_MODE": "assigned",
         "WORKER_API_URL": api_public_url,
-        "FOUNDRY_JOB_ID": run.job_id,
-        "FOUNDRY_ATTEMPT_ID": run.attempt_id,
-        "FOUNDRY_KIND": run.kind.value,
-        "FOUNDRY_WORKER_ID": f"connector:{connector_id}",
+        "OCCIPLAB_JOB_ID": run.job_id,
+        "OCCIPLAB_ATTEMPT_ID": run.attempt_id,
+        "OCCIPLAB_KIND": run.kind.value,
+        "OCCIPLAB_WORKER_ID": f"connector:{connector_id}",
     }
     assert set(env) == set(ENV_ALLOWLIST)
     return {
