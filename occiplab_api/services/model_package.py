@@ -392,7 +392,8 @@ class PackageService:
         blob = self._c.blob_client
         container = self._c.settings.blob.training_container
         contract = load_training_contract()
-        settings = run.get("settings") if isinstance(run.get("settings"), dict) else {}
+        raw_settings = run.get("settings")
+        settings: dict[str, Any] = raw_settings if isinstance(raw_settings, dict) else {}
         family_id = _text(settings.get("family"))
         model = load_catalog().training_model(run.get("modelId"))
         if not family_id:
