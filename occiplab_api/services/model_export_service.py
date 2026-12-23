@@ -55,6 +55,8 @@ NO_MACHINE = (
     "with the connector."
 )
 BUSY = "Try again in a moment."
+PLACEMENT_UNKNOWN = "Where this run was trained could not be determined, so it cannot be exported."
+TOO_MANY_EXPORTS = "This run already has too many exports."
 
 
 class ExportNotFound(LookupError):
@@ -103,15 +105,28 @@ class ModelExportService:
             family_id = model.family if model else contract.families[0].id
         return contract.family(family_id), family_id, settings
 
-    async def _training_dispatch(self, row: dict[str, Any], run_id: str) -> RunRecord | None:
-        """The training run's dispatch row (where it was placed), or None for a run without one."""
+    async def _training_dispatch(self, row: dict[str, Any], run_id: str, *, strict: bool) -> RunRecord | None:
+        """The training run's dispatch row: where it was placed.
+
+        ``strict`` (a start) fails closed: no dispatch service, no job id, a missing row or an unreadable one is a refusal, never
+        a guess of "cloud". Without it (a listing) a row that cannot be read answers None.
+        """
         runs = self._c.services.get("runs")
         job_id = _text(row.get("annotationJobId"))
         if runs is None or not job_id:
+            if strict:
+                raise HTTPException(status_code=409 if runs is not None else 503, detail=PLACEMENT_UNKNOWN)
             return None
         try:
             return await runs.get(job_id, run_id)
         except RunNotFound:
+            if strict:
+                raise HTTPException(status_code=409, detail=PLACEMENT_UNKNOWN) from None
+            return None
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Run %s: dispatch row not read (%s)", run_id, type(exc).__name__)
+            if strict:
+                raise HTTPException(status_code=503, detail=BUSY) from None
             return None
 
     # -- starting ------------------------------------------------------------------------------------------------
@@ -146,6 +161,8 @@ class ModelExportService:
 
         blob = self._blob()
         container = self._container_name
+        if await asyncio.to_thread(store.count_records, blob, container, run_id) >= store.MAX_RECORDS_PER_RUN:
+            raise HTTPException(status_code=409, detail=TOO_MANY_EXPORTS)
         records = await asyncio.to_thread(store.read_records, blob, container, run_id)
         # A completed export of these very weights is the answer: nothing to queue.
         for record in records:
@@ -171,11 +188,13 @@ class ModelExportService:
         runs = self._c.services.get("runs")
         if runs is None:
             raise HTTPException(status_code=503, detail="Work dispatch is not configured.")
-        # One active export per user, across every job.
-        if any(r.kind is JobKind.MODEL_EXPORT for r in await runs.list_active_runs(user_id)):
+        # One active export per user, across every job. An export stuck in the line for too long is stopped first, so it neither
+        # counts here nor holds a cloud-run slot.
+        active = [r for r in await runs.list_active_runs(user_id) if r.kind is JobKind.MODEL_EXPORT]
+        if [r for r in active if not await self._expire(r)]:
             raise HTTPException(status_code=409, detail=ALREADY_RUNNING)
 
-        trained = await self._training_dispatch(row, run_id)
+        trained = await self._training_dispatch(row, run_id, strict=True)
         on_machine = bool(trained is not None and trained.on_machine)
         blob = self._blob()
         container = self._container_name
@@ -210,25 +229,36 @@ class ModelExportService:
             "createdAt": store.now_iso(),
         }
         await asyncio.to_thread(store.write_record, blob, container, record)
+        if not on_machine:
+            await asyncio.to_thread(store.mark_cloud_start, blob, container, user_id, export_id)
+
+        async def undo() -> None:
+            await asyncio.to_thread(store.delete_record, blob, container, run_id, export_id)
+            if not on_machine:
+                await asyncio.to_thread(store.unmark_cloud_start, blob, container, user_id, export_id)
+
         try:
             await runs.start_run(
                 job_id, JobKind.MODEL_EXPORT, user_id, payload, attempt_id=export_id,
                 placement=placement if on_machine else None,
             )
         except RunLimitReached as exc:
-            await asyncio.to_thread(store.delete_record, blob, container, run_id, export_id)
+            await undo()
             raise HTTPException(status_code=429, detail=str(exc)) from exc
         except RunConflict as exc:
-            await asyncio.to_thread(store.delete_record, blob, container, run_id, export_id)
+            await undo()
             raise HTTPException(status_code=409, detail=ALREADY_RUNNING) from exc
         except PlacementNotAllowed as exc:
-            await asyncio.to_thread(store.delete_record, blob, container, run_id, export_id)
+            await undo()
             raise HTTPException(status_code=409, detail=NO_MACHINE) from exc
         except BaseException:
-            await asyncio.to_thread(store.delete_record, blob, container, run_id, export_id)
+            # Anything else (a cancelled request, a storage error) may have left the run row behind: stop it, then undo.
+            try:
+                await runs.request_cancel(job_id, export_id, force=True)
+            except Exception:  # noqa: BLE001 - there may be no row to stop
+                pass
+            await asyncio.shield(undo())
             raise
-        if not on_machine:
-            await asyncio.to_thread(store.mark_cloud_start, blob, container, user_id, export_id)
         audit(
             "model_export.started", user=user_id, run=run_id, export=export_id, format=fmt,
             placement=record["placement"], outcome="queued",
@@ -244,6 +274,23 @@ class ModelExportService:
         if not any(JobKind.MODEL_EXPORT.value in compute.allowed_kinds_for(m) for m in machines):
             raise HTTPException(status_code=409, detail=NO_MACHINE)
         return Placement(MACHINE, trained.pool_id)
+
+    async def _expire(self, run: RunRecord) -> bool:
+        """Force-cancel an export that has waited in the line longer than QUEUED_EXPIRY; True when it was stopped."""
+        runs = self._c.services.get("runs")
+        if runs is None or run.state is not RunState.QUEUED or run.queued_at is None:
+            return False
+        if datetime.now(timezone.utc) - run.queued_at <= store.QUEUED_EXPIRY:
+            return False
+        try:
+            await runs.request_cancel(run.job_id, run.attempt_id, force=True)
+        except (RunNotFound, RunConflict):
+            return False  # a worker took it, or it ended, meanwhile
+        except Exception:  # noqa: BLE001
+            logger.warning("Could not expire export %s", run.attempt_id, exc_info=True)
+            return False
+        logger.warning("Export %s was still queued after %s and was stopped", run.attempt_id, store.QUEUED_EXPIRY)
+        return True
 
     # -- reading -------------------------------------------------------------------------------------------------
 
@@ -274,6 +321,9 @@ class ModelExportService:
             if datetime.now(timezone.utc) - created > store.RECORD_GRACE:
                 view.update(state="FAILED", error=store.GENERIC)
             return view
+        expired = await self._expire(dispatch)
+        if expired:
+            dispatch = await runs.get(_text(row.get("annotationJobId")), export_id)
         view["placement"] = "machine" if dispatch.on_machine else "cloud"
         view["finishedAt"] = dispatch.finished_at.isoformat() if dispatch.finished_at else None
         view["stage"] = dispatch.stage if dispatch.stage in store.STAGES else None
@@ -283,7 +333,7 @@ class ModelExportService:
         if state is RunState.FAILED:
             view.update(state="FAILED", error=store.failure_reason(dispatch.error))
         elif state is RunState.CANCELLED:
-            view.update(state="CANCELLED", error=store.STOPPED)
+            view.update(state="CANCELLED", error=store.EXPIRED if expired else store.STOPPED)
         elif state in (RunState.QUEUED, RunState.DRAFT, RunState.RETRYING):
             view["state"] = "QUEUED"
         else:
@@ -331,7 +381,7 @@ class ModelExportService:
         if row is None:
             return None
         family, _, _ = self._family(row)
-        trained = await self._training_dispatch(row, run_id)
+        trained = await self._training_dispatch(row, run_id, strict=False)
         machine_only = bool(trained is not None and trained.on_machine)
         formats = [
             {"format": e.format, "label": e.label, "extension": e.extension, "help": e.help, "machineOnly": machine_only}
@@ -400,7 +450,11 @@ class ModelExportService:
     # -- deleting a run --------------------------------------------------------------------------------------------
 
     async def remove_for_run(self, run_id: str, job_id: str) -> list[str]:
-        """Cancel the run's active exports, then delete their records. Returns the prefixes that could not be deleted."""
+        """Cancel the run's active exports, then delete their records. Returns the prefixes that could not be deleted.
+
+        A worker that is still alive when its run is cancelled may upload its file after the delete: that blob is an orphan
+        the storage lifecycle cleans up. It is accepted, because the run row is gone and nothing serves it.
+        """
         blob = self._c.blob_client
         if blob is None:
             return []

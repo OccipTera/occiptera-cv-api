@@ -82,8 +82,9 @@ def image_for(role: str) -> str | None:
 
 # Kinds that need a bundle newer than the first one: role and the first bundle version whose worker has the handler. A machine
 # is told the published bundle version of each role it may run, so a published bundle below this one never gets the kind.
-# The model export first ships in the training bundle that carries its handler: the next minor after bundle-v0.6.4, 0.7.0. It must equal the tag of the release that includes the handler.
-KIND_MIN_BUNDLE: dict[JobKind, tuple[str, str]] = {JobKind.MODEL_EXPORT: ("training", "0.7.0")}
+# The model export first ships in the training bundle that carries its handler: 0.7.0 (the published bundle is 0.6.5, so no machine is offered the kind until 0.7.0 is published). It must equal the tag of the release that includes the handler.
+MODEL_EXPORT_MIN_TRAINING_BUNDLE = "0.7.0"
+KIND_MIN_BUNDLE: dict[JobKind, tuple[str, str]] = {JobKind.MODEL_EXPORT: ("training", MODEL_EXPORT_MIN_TRAINING_BUNDLE)}
 
 
 def bundle_supports(kind: JobKind | str) -> bool:
@@ -111,6 +112,6 @@ def min_vram_mb(kind: JobKind | str) -> int:
 
 
 __all__ = [
-    "Bundle", "BUNDLES_PATH", "KIND_MIN_BUNDLE", "bundle_for", "bundle_supports", "descriptor", "image_for",
+    "Bundle", "BUNDLES_PATH", "KIND_MIN_BUNDLE", "MODEL_EXPORT_MIN_TRAINING_BUNDLE", "bundle_for", "bundle_supports", "descriptor", "image_for",
     "min_vram_mb", "offloadable", "runtime_for", "WorkloadDescriptor",
 ]

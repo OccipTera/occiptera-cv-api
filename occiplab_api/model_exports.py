@@ -24,6 +24,10 @@ RECORD_PREFIX = "model-exports/"
 DAY_PREFIX = "model-export-days/"
 
 MAX_RECORDS = 50
+# A run keeps at most this many export records; a start beyond it is refused (reads still take the newest 50).
+MAX_RECORDS_PER_RUN = 200
+# An export still waiting after this long is stopped: it no longer counts as active or as a cloud run.
+QUEUED_EXPIRY = timedelta(minutes=30)
 MAX_RECORD_BYTES = 4 * 1024
 MAX_EXPORT_BYTES = 2 * 1024**3
 MAX_IMAGES = 8
@@ -45,6 +49,7 @@ _JOB_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", re.ASCII)
 GENERIC = "The model could not be exported."
 UNREADABLE = "The export result could not be read."
 STOPPED = "The export was stopped."
+EXPIRED = "The export did not start in time. Try again."
 _REASONS = frozenset({
     "This model family cannot be exported to this format.",
     "The weights changed since the export was requested. Open the model page and try again.",
@@ -137,13 +142,28 @@ def read_record(blob, container: str, run_id: str, export_id: str) -> dict[str, 
     return _read_one(blob, container, run_id, export_id)
 
 
-def read_records(blob, container: str, run_id: str) -> list[dict[str, Any]]:
-    """The run's export records, newest first: at most 50 blobs of at most 4 KiB each (blocking; run in a thread)."""
+def _record_items(blob, container: str, run_id: str) -> list[dict[str, Any]]:
     prefix = export_prefix(run_id)
-    names = sorted(
-        item["name"] for item in blob.list_blobs(container, prefix)
+    return [
+        item for item in blob.list_blobs(container, prefix)
         if item["name"].endswith(".json") and EXPORT_ID.fullmatch(item["name"][len(prefix):-5]) is not None
-    )[:MAX_RECORDS]
+    ]
+
+
+def count_records(blob, container: str, run_id: str) -> int:
+    """How many record blobs the run holds (blocking; run in a thread)."""
+    return len(_record_items(blob, container, run_id))
+
+
+def read_records(blob, container: str, run_id: str) -> list[dict[str, Any]]:
+    """The run's newest export records, newest first: at most 50 blobs of at most 4 KiB each (blocking; run in a thread).
+
+    The newest are chosen by the blob's last-modified time, so a run with more records never loses its latest export.
+    """
+    prefix = export_prefix(run_id)
+    epoch = datetime.min.replace(tzinfo=timezone.utc)
+    items = sorted(_record_items(blob, container, run_id), key=lambda i: (i.get("last_modified") or epoch, i["name"]), reverse=True)
+    names = [i["name"] for i in items[:MAX_RECORDS]]
     records = [r for name in names if (r := _read_one(blob, container, run_id, name[len(prefix):-5])) is not None]
     return sorted(records, key=lambda r: (r["createdAt"], r["exportId"]), reverse=True)
 
@@ -157,6 +177,14 @@ def day_key(user_id: int, day: str, export_id: str) -> str:
 
 def utc_day(moment: datetime | None = None) -> str:
     return (moment or datetime.now(timezone.utc)).astimezone(timezone.utc).strftime("%Y-%m-%d")
+
+
+def unmark_cloud_start(blob, container: str, user_id: int, export_id: str) -> None:
+    """Take back today's count of an export that was refused (blocking; run in a thread)."""
+    try:
+        blob.delete(container, day_key(user_id, utc_day(), export_id))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def count_cloud_today(blob, container: str, user_id: int) -> int:
@@ -223,6 +251,10 @@ def parse_result(raw: Any, export_id: str, fmt: str, extension: str) -> ExportRe
     parity = result.parity
     if parity.passed is not True or not all(math.isfinite(v) for v in (parity.max_abs_diff, parity.rtol, parity.atol)):
         return None
+    # An output is a coordinate (up to the image size), a score or a mask value, so a difference inside the tolerance stays
+    # below atol + rtol * 2 * image size; anything larger is a record that does not add up.
+    if parity.max_abs_diff > PARITY_TOLERANCE + PARITY_TOLERANCE * 2 * result.image_size:
+        return None
     if _SHA256.fullmatch(result.sha256) is None:
         return None
     for key, value in result.framework_versions.items():
@@ -251,7 +283,7 @@ def run_outcome(run: Any) -> tuple[str, str | None]:
 
 __all__ = [
     "run_outcome",
-    "GENERIC", "UNREADABLE", "STOPPED", "STAGES", "ExportResult", "clean_record", "count_cloud_today", "day_key",
+    "GENERIC", "UNREADABLE", "STOPPED", "EXPIRED", "MAX_RECORDS_PER_RUN", "QUEUED_EXPIRY", "count_records", "unmark_cloud_start", "STAGES", "ExportResult", "clean_record", "count_cloud_today", "day_key",
     "delete_record", "export_prefix", "export_record_key", "failure_reason", "mark_cloud_start", "new_export_id",
     "now_iso", "parse_result", "read_record", "read_records", "utc_day", "write_record", "RECORD_GRACE",
 ]

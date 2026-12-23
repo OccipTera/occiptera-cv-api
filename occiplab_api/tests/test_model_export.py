@@ -17,7 +17,6 @@ from cvf_core.domain.model_package import EXPORT_ID, export_name
 from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from cvf_core.queue.messages import JobKind
 from occiplab_api import model_exports as store
-from occiplab_api.compute.placement import Placement
 from occiplab_api.services.model_package import PackageService, WeightsHasher
 from occiplab_api.storage import entities
 
@@ -50,6 +49,13 @@ def _seed_run(c, run_id=RUN, job_id=JOB, family="ultralytics.detect", model=MODE
         "settings": {"family": family, "task": "detect", "parameters": {"imageSize": 640}},
         "startedAt": "2026-11-14T00:00:00+00:00", "finishedAt": "2026-11-14T01:00:00+00:00",
     }
+    # Where it was trained: the dispatch row of a run trained in the cloud (a start fails closed without one).
+    from cvf_core.domain.state_machine import RunState
+    from occiplab_api.dispatch.runs import RunRecord
+
+    c.run_repo.create(RunRecord(
+        job_id=job_id, attempt_id=run_id, kind=JobKind.TRAINING_RUN, user_id=1000, state=RunState.COMPLETED,
+    ).to_entity())
 
 
 class _Line:
@@ -339,9 +345,9 @@ def machine_env(env):
         return state.machines
 
     c.services["compute"] = SimpleNamespace(list_machines=list_machines, allowed_kinds_for=lambda m: list(state.kinds))
-    asyncio.run(c.services["runs"].start_run(
-        JOB, JobKind.TRAINING_RUN, USER_ID_BASE, {}, attempt_id=RUN, placement=Placement("machine", "pool-1"),
-    ))
+    assert c.run_repo.update_if_match(
+        {"PartitionKey": JOB, "RowKey": RUN, "placementType": "machine", "poolId": "pool-1"}, None,
+    )
     yield client, c, line, state
 
 
@@ -425,9 +431,10 @@ def _service():
 
 
 def test_only_windows_machines_with_a_new_enough_bundle_are_offered_the_kind(monkeypatch, tmp_path):
-    from occiplab_api.compute.workloads import KIND_MIN_BUNDLE
+    from occiplab_api.compute.workloads import KIND_MIN_BUNDLE, MODEL_EXPORT_MIN_TRAINING_BUNDLE
 
-    first_good = KIND_MIN_BUNDLE[JobKind.MODEL_EXPORT][1]
+    first_good = MODEL_EXPORT_MIN_TRAINING_BUNDLE
+    assert KIND_MIN_BUNDLE[JobKind.MODEL_EXPORT] == ("training", first_good)
     service = _service()
     explicit = _connector("windows")
     explicit.allowed_kinds = ["training.run", "model.export"]
@@ -519,6 +526,8 @@ FORGED = {
     "an html version": lambda e, d: _result(e, d, frameworkVersions={"torch": HOSTILE}),
     "too many versions": lambda e, d: _result(e, d, frameworkVersions={f"p{n}": "1" for n in range(9)}),
     "a huge opset": lambda e, d: _result(e, d, opset=10**6),
+    "a huge difference": lambda e, d: {**_result(e, d), "parity": {**_result(e, d)["parity"], "maxAbsDiff": 1e30}},
+    "a difference past the workers bound": lambda e, d: {**_result(e, d), "parity": {**_result(e, d)["parity"], "maxAbsDiff": 1.3}},
     "an html result": lambda e, d: {"error": HOSTILE},
     "an empty result": lambda e, d: {},
 }
@@ -876,3 +885,137 @@ def test_the_served_manifest_ignores_exports_in_the_stored_model_json(env):
     c.blob_client.upload_bytes(json.dumps(doc).encode(), c.settings.blob.training_container, keys.package_key(RUN, "model.json"))
     package = client.get(f"/api/v1/training-runs/{RUN}/package").json()
     assert package["source"] == "package" and package["manifest"]["exports"] == []
+
+
+# -- fail-closed placement, expiry, record cap and the daily marker ---------------------------------------------------------
+
+
+def _count(c, prefix):
+    return len([n for n in _listing(c) if n.startswith(prefix)])
+
+
+def test_placement_fails_closed_when_the_training_run_s_row_cannot_be_read(env, monkeypatch):
+    client, c = env
+    runs = c.services["runs"]
+    c.run_repo._rows.pop((JOB, RUN))
+    assert _post(client).status_code == 409  # no row: not a guess of "cloud"
+    _seed_run(c)
+    c.services["training"]._runs[RUN]["annotationJobId"] = ""
+    assert _post(client).status_code == 404  # no job: not even the ownership check passes
+    c.services["training"]._runs[RUN]["annotationJobId"] = JOB
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("table down")
+
+    monkeypatch.setattr(runs, "get", broken)
+    assert _post(client).status_code == 503
+    monkeypatch.undo()
+    saved = c.services.pop("runs")
+    assert _post(client).status_code == 503
+    c.services["runs"] = saved
+    assert _count(c, "model-exports/") == 0 and _count(c, "model-export-days/") == 0
+    assert _post(client).status_code == 202
+
+
+def _backdate(c, export_id, minutes):
+    from datetime import datetime, timedelta, timezone
+
+    when = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+    assert c.run_repo.update_if_match({"PartitionKey": JOB, "RowKey": export_id, "queuedAt": when}, None)
+
+
+def test_an_export_stuck_in_the_line_expires_and_frees_the_slot(env):
+    client, c = env
+    first = _start(client)
+    _backdate(c, first, 10)
+    assert _post(client).status_code == 409  # still within 30 minutes
+    _backdate(c, first, 31)
+    second = _post(client)
+    assert second.status_code == 202 and second.json()["exportId"] != first
+    assert _dispatch(c, first).state.value == "CANCELLED"
+    (latest,) = _list(client).json()["exports"]
+    assert latest["exportId"] == second.json()["exportId"]
+
+
+def test_listing_stops_an_expired_export_and_says_why(env):
+    client, c = env
+    export_id = _start(client)
+    _backdate(c, export_id, 45)
+    (item,) = _list(client).json()["exports"]
+    assert item["state"] == "CANCELLED" and item["error"] == "The export did not start in time. Try again."
+    assert _dispatch(c, export_id).state.value == "CANCELLED"
+
+
+def test_a_running_export_does_not_expire(env):
+    client, c = env
+    export_id = _start(client)
+    asyncio.run(c.services["runs"].claim(JOB, export_id, "w1", 1))
+    _backdate(c, export_id, 120)
+    assert _list(client).json()["exports"][0]["state"] == "RUNNING"
+
+
+def test_the_newest_records_are_read_by_last_modified_and_a_run_has_a_cap(env, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    client, c = env
+    container = c.settings.blob.training_container
+    base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for n in range(60):
+        store.write_record(c.blob_client, container, {
+            "exportId": f"mx_{n:016x}", "runId": RUN, "jobId": JOB, "userId": 1, "format": "onnx", "placement": "cloud",
+            "weightsSha256": "a" * 64, "createdAt": (base + timedelta(minutes=n)).isoformat(),
+        })
+    original = c.blob_client.list_blobs
+
+    def listed(container_, prefix=""):
+        out = original(container_, prefix)
+        for item in out:  # the lexicographically smallest id is the newest blob
+            n = int(item["name"].rsplit("/", 1)[-1][3:-5], 16) if prefix.startswith("model-exports/") else 0
+            item["last_modified"] = base + timedelta(minutes=60 - n)
+        return out
+
+    monkeypatch.setattr(c.blob_client, "list_blobs", listed)
+    records = store.read_records(c.blob_client, container, RUN)
+    assert len(records) == 50
+    assert "mx_0000000000000000" in {r["exportId"] for r in records} and "mx_000000000000003b" not in {r["exportId"] for r in records}
+    monkeypatch.undo()
+    for n in range(60, 200):
+        store.write_record(c.blob_client, container, {
+            "exportId": f"mx_{n:016x}", "runId": RUN, "jobId": JOB, "userId": 1, "format": "onnx", "placement": "cloud",
+            "weightsSha256": "a" * 64, "createdAt": (base + timedelta(minutes=n)).isoformat(),
+        })
+    res = _post(client)
+    assert res.status_code == 409 and "too many exports" in res.json()["detail"]
+
+
+def test_a_refused_start_gives_back_its_daily_count(env):
+    client, c = env
+    from occiplab_api.auth.service import USER_ID_BASE
+
+    for n in range(3):
+        asyncio.run(c.services["runs"].start_run(f"90{n}", JobKind.TRAINING_RUN, USER_ID_BASE, {}, attempt_id=f"busy-{n}"))
+    assert _post(client).status_code == 429
+    assert _count(c, "model-export-days/") == 0 and _count(c, "model-exports/") == 0
+
+
+def test_a_start_that_dies_after_the_run_row_exists_stops_the_run_and_cleans_up(env, monkeypatch):
+    client, c = env
+    from occiplab_api.auth.service import USER_ID_BASE
+    from occiplab_api.services.model_export_service import service_for
+
+    class Boom(BaseException):
+        pass
+
+    runs = c.services["runs"]
+    original = runs.start_run
+
+    async def dies_after(*args, **kwargs):
+        await original(*args, **kwargs)
+        raise Boom
+
+    monkeypatch.setattr(runs, "start_run", dies_after)
+    with pytest.raises(Boom):
+        asyncio.run(service_for(c).start(RUN, SimpleNamespace(user_id=USER_ID_BASE), "onnx"))
+    (row,) = [r for r in asyncio.run(runs.list_for_job(JOB)) if r.kind is JobKind.MODEL_EXPORT]
+    assert row.state.value == "CANCELLED"
+    assert _count(c, "model-exports/") == 0 and _count(c, "model-export-days/") == 0
