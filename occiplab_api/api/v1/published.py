@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import Field, StringConstraints
 
+from cvf_core.blob import keys
 from cvf_core.domain.dataset_health import HealthDocument
 from cvf_core.domain.models import User
 from cvf_core.settings.tunables import get_tunables
@@ -191,11 +192,22 @@ async def delete_version(
     return Response(status_code=204)
 
 
-async def _health_view(request: Request, version: dict[str, Any]) -> dict[str, Any]:
+class CheckHealth(StrictRequest):
+    """The check takes no input: a body with any field is refused."""
+
+
+async def _health_version(request: Request, dataset: dict[str, Any], version_id: str) -> dict[str, Any]:
+    """The version, with its id checked once: an id that is not a version id has no health check (404)."""
+    version = await _version(request, dataset, version_id)
     try:
-        return await request.app.state.container.services["health"].read(version["jobId"], version)
-    except ValueError:  # an id that is not a version id has no health check
+        keys.version_analysis_prefix(version["jobId"], version_id)
+    except ValueError:
         raise HTTPException(status_code=404, detail="Version not found.") from None
+    return version
+
+
+async def _health_view(request: Request, version: dict[str, Any]) -> dict[str, Any]:
+    return await request.app.state.container.services["health"].read(version["jobId"], version)
 
 
 @one.get("/versions/{version_id}/health", response_model=VersionHealth, operation_id="datasets_versionHealth",
@@ -203,7 +215,7 @@ async def _health_view(request: Request, version: dict[str, Any]) -> dict[str, A
 async def get_version_health(
     dataset_id: str, version_id: str, request: Request, response: Response, dataset: dict = Depends(require_dataset_access),
 ):
-    version = await _version(request, dataset, version_id)
+    version = await _health_version(request, dataset, version_id)
     response.headers["Cache-Control"] = "no-store"
     return await _health_view(request, version)
 
@@ -213,12 +225,12 @@ async def get_version_health(
           responses={409: {"description": "The version is not ready, a check is in progress, it is already checked or it failed too often."},
                      429: {"description": "The caller already has as many checks in progress as allowed."}})
 async def start_version_health(
-    dataset_id: str, version_id: str, request: Request, response: Response,
+    dataset_id: str, version_id: str, request: Request, response: Response, body: CheckHealth | None = None,
     dataset: dict = Depends(require_dataset_access), user: User = Depends(get_current_user),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    """Starts the check; no body. With an ``Idempotency-Key`` a retry answers with the state instead of a 409."""
-    version = await _version(request, dataset, version_id)
+    """Starts the check; no body (one with any field is a 422). With an ``Idempotency-Key`` a retry answers with the state instead of a 409."""
+    version = await _health_version(request, dataset, version_id)
     health = request.app.state.container.services["health"]
     response.headers["Cache-Control"] = "no-store"
     key = validate_key(idempotency_key)
@@ -231,8 +243,6 @@ async def start_version_health(
             await health.start(version["jobId"], version, user.user_id)
         except HealthRefused as exc:
             raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
-        except ValueError:
-            raise HTTPException(status_code=404, detail="Version not found.") from None
         return version_id
 
     if store is None:

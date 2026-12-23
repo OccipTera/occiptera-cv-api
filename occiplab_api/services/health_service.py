@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 ATTEMPT_PREFIX: Final = "hc_"
 UNREADABLE: Final = "The health report could not be read. Check again."
 RUN_FAILED: Final = "The health check could not be completed. Check again."
-_MAX_ERROR_CHARS = 300
+_MAX_ERROR_CHARS = 300  # of a worker's text that is logged
 
 # The overall percent of each stage the worker reports (the shared bands of ``progress`` put the long decode in the 0-5 band).
 _BANDS: Final = {"preparing": (0.0, 10.0), "checking": (10.0, 30.0), "extracting": (30.0, 95.0), "saving": (95.0, 100.0)}
@@ -108,30 +108,35 @@ class HealthService:
 
     # -- the report ----------------------------------------------------------
 
-    async def _load_report(self, job_id: str, version_id: str) -> tuple[HealthDocument | None, bool]:
-        """``(document, present)``: the validated document, and whether a blob is there at all.
+    async def _load_report(self, job_id: str, version_id: str) -> tuple[HealthDocument | None, str]:
+        """``(document, found)``: the validated document and how the look-up went.
 
-        The size is read first and a document over the cap is never downloaded. A document that cannot be read, is not valid
-        or names another job or version is present but gives ``None``.
+        ``found`` is ``"absent"`` (no blob), ``"present"`` (a blob: the document is valid, or it is oversized, not valid or names
+        another job or version and the document is ``None``) or ``"unavailable"`` (storage failed, so nothing is known).
+        The size is read first; at most ``HEALTH_DOCUMENT_MAX_BYTES + 1`` bytes are ever downloaded.
         """
         if self._blob is None:
-            return None, False
+            return None, "absent"
         key = keys.version_health_key(job_id, version_id)
         try:
             size = await asyncio.to_thread(self._blob.get_size, self._version_container, key)
             if size is None:
-                return None, False
+                return None, "absent"
             if size > HEALTH_DOCUMENT_MAX_BYTES:
                 logger.warning("The health document of version %s is %d bytes, over the cap", version_id, size)
-                return None, True
-            data = await asyncio.to_thread(self._blob.download_bytes, self._version_container, key)
-            return parse_health_document(data, job_id, version_id), True
+                return None, "present"
+            data = await asyncio.to_thread(
+                self._blob.download_range, self._version_container, key, 0, HEALTH_DOCUMENT_MAX_BYTES + 1,
+            )
+            return parse_health_document(data, job_id, version_id), "present"
         except ValueError as exc:
             logger.warning("The health document of version %s is not valid: %s", version_id, exc)
-            return None, True
+            return None, "present"
+        except FileNotFoundError:  # removed between the size and the read
+            return None, "absent"
         except Exception:  # noqa: BLE001 - a storage hiccup reads as an unreadable report, never as an error page
             logger.warning("Could not read the health document of version %s", version_id, exc_info=True)
-            return None, True
+            return None, "unavailable"
 
     @staticmethod
     def _view(state: str, run: RunRecord | None = None, *, error: str | None = None,
@@ -153,12 +158,14 @@ class HealthService:
         if run is not None and run.state in _ACTIVE:
             return self._view("running", run)
         if run is not None and run.state is RunState.FAILED:
-            return self._view("failed", run, error=(run.error or RUN_FAILED)[:_MAX_ERROR_CHARS])
+            # The worker's text may carry paths or internals: it goes to the log, the client gets one fixed sentence.
+            logger.info("Health check %s failed: %s", run.attempt_id, (run.error or "")[:_MAX_ERROR_CHARS])
+            return self._view("failed", run, error=RUN_FAILED)
         # No run, a finished one, or a cancelled one: the document decides (it can outlive its run rows).
         report, present = await self._load_report(job_id, version_id)
         if report is not None:
             return self._view("ready", run, report=report)
-        if present or (run is not None and run.state is RunState.COMPLETED):
+        if present != "absent" or (run is not None and run.state is RunState.COMPLETED):
             return self._view("failed", run, error=UNREADABLE)
         return self._view("none", run if run is not None and run.state not in TERMINAL else None)
 
@@ -193,9 +200,12 @@ class HealthService:
         job_runs = await self._runs.list_for_job(job_id)
         if any(r.kind is JobKind.DATASET_HEALTH and r.state not in TERMINAL for r in job_runs):
             raise HealthRefused(409, "A health check is already in progress for this version's job.")
-        report, _present = await self._load_report(job_id, version_id)
+        report, found = await self._load_report(job_id, version_id)
         if report is not None:
             raise HealthRefused(409, "This version is already checked.")
+        if found == "unavailable":
+            # Whether a report exists is not known: queueing a run could repeat work that is done.
+            raise HealthRefused(409, "The state of this version's check could not be read just now. Try again shortly.")
         failed = sum(1 for r in await self._runs_of(job_id, version_id) if r.state is RunState.FAILED)
         if failed >= tunables.health_max_failed_per_version:
             raise HealthRefused(409, "This version could not be checked. Contact support if it keeps failing.")

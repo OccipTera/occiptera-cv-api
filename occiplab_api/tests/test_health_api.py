@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -178,9 +179,11 @@ def test_a_failed_check_can_be_started_again_until_the_failure_limit(env):
     client, container = env
     version = _ready(client)
     url = _url(version)
-    _finish(container, _newest(container), fail="The video could not be decoded.")
+    _finish(container, _newest(container), fail="Cannot open /mnt/work/job-pub/clip.mp4 (C:\\staging\\x)")
     failed = client.get(url).json()
-    assert failed["state"] == "failed" and failed["error"] == "The video could not be decoded." and failed["report"] is None
+    # The worker's text (it may hold a path) is logged, never sent.
+    assert failed["state"] == "failed" and failed["error"] == "The health check could not be completed. Check again."
+    assert "/mnt" not in json.dumps(failed) and "staging" not in json.dumps(failed) and failed["report"] is None
 
     for _ in (2, 3):
         started = client.post(url)
@@ -275,6 +278,7 @@ def test_an_oversized_document_is_never_downloaded_or_returned(env, monkeypatch)
         raise AssertionError("an oversized document must not be downloaded")
 
     monkeypatch.setattr(container.blob_client, "download_bytes", no_download)
+    monkeypatch.setattr(container.blob_client, "download_range", no_download)
     body = client.get(_url(version)).json()
     assert body["state"] == "failed" and body["error"] == UNREADABLE and body["report"] is None
 
@@ -307,6 +311,51 @@ def test_a_completed_run_with_no_document_is_failed(env):
     version = _ready(client)
     _finish(container, _runs(container)[0])
     assert client.get(_url(version)).json()["error"] == UNREADABLE
+
+
+def test_the_report_is_read_with_a_bounded_range(env, tmp_path, monkeypatch):
+    client, container = env
+    version = _ready(client)
+    _finish(container, _runs(container)[0])
+    _put(container, version["versionId"], _document(container, tmp_path, version["versionId"]))
+    calls = []
+    real = container.blob_client.download_range
+
+    def spy(bucket, key, offset, length):
+        calls.append((offset, length))
+        return real(bucket, key, offset, length)
+
+    monkeypatch.setattr(container.blob_client, "download_range", spy)
+    assert client.get(_url(version)).json()["state"] == "ready"
+    assert calls == [(0, HEALTH_DOCUMENT_MAX_BYTES + 1)]
+
+
+def test_a_storage_error_while_looking_for_the_report_refuses_a_new_check(env):
+    client, container = env
+    version = _ready(client)
+    _finish(container, _runs(container)[0], fail="x")
+    _put(container, version["versionId"], b"{}")
+
+    def broken(*a, **k):
+        raise OSError("storage down")
+
+    original = container.blob_client.download_range
+    container.blob_client.download_range = broken
+    try:
+        refused = client.post(_url(version))
+    finally:
+        container.blob_client.download_range = original
+    assert refused.status_code == 409 and "storage" not in refused.json()["detail"].lower()
+    assert len(_runs(container)) == 1
+
+
+def test_a_body_with_a_field_is_refused_and_an_empty_one_is_fine(env):
+    client, container = env
+    version = _ready(client)
+    _finish(container, _runs(container)[0], fail="x")
+    assert client.post(_url(version), json={"force": True}).status_code == 422
+    assert len(_runs(container)) == 1
+    assert client.post(_url(version), json={}).status_code == 202
 
 
 # -- idempotency ----------------------------------------------------------------------------------------------------------

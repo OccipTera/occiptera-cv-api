@@ -293,7 +293,10 @@ async def events_batch(job_id: str, attempt_id: str, body: EventsBatchRequest, r
     stale = run.state in TERMINAL
     if not stale:
         # The newest attempt of the same kind: another kind's run (an export, a health check) on the job must not silence this one.
-        attempts = [a for a in await service.list_for_job(job_id) if a.kind is run.kind]
+        attempts = sorted(
+            (a for a in await service.list_for_job(job_id) if a.kind is run.kind),
+            key=lambda a: (a.queued_at.isoformat() if a.queued_at else "", a.attempt_id),
+        )
         stale = bool(attempts) and attempts[-1].attempt_id != attempt_id
     if events is not None:
         for raw in body.events:

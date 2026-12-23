@@ -45,3 +45,20 @@ def test_a_newer_run_of_the_same_kind_still_makes_the_older_one_stale(env):
     container.run_repo.create(newer.to_entity())
     # The older run's progress is dropped, nothing reaches the stream.
     assert _progress(client, old.attempt_id, 30) == {"accepted": 0, "received": 1}
+
+
+def test_staleness_follows_the_queue_time_not_the_attempt_id_order(env):
+    """A health run's id has a random tail, so its id order says nothing about which attempt is newer."""
+    from datetime import timedelta
+
+    from occiplab_api.dispatch.runs import RunRecord, utcnow
+
+    client, container = env
+    runs = container.services["runs"]
+    # The older run has the id that sorts last; the newer one sorts first.
+    old = asyncio.run(runs.start_run(JOB, JobKind.DATASET_HEALTH, 1000, {}, attempt_id="hc_aaaaaaaaaaaa_ffffff"))
+    asyncio.run(runs.claim(JOB, old.attempt_id, "w1", 1))
+    newer = RunRecord(job_id=JOB, attempt_id="hc_aaaaaaaaaaaa_000000", kind=JobKind.DATASET_HEALTH, user_id=1000,
+                      queued_at=utcnow() + timedelta(seconds=5))
+    container.run_repo.create(newer.to_entity())
+    assert _progress(client, old.attempt_id, 30) == {"accepted": 0, "received": 1}
