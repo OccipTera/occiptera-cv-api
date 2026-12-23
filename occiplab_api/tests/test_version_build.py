@@ -55,19 +55,19 @@ def _build(container, **extra):
         container.blob_client,
         dataset_container=container.settings.blob.dataset_container,
         version_container=container.settings.blob.dataset_version_container,
-        job_id=JOB, version_id="dsv_a", number=1, val_share=0.34, seed=7, **extra,
+        job_id=JOB, version_id="dsv_a1b2c3d4e5f6", number=1, val_share=0.34, seed=7, **extra,
     )
 
 
 def _names(container):
-    prefix = keys.version_prefix(JOB, "dsv_a")
+    prefix = keys.version_prefix(JOB, "dsv_a1b2c3d4e5f6")
     blobs = container.blob_client.list_blobs(container.settings.blob.dataset_version_container, prefix)
     return {b["name"][len(prefix):] for b in blobs}
 
 
 def _text(container, rel) -> str:
     return container.blob_client.download_bytes(
-        container.settings.blob.dataset_version_container, keys.version_key(JOB, "dsv_a", rel)
+        container.settings.blob.dataset_version_container, keys.version_key(JOB, "dsv_a1b2c3d4e5f6", rel)
     ).decode()
 
 

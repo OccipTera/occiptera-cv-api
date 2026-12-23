@@ -7,11 +7,12 @@ stored under the job that made it, so each route finds that job from the dataset
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import Field, StringConstraints
 
+from cvf_core.domain.dataset_health import HealthDocument
 from cvf_core.domain.models import User
 from cvf_core.settings.tunables import get_tunables
 from occiplab_api.api.schemas import CamelModel, StrictRequest
@@ -27,6 +28,7 @@ from occiplab_api.dependencies import (
 )
 from occiplab_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from occiplab_api.readiness import with_readiness
+from occiplab_api.services.health_service import HealthRefused
 from occiplab_api.services.version_service import VersionInUse
 
 router = APIRouter(tags=["Datasets"])
@@ -67,6 +69,17 @@ class DatasetList(CamelModel):
 
 class DatasetVersionList(CamelModel):
     items: list[DatasetVersion]
+
+
+class VersionHealth(CamelModel):
+    """The check of a version's data: its state and, once ready, the validated report."""
+
+    state: Literal["none", "queued", "running", "ready", "failed"]
+    percent: float = 0.0
+    error: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    report: HealthDocument | None = None
 
 
 class Model(CamelModel):
@@ -176,6 +189,60 @@ async def delete_version(
     except VersionInUse as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return Response(status_code=204)
+
+
+async def _health_view(request: Request, version: dict[str, Any]) -> dict[str, Any]:
+    try:
+        return await request.app.state.container.services["health"].read(version["jobId"], version)
+    except ValueError:  # an id that is not a version id has no health check
+        raise HTTPException(status_code=404, detail="Version not found.") from None
+
+
+@one.get("/versions/{version_id}/health", response_model=VersionHealth, operation_id="datasets_versionHealth",
+         summary="The state of a version's health check and its report")
+async def get_version_health(
+    dataset_id: str, version_id: str, request: Request, response: Response, dataset: dict = Depends(require_dataset_access),
+):
+    version = await _version(request, dataset, version_id)
+    response.headers["Cache-Control"] = "no-store"
+    return await _health_view(request, version)
+
+
+@one.post("/versions/{version_id}/health", status_code=202, response_model=VersionHealth, operation_id="datasets_checkHealth",
+          summary="Check a version's data for leakage, duplicates and label problems",
+          responses={409: {"description": "The version is not ready, a check is in progress, it is already checked or it failed too often."},
+                     429: {"description": "The caller already has as many checks in progress as allowed."}})
+async def start_version_health(
+    dataset_id: str, version_id: str, request: Request, response: Response,
+    dataset: dict = Depends(require_dataset_access), user: User = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Starts the check; no body. With an ``Idempotency-Key`` a retry answers with the state instead of a 409."""
+    version = await _version(request, dataset, version_id)
+    health = request.app.state.container.services["health"]
+    response.headers["Cache-Control"] = "no-store"
+    key = validate_key(idempotency_key)
+    blob = request.app.state.container.blob_client
+    store = IdempotencyStore(blob, get_tunables().job_requests_container) if (key and blob) else None
+    fp = fingerprint({"datasetId": dataset_id, "versionId": version_id, "op": "health"})
+
+    async def start() -> str:
+        try:
+            await health.start(version["jobId"], version, user.user_id)
+        except HealthRefused as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Version not found.") from None
+        return version_id
+
+    if store is None:
+        await start()
+    else:
+        assert key is not None
+        async with store.lock(user.user_id, key):
+            await store.lookup(user.user_id, key, fp) or await start()
+            await store.remember(user.user_id, key, fp, version_id)
+    return await _health_view(request, version)
 
 
 @one.get("/versions/{version_id}/outputs", response_model=outputs_api.OutputList, operation_id="datasets_outputs",

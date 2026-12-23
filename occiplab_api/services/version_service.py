@@ -392,7 +392,18 @@ class VersionService:
             if size is not None:
                 version["sizeBytes"] = size
         await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
+        if version["state"] == "ready":
+            await self._start_health(user_id, job_id, version)
         await self._finish(user_id, version)
+
+    async def _start_health(self, user_id: int, job_id: str, version: dict[str, Any]) -> None:
+        """Queue the dataset-health check of a version that just became ready. A failure here never touches the publish."""
+        try:
+            health = self._c.services.get("health")
+            if health is not None and get_tunables().health_auto_start:
+                await health.start(job_id, version, user_id, automatic=True)
+        except Exception:  # noqa: BLE001 - the check is a nicety; the version stays ready
+            logger.warning("Could not start the health check of version %s", version["versionId"], exc_info=True)
 
     def _measure_size(self, job_id: str, version_id: str) -> int | None:
         """The total size of a version's files, or None when they cannot be listed or there are none. Never raises."""
@@ -471,6 +482,9 @@ class VersionService:
             await asyncio.to_thread(self._blob.delete_prefix, self._version_container, keys.version_prefix(job_id, version_id))
         except Exception:  # noqa: BLE001
             logger.warning("Could not remove the files of failed version %s", version_id, exc_info=True)
+        health = self._c.services.get("health")
+        if health is not None:
+            await health.discard(job_id, version_id)
 
     # -- delete -------------------------------------------------------------
 
@@ -499,6 +513,9 @@ class VersionService:
         users = await self.users_of(job_id, version_id)
         if users:
             raise VersionInUse(users)
+        health = self._c.services.get("health")
+        if health is not None:
+            await health.cancel_active(job_id, version_id)
         await self._discard_files(job_id, version_id)
         await asyncio.to_thread(self._repo.delete, job_id, version_id)
         if not await self.list(job_id) and await self._jobs.get_job(job_id) is None:

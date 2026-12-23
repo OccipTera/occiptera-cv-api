@@ -78,7 +78,8 @@ def test_a_licensed_model_is_refused_on_the_published_route(versions_env, monkey
     assert res.status_code == 403
     assert res.json()["detail"] == REFUSED
     assert container.services["training"]._runs == {}
-    assert asyncio.run(container.services["runs"].list_for_job(PUB_JOB)) == []
+    # Publishing queued the version's health check; the refused training started nothing else.
+    assert [r.kind.value for r in asyncio.run(container.services["runs"].list_for_job(PUB_JOB))] == ["dataset.health"]
 
 
 def test_completion_stores_the_licence_files_and_a_second_completion_leaves_the_same(env, tmp_path, monkeypatch):  # noqa: F811

@@ -103,6 +103,7 @@ def fake_container(tmp_path, monkeypatch):
     container.services["tracking"].register_run_listener()
     container.services["training"].register_run_listener()
     container.services["quality"].register_run_listener()
+    container.services["health"].register_run_observer()
 
     import occiplab_api.config.container as container_module
     import occiplab_api.main as main_module
