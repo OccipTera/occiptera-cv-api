@@ -36,6 +36,10 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `DISPATCH_MAX_ACTIVE_RUNS_PER_USER` | int | `3` | ≥ 0 and ≤ 1000 | Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit. |
 | `MODEL_EXPORT_DAILY_CLOUD_LIMIT` | int | `10` | ≥ 0 and ≤ 1000 | Most model exports one user can start per day on the cloud workers. 0 means no cloud exports. |
 | `PUBLISH_MAX_CONCURRENT_PER_USER` | int | `1` | ≥ 0 and ≤ 1000 | Most dataset-version builds one user can have running at once; further publishes wait in a queue. Other users are not delayed by this limit. 0 means no limit. |
+| `HEALTH_AUTO_START` | bool | `true` | — | Start the dataset-health check by itself when a version becomes ready. Off: the check runs only when a user asks for it. |
+| `HEALTH_MAX_ACTIVE_PER_USER` | int | `2` | ≥ 0 and ≤ 1000 | Most dataset-health checks one user can have queued or running at once. 0 means no limit. |
+| `HEALTH_MAX_FAILED_PER_VERSION` | int | `3` | ≥ 1 and ≤ 100 | Failed dataset-health attempts after which a version is not checked again until the cause is fixed. |
+| `HEALTH_MAX_SECONDS` | int | `1200` | ≥ 60 and ≤ 7200 | Wall-clock limit of one dataset-health check (decoding the video is most of it). |
 | `PUBLISH_COPY_WORKERS` | int | `16` | ≥ 1 and ≤ 64 | Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). The build waits on storage, not the CPU, so more is faster until the storage account throttles. |
 | `STAGING_TRANSFER_CONCURRENCY` | int | `16` | ≥ 1 and ≤ 64 | Blob transfers the staging area (stage_prefix, publish_directory) runs side by side. The transfers wait on storage, not the CPU, so more is faster until the storage account throttles. |
 | `DISPATCH_RECONCILE_INTERVAL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How often the reconciler repairs expired leases and lost messages. 0 disables it. |

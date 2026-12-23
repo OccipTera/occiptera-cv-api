@@ -69,6 +69,8 @@
 | GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}` | Get one version of a dataset | `datasets_version` |
 | DELETE | `/api/v1/datasets/{dataset_id}/versions/{version_id}` | Delete a version | `datasets_deleteVersion` |
 | POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/exports` | Export a version as a zip | `datasets_startExport` |
+| GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/health` | The state of a version's health check and its report | `datasets_versionHealth` |
+| POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/health` | Check a version's data for leakage, duplicates and label problems | `datasets_checkHealth` |
 | GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/outputs` | Everything made from a version, newest first | `datasets_outputs` |
 | POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/training-runs` | Train a model on a version | `datasets_startTraining` |
 | GET | `/api/v1/models/{run_id}` | One trained model: what it was trained on and how it scored | `models_get` |

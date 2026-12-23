@@ -166,7 +166,7 @@ def test_every_offloadable_kind_gets_links_for_its_descriptor_names_and_nothing_
     assert res.status_code == 403
 
     # training with a published version: only objects.json, split.json and labels/ under the version prefix.
-    version_prefix = "1001/dsv_7/"
+    version_prefix = "1001/dsv_00000000007a/"
     training = _start(container, JobKind.TRAINING_RUN, {
         "version_prefix": version_prefix, "dataset_job_id": "1001", "source_video": {"key": "1001/clip.mp4"},
     })
@@ -206,7 +206,7 @@ def test_every_offloadable_kind_gets_links_for_its_descriptor_names_and_nothing_
     token = _token(asyncio.run(container.services["runs"].get("3003", draft.attempt_id)))
     res = client.post(_url(container, draft, "read"), json={"container": "datasets", "names": ["1001/masks/000001_obj1.png"]}, headers=_auth(token))
     assert res.status_code == 200, res.text
-    res = client.post(_url(container, draft, "read"), json={"container": "dataset-versions", "names": ["1001/dsv_7/objects.json"]}, headers=_auth(token))
+    res = client.post(_url(container, draft, "read"), json={"container": "dataset-versions", "names": ["1001/dsv_00000000007a/objects.json"]}, headers=_auth(token))
     assert res.status_code == 403
 
     # the canary: no reads at all, writes only under its own requests prefix.
@@ -227,7 +227,7 @@ def test_a_machine_training_run_writes_only_its_own_predictions_prefix(env):
     client, container, _ = env
     _add_job(container, JOB, USER)
     run = _start(container, JobKind.TRAINING_RUN, {
-        "version_prefix": "1001/dsv_7/", "dataset_job_id": "1001", "source_video": {"key": "1001/clip.mp4"},
+        "version_prefix": "1001/dsv_00000000007a/", "dataset_job_id": "1001", "source_video": {"key": "1001/clip.mp4"},
     })
     _claim(container, run)
     token = _token(asyncio.run(container.services["runs"].get(JOB, run.attempt_id)))
