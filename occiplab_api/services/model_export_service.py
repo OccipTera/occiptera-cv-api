@@ -33,7 +33,7 @@ from cvf_core.domain.model_package import (
     export_download_filename,
     export_name,
 )
-from cvf_core.domain.state_machine import TERMINAL, RunState
+from cvf_core.domain.state_machine import TERMINAL, InvalidTransition, RunState
 from cvf_core.domain.training_contract import EXPORT_FORMATS, ExportFormat, load_training_contract
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
@@ -254,10 +254,11 @@ class ModelExportService:
         except BaseException:
             # Anything else (a cancelled request, a storage error) may have left the run row behind: stop it, then undo.
             try:
-                await runs.request_cancel(job_id, export_id, force=True)
-            except Exception:  # noqa: BLE001 - there may be no row to stop
+                await asyncio.shield(runs.request_cancel(job_id, export_id, force=True))
+            except BaseException:  # noqa: BLE001 - there may be no row to stop; the undo below must still run
                 pass
-            await asyncio.shield(undo())
+            finally:
+                await asyncio.shield(undo())
             raise
         audit(
             "model_export.started", user=user_id, run=run_id, export=export_id, format=fmt,
@@ -283,12 +284,15 @@ class ModelExportService:
         if datetime.now(timezone.utc) - run.queued_at <= store.QUEUED_EXPIRY:
             return False
         try:
-            await runs.request_cancel(run.job_id, run.attempt_id, force=True)
-        except (RunNotFound, RunConflict):
-            return False  # a worker took it, or it ended, meanwhile
+            # Cooperative: a worker that claimed it since the snapshot gets CANCELLING and stops at its next checkpoint.
+            updated = await runs.request_cancel(run.job_id, run.attempt_id, force=False)
+        except (RunNotFound, RunConflict, InvalidTransition):
+            return False  # it ended, or cannot be cancelled from where it is now
         except Exception:  # noqa: BLE001
             logger.warning("Could not expire export %s", run.attempt_id, exc_info=True)
             return False
+        if updated.state is not RunState.CANCELLED:
+            return False  # a worker took it first: it is still active until it acknowledges
         logger.warning("Export %s was still queued after %s and was stopped", run.attempt_id, store.QUEUED_EXPIRY)
         return True
 

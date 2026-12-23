@@ -1019,3 +1019,18 @@ def test_a_start_that_dies_after_the_run_row_exists_stops_the_run_and_cleans_up(
     (row,) = [r for r in asyncio.run(runs.list_for_job(JOB)) if r.kind is JobKind.MODEL_EXPORT]
     assert row.state.value == "CANCELLED"
     assert _count(c, "model-exports/") == 0 and _count(c, "model-export-days/") == 0
+
+
+def test_a_run_claimed_between_the_snapshot_and_the_cancel_is_stopped_cooperatively(env, monkeypatch):
+    from occiplab_api.services.model_export_service import service_for
+
+    client, c = env
+    export_id = _start(client)
+    _backdate(c, export_id, 45)
+    runs = c.services["runs"]
+    snapshot = _dispatch(c, export_id)  # still QUEUED and old
+    asyncio.run(runs.claim(JOB, export_id, "w1", 1))  # then a worker takes it
+    assert asyncio.run(service_for(c)._expire(snapshot)) is False
+    assert _dispatch(c, export_id).state.value == "CANCELLING"
+    # it still counts as active until the worker acknowledges
+    assert _post(client).status_code == 409
