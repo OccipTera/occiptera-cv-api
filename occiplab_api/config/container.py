@@ -232,6 +232,9 @@ def build_container(
     container.services["review"] = ReviewService(container)
     container.services["training"] = TrainingService(container)
     container.services["versions"] = VersionService(container)
+    from occiplab_api.services.health_service import HealthService
+
+    container.services["health"] = HealthService(container)
     container.services["notifications"] = NotificationService(container)
     container.services["datasets"] = DatasetRecordService(container)
     container.services["video"] = VideoService(container)
@@ -372,6 +375,8 @@ def build_container(
         container.services["quality"].register_run_listener()
         # One hook for every run that ends: the person is told.
         container.services["runs"].add_observer(container.services["notifications"].on_run_ended)
+        # A health check that ends after its version was deleted leaves no report behind.
+        container.services["health"].register_run_observer()
     return container
 
 

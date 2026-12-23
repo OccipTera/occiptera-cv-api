@@ -292,7 +292,11 @@ async def events_batch(job_id: str, attempt_id: str, body: EventsBatchRequest, r
     # A run that has ended, or an attempt that a newer one replaced, must not move the card or the history again.
     stale = run.state in TERMINAL
     if not stale:
-        attempts = await service.list_for_job(job_id)
+        # The newest attempt of the same kind: another kind's run (an export, a health check) on the job must not silence this one.
+        attempts = sorted(
+            (a for a in await service.list_for_job(job_id) if a.kind is run.kind),
+            key=lambda a: (a.queued_at.isoformat() if a.queued_at else "", a.attempt_id),
+        )
         stale = bool(attempts) and attempts[-1].attempt_id != attempt_id
     if events is not None:
         for raw in body.events:

@@ -102,7 +102,7 @@ def _make_dataset(container, upload_root: Path, job_id: str, with_overrides: boo
     return dataset_dir
 
 
-def _publish_version(container, job_id: str, version_id: str = "dsv_test00000001") -> None:
+def _publish_version(container, job_id: str, version_id: str = "dsv_0123456789ab") -> None:
     """Freeze the job's draft as version 1 (the way Publish does), so training has something to train on."""
     from cvf_core.domain.version_build import build_version
     from occiplab_api.storage import entities
@@ -482,7 +482,7 @@ def test_a_detection_run_queues_exactly_the_detect_request_and_no_masks(env, mod
     )
     payload = asyncio.run(runs.read_request(_wait_queued(runs, run_id)))
 
-    version_id = "dsv_test00000001"
+    version_id = "dsv_0123456789ab"
     expected = {
         "tenant_id": None,
         "dataset_job_id": "job-1",

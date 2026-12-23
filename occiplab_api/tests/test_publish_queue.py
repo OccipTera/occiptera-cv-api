@@ -209,10 +209,10 @@ def test_one_worker_builds_the_same_files_as_the_default(env):
     # The same draft, a fresh version id, the same split: one worker must write byte-identical files.
     manifest = build_version(
         blob, dataset_container=dataset, version_container=versions, job_id=JOB,
-        version_id="dsv_single_worker", number=99, val_share=0.2, seed=42,
+        version_id="dsv_5ca1ab1e0001", number=99, val_share=0.2, seed=42,
         video_file="clip.mp4", video_etag="", workers=1,
     )
-    single_prefix = keys.version_prefix(JOB, "dsv_single_worker")
+    single_prefix = keys.version_prefix(JOB, "dsv_5ca1ab1e0001")
     single_files = {
         b["name"][len(single_prefix):]: blob.download_bytes(versions, b["name"])
         for b in blob.list_blobs(versions, single_prefix)
