@@ -15,6 +15,7 @@ from typing import Any
 
 from cvf_core.domain.state_machine import TERMINAL, RunState
 from cvf_core.queue.messages import JobKind
+from occiplab_api import model_exports
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.progress import overall_percent
 
@@ -24,6 +25,7 @@ KIND_NAMES: dict[JobKind, str] = {
     JobKind.TRAINING_RUN: "training",
     JobKind.QUALITY_RUN: "quality",
     JobKind.DATASET_EXPORT: "export",
+    JobKind.MODEL_EXPORT: "model-export",
 }
 
 
@@ -34,21 +36,28 @@ def run_view(run: RunRecord, queue_position: int | None = None) -> dict[str, Any
     kind = KIND_NAMES.get(run.kind)
     if kind is None:
         return None
+    state, error = run.state.value, run.error or None
+    if run.kind is JobKind.MODEL_EXPORT:
+        # A worker's text and result are untrusted: only the closed reasons are shown.
+        state, error = model_exports.run_outcome(run)
+    stage = run.stage or None
+    if run.kind is JobKind.MODEL_EXPORT and stage not in model_exports.STAGES:
+        stage = None
     return {
         "jobId": run.job_id,
         "kind": kind,
-        "state": run.state.value,
+        "state": state,
         # The one overall percent for the run (Q27), so the top bar, the cards
         # and the runs list agree with the Track page.
         "percent": overall_percent(run.state, run.stage, run.progress),
-        "stage": run.stage or None,
+        "stage": stage,
         "currentFrame": run.current_frame,
         "totalFrames": run.total_frames,
         "queuePosition": queue_position,
         "queuedAt": run.queued_at.isoformat() if run.queued_at else None,
         "startedAt": run.started_at.isoformat() if run.started_at else None,
         "finishedAt": run.finished_at.isoformat() if run.finished_at else None,
-        "error": run.error or None,
+        "error": error,
         "ended": run.state in TERMINAL,
         "cancellable": run.state not in TERMINAL and run.state is not RunState.CANCELLING,
     }
@@ -81,7 +90,7 @@ async def publish_run_end(events, user_id: int | str | None, job_id: str, run: R
     kind = KIND_NAMES.get(run.kind)
     if kind is None:
         return
-    status = run.state.value
+    status = model_exports.run_outcome(run)[0] if run.kind is JobKind.MODEL_EXPORT else run.state.value
     suffix = _END_SUFFIX.get(status)
     if suffix is None:
         return  # not terminal: the ended event is published exactly once, at the end

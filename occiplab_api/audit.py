@@ -10,7 +10,8 @@ once per hour), ``auth.suspended`` (a suspended account tried to use the API),
 ``access.denied`` (a job the caller doesn't own, or that doesn't exist),
 ``job.deleted``, ``upload.rejected``. Machines add ``compute.machine_paired``, ``compute.machine_removed``,
 ``compute.run_assigned`` and ``compute.connector_rejected`` (a bad or revoked credential, or a scope violation): opaque
-ids and a reason code only, never a credential, token or link.
+ids and a reason code only, never a credential, token or link. Model exports add ``model_export.started``, ``.completed``,
+``.failed`` and ``.downloaded``: the user, run and export ids, the format, the placement and the outcome.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ logger = logging.getLogger("occiplab.audit")
 AUDIT_EVENTS = frozenset({
     "auth.signup", "auth.signin", "auth.suspended", "access.denied", "job.deleted", "upload.rejected",
     "compute.machine_paired", "compute.machine_removed", "compute.run_assigned", "compute.connector_rejected",
+    "model_export.started", "model_export.completed", "model_export.failed", "model_export.downloaded",
 })
 
 

@@ -181,6 +181,9 @@
 | GET | `/api/v1/training-runs/{run_id}/artifacts/model` | Download the trained weights | `trainingRuns_model` |
 | GET | `/api/v1/training-runs/{run_id}/artifacts/predictions` | Links to the run's sample prediction images | `trainingRuns_predictions` |
 | POST | `/api/v1/training-runs/{run_id}/cancel` | Cancel a training run | `trainingRuns_cancel` |
+| GET | `/api/v1/training-runs/{run_id}/exports` | The exports of a completed run and the formats it can be exported to | `trainingRuns_exports` |
+| POST | `/api/v1/training-runs/{run_id}/exports` | Export a completed run's model to another format | `trainingRuns_startExport` |
+| GET | `/api/v1/training-runs/{run_id}/exports/{export_id}/download` | Download a completed export | `trainingRuns_exportDownload` |
 | GET | `/api/v1/training-runs/{run_id}/package` | The model package of a completed run | `trainingRuns_package` |
 | GET | `/api/v1/training-runs/{run_id}/package/files/{name}` | Download model.json or a licence file of a run's package | `trainingRuns_packageFile` |
 
@@ -218,6 +221,8 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `dataset.folder_not_found` | 404 | That dataset folder does not exist. |
 | `dataset.not_found` | 404 | The dataset does not exist or is not yours. |
 | `dispatch.unavailable` | 503 | Work queues are not configured. |
+| `export.not_found` | 404 | The export does not exist for this run or is not yours. |
+| `export.unsupported` | 409 | This model family cannot be exported to that format. |
 | `file.too_large` | 413 | The file is too large to preview. |
 | `file.unsupported_type` | 415 | That kind of file cannot be previewed. |
 | `job.bad_name` | 422 | A job's name must be 1 to 80 characters. |

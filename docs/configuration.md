@@ -34,6 +34,7 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `DISPATCH_CANCEL_TIMEOUT_SECONDS` | int | `120` | ≥ 10 and ≤ 3600 | A cancel the worker has not acknowledged after this long is forced to CANCELLED. |
 | `DISPATCH_REQUEUE_AFTER_SECONDS` | int | `900` | ≥ 60 and ≤ 86400 | A QUEUED run unclaimed for this long gets its message sent again (lost enqueue recovery). |
 | `DISPATCH_MAX_ACTIVE_RUNS_PER_USER` | int | `3` | ≥ 0 and ≤ 1000 | Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit. |
+| `MODEL_EXPORT_DAILY_CLOUD_LIMIT` | int | `10` | ≥ 0 and ≤ 1000 | Most model exports one user can start per day on the cloud workers. 0 means no cloud exports. |
 | `PUBLISH_MAX_CONCURRENT_PER_USER` | int | `1` | ≥ 0 and ≤ 1000 | Most dataset-version builds one user can have running at once; further publishes wait in a queue. Other users are not delayed by this limit. 0 means no limit. |
 | `PUBLISH_COPY_WORKERS` | int | `16` | ≥ 1 and ≤ 64 | Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). The build waits on storage, not the CPU, so more is faster until the storage account throttles. |
 | `STAGING_TRANSFER_CONCURRENCY` | int | `16` | ≥ 1 and ≤ 64 | Blob transfers the staging area (stage_prefix, publish_directory) runs side by side. The transfers wait on storage, not the CPU, so more is faster until the storage account throttles. |

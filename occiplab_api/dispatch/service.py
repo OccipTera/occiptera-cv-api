@@ -53,7 +53,7 @@ class RunNotFound(LookupError):
 
 # Runs that use GPU time and count against a user's limit (the media check
 # that follows an upload does not).
-USER_LIMITED_KINDS = (JobKind.TRACKING_RUN, JobKind.REANCHOR_RUN, JobKind.TRAINING_RUN)
+USER_LIMITED_KINDS = (JobKind.TRACKING_RUN, JobKind.REANCHOR_RUN, JobKind.TRAINING_RUN, JobKind.MODEL_EXPORT)
 USER_LIMITED_VALUES = frozenset(k.value for k in USER_LIMITED_KINDS)
 
 
@@ -269,6 +269,9 @@ class RunService:
         The change is ETag-guarded: if a connector claimed the run meanwhile this raises RunConflict.
         """
         before = await self.get(job_id, attempt_id)
+        if before.kind is JobKind.MODEL_EXPORT:
+            # Weights a machine wrote are never loaded by cloud code, so a machine export stays on its machine.
+            raise RunConflict("This kind of run cannot move to the cloud.")
         if not before.on_machine:
             raise RunConflict("The run is already set to run in the cloud.")
         if before.kind in USER_LIMITED_KINDS:

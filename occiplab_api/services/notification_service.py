@@ -24,7 +24,7 @@ from occiplab_api.storage import entities
 logger = logging.getLogger(__name__)
 
 LEVELS = ("success", "info", "warning", "error")
-TYPE_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
+TYPE_PATTERN = re.compile(r"^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_]*)+$")
 # A user keeps their newest MAX_KEPT notifications, none older than MAX_AGE.
 MAX_KEPT = 100
 MAX_AGE = timedelta(days=30)
@@ -155,6 +155,9 @@ class NotificationService:
         from cvf_core.domain.state_machine import RunState
         from cvf_core.queue.messages import JobKind
 
+        if run.kind is JobKind.MODEL_EXPORT:
+            await self._on_export_ended(run)
+            return
         words = {
             JobKind.TRACKING_RUN: ("tracking", "Tracking"),
             JobKind.REANCHOR_RUN: ("reanchor", "Re-annotation"),
@@ -180,6 +183,44 @@ class NotificationService:
             title=f"{label} {'finished' if done else 'failed'}: {name}",
             body="" if done else (run.error or "It stopped with an error."),
             source=source, dedupe_key=f"{area}:{run.attempt_id}",
+        )
+
+    async def _on_export_ended(self, run: Any) -> None:
+        """A model export ended: one audit line, and a fixed-word notification for the owner (never a worker's text).
+
+        The model page is the destination, so the training run's id comes from the request document the API itself wrote.
+        A cancelled export tells nobody (the person asked for it).
+        """
+        from cvf_core.domain.model_package import EXPORT_ID
+        from occiplab_api import model_exports
+        from occiplab_api.audit import audit
+
+        state, reason = model_exports.run_outcome(run)
+        if state not in ("COMPLETED", "FAILED", "CANCELLED"):
+            return
+        training_run_id = ""
+        placement = "machine" if getattr(run, "on_machine", False) else "cloud"
+        try:
+            request = await self._c.services["runs"].read_request(run)
+            candidate = request.get("training_run_id") if isinstance(request, dict) else None
+            training_run_id = candidate if isinstance(candidate, str) and "/" not in candidate and len(candidate) <= 100 else ""
+        except Exception:  # noqa: BLE001 - the notification still goes out, just without its link
+            logger.warning("Could not read the request of export %s", run.attempt_id, exc_info=True)
+        if EXPORT_ID.fullmatch(str(run.attempt_id)) is None:
+            return
+        audit(
+            f"model_export.{'completed' if state == 'COMPLETED' else 'failed'}", user=run.user_id, run=training_run_id or None,
+            export=run.attempt_id, format="onnx", placement=placement, outcome=state.lower(),
+        )
+        if state == "CANCELLED":
+            return
+        done = state == "COMPLETED"
+        await self.notify(
+            int(run.user_id), type=f"model-export.{'completed' if done else 'failed'}",
+            level="success" if done else "error", title="ONNX export ready" if done else "ONNX export failed",
+            body="" if done else (reason or model_exports.GENERIC),
+            source={"jobId": run.job_id, "runId": training_run_id},
+            dedupe_key=f"model-export:{run.attempt_id}",
         )
 
     async def _version_of(self, run: Any) -> dict[str, str]:

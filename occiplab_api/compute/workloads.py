@@ -80,6 +80,23 @@ def image_for(role: str) -> str | None:
     return _release_data()[1].get(role)
 
 
+# Kinds that need a bundle newer than the first one: role and the first bundle version whose worker has the handler. A machine
+# is told the published bundle version of each role it may run, so a published bundle below this one never gets the kind.
+# The model export first ships in the training bundle that carries its handler.
+KIND_MIN_BUNDLE: dict[JobKind, tuple[str, str]] = {JobKind.MODEL_EXPORT: ("training", "0.7.0")}
+
+
+def bundle_supports(kind: JobKind | str) -> bool:
+    """True when the published bundle of the kind's role is new enough to run it (no published bundle: False, fail closed)."""
+    from occiplab_api.compute.service import version_below
+
+    needed = KIND_MIN_BUNDLE.get(JobKind(kind))
+    if needed is None:
+        return True
+    bundle = bundle_for(needed[0])
+    return bundle is not None and not version_below(str(bundle["version"]), needed[1])
+
+
 def runtime_for(kind: JobKind | str) -> str:
     """The runtime role that runs the kind (which bundle or image it goes in)."""
     return descriptor(kind).runtime
@@ -94,6 +111,6 @@ def min_vram_mb(kind: JobKind | str) -> int:
 
 
 __all__ = [
-    "Bundle", "BUNDLES_PATH", "bundle_for", "descriptor", "image_for",
+    "Bundle", "BUNDLES_PATH", "KIND_MIN_BUNDLE", "bundle_for", "bundle_supports", "descriptor", "image_for",
     "min_vram_mb", "offloadable", "runtime_for", "WorkloadDescriptor",
 ]
