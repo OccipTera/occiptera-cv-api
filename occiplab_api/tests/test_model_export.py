@@ -332,7 +332,6 @@ def test_a_daily_limit_of_zero_means_no_cloud_exports(env, monkeypatch):
 @pytest.fixture()
 def machine_env(env):
     """The run was trained on a machine of the user's pool; the user has one Windows machine that may take exports."""
-    from occiplab_api.auth.service import USER_ID_BASE
     from occiplab_api.dispatch.service import RunService
 
     client, c = env
@@ -367,7 +366,6 @@ def test_a_machine_trained_run_is_exported_on_its_machine_never_in_the_cloud(mac
 def test_a_machine_export_does_not_count_toward_the_cloud_limits(machine_env, monkeypatch):
     client, c, _, _ = machine_env
     from cvf_core.settings import tunables
-
     from occiplab_api.auth.service import USER_ID_BASE
 
     monkeypatch.setenv("MODEL_EXPORT_DAILY_CLOUD_LIMIT", "0")
