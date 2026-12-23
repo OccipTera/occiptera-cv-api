@@ -82,7 +82,7 @@ def image_for(role: str) -> str | None:
 
 # Kinds that need a bundle newer than the first one: role and the first bundle version whose worker has the handler. A machine
 # is told the published bundle version of each role it may run, so a published bundle below this one never gets the kind.
-# The model export first ships in the training bundle that carries its handler.
+# The model export first ships in the training bundle that carries its handler: the next minor after bundle-v0.6.4, 0.7.0. It must equal the tag of the release that includes the handler.
 KIND_MIN_BUNDLE: dict[JobKind, tuple[str, str]] = {JobKind.MODEL_EXPORT: ("training", "0.7.0")}
 
 

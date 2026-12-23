@@ -818,3 +818,61 @@ def test_deleting_a_run_cancels_its_active_export_and_leaves_no_blob_under_eithe
     assert _dispatch(c, second).state.value == "CANCELLED"
     left = [n for n in _listing(c) if n.startswith(f"{RUN}/") or n.startswith(f"model-exports/{RUN}/")]
     assert left == []
+
+
+# -- the worker's own shapes and the per-field derivation ---------------------------------------------------------------
+
+
+def _worker_result(export_id, data=ONNX, largest=0.4):
+    """Built the way training_worker/handlers/export.py returns it (all four framework versions, a source of stored or generated)."""
+    return {
+        "file": export_name(export_id, ".onnx"), "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+        "format": "onnx", "opset": 17, "imageSize": 640,
+        "parity": {"passed": True, "images": 3, "source": "generated", "maxAbsDiff": largest, "rtol": 0.001, "atol": 0.001},
+        "frameworkVersions": {"ultralytics": "8.3.2", "torch": "2.13.0+cpu", "onnx": "1.17.0", "onnxruntime": "1.20.1"},
+    }
+
+
+@pytest.mark.parametrize("largest", [0.0, 0, 0.0004, 0.4, 1.28])
+def test_a_result_built_like_the_workers_is_accepted(env, largest):
+    client, c = env
+    export_id = _start(client)
+    _put_onnx(c, export_id)
+    _finish(c, export_id, _worker_result(export_id, largest=largest))
+    (item,) = _list(client).json()["exports"]
+    assert item["state"] == "COMPLETED" and item["checksum"] == "verified"
+    assert item["parity"]["source"] == "generated" and item["parity"]["maxAbsDiff"] == float(largest)
+    assert set(item["frameworkVersions"]) == {"ultralytics", "torch", "onnx", "onnxruntime"}
+
+
+@pytest.mark.parametrize("run_id", [RUN, "run-9"])
+def test_every_request_field_is_derived_from_the_users_own_run(env, run_id):
+    client, c = env
+    _seed_run(c, run_id=run_id, weights=WEIGHTS + run_id.encode())
+    export_id = _post(client, run=run_id, body={"format": "onnx"}).json()["exportId"]
+    request = _request(c, export_id)
+    assert request["training_run_id"] == run_id
+    assert request["weights_key"] == f"{run_id}/models/best.pt"
+    assert request["export_key"] == f"{run_id}/models/package/exports/{export_id}.onnx"
+    assert request["weights_sha256"] == hashlib.sha256(WEIGHTS + run_id.encode()).hexdigest()
+    assert request["weights_origin"] == "cloud" and request["export_id"] == export_id
+    assert set(request) == {
+        "training_run_id", "export_id", "family", "format", "base_model", "image_size", "weights_key", "weights_sha256",
+        "export_key", "weights_origin", "artifact_container",
+    }
+
+
+def test_the_served_manifest_ignores_exports_in_the_stored_model_json(env):
+    from cvf_core.domain.model_package import ExportEntry, FileEntry, build_manifest
+
+    client, c = env
+    forged = ExportEntry("onnx", "exports/mx_ffffffffffffffff.onnx", "models/package/exports/mx_ffffffffffffffff.onnx", 5, "f" * 64)
+    doc = build_manifest(
+        run_id=RUN, base_model=MODEL, family="ultralytics.detect", task="detect", weights_file="best.pt",
+        weights_format="ultralytics-pt", class_names=["a"], input_size=640, metrics={}, job_id=JOB, version_id="dsv_2",
+        files=[FileEntry("weights/best.pt", "models/best.pt", len(WEIGHTS), hashlib.sha256(WEIGHTS).hexdigest(), "weights")],
+        created_at="2026-11-14T01:00:00+00:00", exports=[forged],
+    )
+    c.blob_client.upload_bytes(json.dumps(doc).encode(), c.settings.blob.training_container, keys.package_key(RUN, "model.json"))
+    package = client.get(f"/api/v1/training-runs/{RUN}/package").json()
+    assert package["source"] == "package" and package["manifest"]["exports"] == []
