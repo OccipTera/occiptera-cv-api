@@ -439,7 +439,7 @@ def test_worklists_the_visible_offloadable_kinds_with_their_needs(env):
     res = client.get("/api/v1/compute/workloads")
     assert res.status_code == 200
     kinds = {w["kind"] for w in res.json()}
-    assert kinds == {"tracking.run", "reanchor.run", "training.run"}  # the canary is not visible
+    assert kinds == {"tracking.run", "reanchor.run", "training.run", "model.export"}  # the canary is not visible
     tracking = next(w for w in res.json() if w["kind"] == "tracking.run")
     assert "GPU" in tracking["needs"] and "6" in tracking["needs"]
 

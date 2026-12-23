@@ -23,6 +23,7 @@ from typing import Any
 from cvf_core.domain import workloads
 from cvf_core.queue.messages import JobKind, new_attempt_id
 from occiplab_api.audit import audit
+from occiplab_api.compute import workloads as workloads_view
 from occiplab_api.compute.credentials import (
     display_code,
     hash_code,
@@ -358,12 +359,22 @@ class ComputeService:
     def allowed_kinds_for(self, connector: ConnectorRecord) -> list[str]:
         """The kinds the server will send this machine: its setting, or the descriptors' machine defaults."""
         if connector.allowed_kinds is not None:
-            return list(connector.allowed_kinds)
-        return [
-            d.kind.value
-            for d in (workloads.descriptor(k) for k in JobKind)
-            if d.offloadable and d.machine_default
-        ]
+            kinds = list(connector.allowed_kinds)
+        else:
+            kinds = [
+                d.kind.value
+                for d in (workloads.descriptor(k) for k in JobKind)
+                if d.offloadable and d.machine_default
+            ]
+        # A kind that loads weights needs the Windows sandbox and a bundle that has its handler: the server never sends it
+        # to a Linux connector or while the published bundle predates it (the setting cannot override this).
+        return [k for k in kinds if self._machine_may_run(connector, k)]
+
+    @staticmethod
+    def _machine_may_run(connector: ConnectorRecord, kind: str) -> bool:
+        if kind != JobKind.MODEL_EXPORT.value:
+            return True
+        return connector.os.strip().lower().startswith("win") and workloads_view.bundle_supports(JobKind.MODEL_EXPORT)
 
     def update_required(self, connector: ConnectorRecord, minimum: str) -> bool:
         """True when the connector is below the minimum the server still hands work to."""

@@ -1280,6 +1280,107 @@
         "title": "Duplicates",
         "type": "object"
       },
+      "ExportFile": {
+        "properties": {
+          "name": {
+            "description": "The file name a download is saved as.",
+            "title": "Name",
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The API's own SHA-256 of the stored file (null while it could not be hashed).",
+            "title": "Sha256"
+          },
+          "size": {
+            "description": "The API's own measure of the stored file.",
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "size",
+          "sha256"
+        ],
+        "title": "ExportFile",
+        "type": "object"
+      },
+      "ExportFormatInfo": {
+        "properties": {
+          "extension": {
+            "title": "Extension",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "help": {
+            "title": "Help",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "machineOnly": {
+            "description": "The run was trained on a machine, so it can only be exported on a machine",
+            "title": "Machineonly",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "format",
+          "label",
+          "extension",
+          "help",
+          "machineOnly"
+        ],
+        "title": "ExportFormatInfo",
+        "type": "object"
+      },
+      "ExportParity": {
+        "properties": {
+          "atol": {
+            "title": "Atol",
+            "type": "number"
+          },
+          "images": {
+            "title": "Images",
+            "type": "integer"
+          },
+          "maxAbsDiff": {
+            "title": "Maxabsdiff",
+            "type": "number"
+          },
+          "rtol": {
+            "title": "Rtol",
+            "type": "number"
+          },
+          "source": {
+            "description": "stored: the run's validation pictures; generated: synthetic pictures",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "images",
+          "source",
+          "maxAbsDiff",
+          "rtol",
+          "atol"
+        ],
+        "title": "ExportParity",
+        "type": "object"
+      },
       "FlaggedFrame": {
         "additionalProperties": false,
         "properties": {
@@ -2597,6 +2698,188 @@
         "title": "Model",
         "type": "object"
       },
+      "ModelExport": {
+        "description": "One export of a run. Everything here is mapped or measured by the API, never copied from a worker's text.",
+        "properties": {
+          "checksum": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "verified, mismatch or unavailable (completed exports only); only verified is downloadable",
+            "title": "Checksum"
+          },
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "downloadPath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The download route, only for a verified export",
+            "title": "Downloadpath"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One of a fixed set of reasons, for a failed or stopped export",
+            "title": "Error"
+          },
+          "exportId": {
+            "title": "Exportid",
+            "type": "string"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExportFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "frameworkVersions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frameworkversions"
+          },
+          "imageSize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imagesize"
+          },
+          "opset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opset"
+          },
+          "parity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExportParity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "percent": {
+            "title": "Percent",
+            "type": "number"
+          },
+          "placement": {
+            "description": "cloud or machine: where it runs, copied from where the run was trained",
+            "title": "Placement",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "preparing, downloading, staging, converting, verifying or uploading",
+            "title": "Stage"
+          },
+          "state": {
+            "description": "QUEUED, RUNNING, COMPLETED, FAILED or CANCELLED",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "exportId",
+          "format",
+          "state",
+          "percent",
+          "createdAt",
+          "placement"
+        ],
+        "title": "ModelExport",
+        "type": "object"
+      },
+      "ModelExports": {
+        "properties": {
+          "exports": {
+            "description": "The latest export of each format",
+            "items": {
+              "$ref": "#/components/schemas/ModelExport"
+            },
+            "title": "Exports",
+            "type": "array"
+          },
+          "formats": {
+            "description": "The formats the run's family can be exported to (none: not yet)",
+            "items": {
+              "$ref": "#/components/schemas/ExportFormatInfo"
+            },
+            "title": "Formats",
+            "type": "array"
+          }
+        },
+        "required": [
+          "exports",
+          "formats"
+        ],
+        "title": "ModelExports",
+        "type": "object"
+      },
       "ModelPackage": {
         "description": "A completed run's model package as the API builds it (the stored copy is only compared, never served).",
         "properties": {
@@ -3747,6 +4030,22 @@
           "format"
         ],
         "title": "StartExport",
+        "type": "object"
+      },
+      "StartModelExport": {
+        "additionalProperties": false,
+        "description": "The one thing the caller chooses: the format. Where it runs, the file names and the weights all come from the server.",
+        "properties": {
+          "format": {
+            "const": "onnx",
+            "title": "Format",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format"
+        ],
+        "title": "StartModelExport",
         "type": "object"
       },
       "StartReanchor": {
@@ -9874,6 +10173,181 @@
           }
         },
         "summary": "Cancel a training run",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/exports": {
+      "get": {
+        "description": "The latest export of each format, and the formats the run's family offers (an empty list: it cannot be exported yet).\nThe file size and SHA-256 are the API's own, taken from the stored file. The answer is never cached.",
+        "operationId": "trainingRuns_exports",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelExports"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The exports of a completed run and the formats it can be exported to",
+        "tags": [
+          "Training runs"
+        ]
+      },
+      "post": {
+        "description": "Queues an export where the run was trained (the cloud, or one of your Windows machines). With an\n``Idempotency-Key`` a retry returns the export it started. 409: the family cannot be exported, the weights changed,\nan export is already running, or no machine can take it; 429: a run or daily limit; 503: try again.",
+        "operationId": "trainingRuns_startExport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartModelExport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A completed export of these weights already exists; nothing was queued."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelExport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export a completed run's model to another format",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/exports/{export_id}/download": {
+      "get": {
+        "description": "A short-lived link to the export's file, saved as an attachment. Only a completed export whose stored file\nmatches the API's own checksum has one. A browser link cannot send the bearer token, so a page asks with\n``redirect=false`` and opens the returned link itself.",
+        "operationId": "trainingRuns_exportDownload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "false: answer with the link as JSON instead of redirecting",
+            "in": "query",
+            "name": "redirect",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "false: answer with the link as JSON instead of redirecting",
+              "title": "Redirect",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Redirect to a short-lived read-only link."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download a completed export",
         "tags": [
           "Training runs"
         ]

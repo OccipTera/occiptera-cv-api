@@ -717,6 +717,15 @@ class TrainingService:
             if run.get("annotationJobId") == job_id and run.get("versionId") not in (keep_versions or set())
         ]:
             if self._c.blob_client is not None:
+                # An export of the run in progress stops first, then its records and the run's whole prefix (its files
+                # under models/package/exports/ included) go.
+                try:
+                    from occiplab_api.services.model_export_service import service_for
+
+                    orphaned.extend(await service_for(self._c).remove_for_run(run_id, job_id))
+                except Exception:  # noqa: BLE001 - reported, never blocks the delete
+                    logger.warning("Failed to remove the exports of run %s", run_id, exc_info=True)
+                    orphaned.append(f"{container}/model-exports/{run_id}/")
                 try:
                     await asyncio.to_thread(
                         self._c.blob_client.delete_prefix, container, keys.training_prefix(run_id)

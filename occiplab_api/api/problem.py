@@ -52,6 +52,8 @@ CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
     (409, "publishing is blocked", "version.blocked", "Something has to be fixed before this job can be published."),
     (409, "this version is used by", "version.in_use", "A model or another output uses this version."),
     (404, "version not found", "version.not_found", "The version does not exist for this job."),
+    (404, "export not found", "export.not_found", "The export does not exist for this run or is not yours."),
+    (409, "cannot be exported", "export.unsupported", "This model family cannot be exported to that format."),
     (409, "already running", "run.already_running", "A run of this kind is already in progress."),
     (409, "already in progress", "run.already_running", "A run of this kind is already in progress."),
     (409, "training run", "job.training_active", "A training run is still using the job."),

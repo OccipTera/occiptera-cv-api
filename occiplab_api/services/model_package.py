@@ -37,6 +37,7 @@ from cvf_core.domain.model_package import (
     MAX_METRICS,
     PACKAGE_DIR,
     WEIGHTS_BLOB,
+    ExportEntry,
     FileEntry,
     build_manifest,
     download_filename,
@@ -360,6 +361,53 @@ class PackageService:
         built = await self._build(run, run_id, user_id)
         return None if built is None else built[0]
 
+    async def weights_state(self, run_id: str, user_id: str) -> tuple[int, str | None, str] | None:
+        """``(size, sha256, checksum)`` of the run's weights now in storage, or None when the blob is gone.
+
+        ``checksum`` is ``verified``, ``computed``, ``mismatch`` or ``unavailable`` exactly as the package shows it, from the
+        same bounded hash.
+        """
+        blob = self._c.blob_client
+        if blob is None:
+            return None
+        container = self._c.settings.blob.training_container
+        weights_key = keys.training_key(run_id, WEIGHTS_BLOB)
+        try:
+            props = await asyncio.to_thread(blob.get_properties, container, weights_key)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Run %s: weights properties not read (%s)", run_id, type(exc).__name__)
+            return None
+        if props is None:
+            return None
+        size = int(props["size"])
+        recorded = await self._recorded_sha256(blob, container, run_id)
+        sha256 = await self._hasher.digest(blob, container, run_id, weights_key, size, str(props["etag"]), user_id)
+        if sha256 is None:
+            return size, None, "unavailable"
+        if recorded is None:
+            return size, sha256, "computed"
+        return size, sha256, "verified" if recorded == sha256 else "mismatch"
+
+    async def blob_digest(self, run_id: str, key: str, user_id: str) -> tuple[int, str | None] | None:
+        """``(size, sha256)`` of one blob of the run, hashed by the API itself (None: the blob is missing).
+
+        The hash is the bounded one the weights use: once per blob version, one at a time per user, two per replica. A
+        hash that could not be made answers ``(size, None)``.
+        """
+        blob = self._c.blob_client
+        if blob is None:
+            return None
+        container = self._c.settings.blob.training_container
+        try:
+            props = await asyncio.to_thread(blob.get_properties, container, key)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Run %s: blob properties not read (%s)", run_id, type(exc).__name__)
+            return None
+        if props is None:
+            return None
+        size = int(props["size"])
+        return size, await self._hasher.digest(blob, container, run_id, key, size, str(props["etag"]), user_id)
+
     async def file(self, run_id: str, name: str, user_id: str) -> tuple[bytes, str, str] | None:
         """``(body, content type, file name)`` of ``model.json`` or one of the regenerated licence files, else None."""
         run = await self._run(run_id)
@@ -441,7 +489,10 @@ class PackageService:
         body: bytes | None = None
         if sha256 is not None:
             class_names = await self._class_names(run)
-            manifest = self._manifest(run, run_id, settings, family_id, task, artifact, contract, entries, class_names)
+            exports = await self._export_entries(run, run_id, user_id)
+            manifest = self._manifest(
+                run, run_id, settings, family_id, task, artifact, contract, entries, class_names, exports
+            )
         if manifest is not None:
             body = (json.dumps(manifest, indent=2) + "\n").encode("utf-8")
             listed.insert(0, {"name": MANIFEST_FILE, "size": len(body)})
@@ -467,6 +518,7 @@ class PackageService:
     def _manifest(
         self, run: dict[str, Any], run_id: str, settings: dict[str, Any], family_id: str, task: str,
         artifact: Artifact, contract: Any, entries: list[FileEntry], class_names: list[str],
+        exports: list[ExportEntry] | None = None,
     ) -> dict[str, Any] | None:
         created = _iso(run.get("finishedAt")) or _iso(run.get("startedAt")) or _EPOCH
         common = dict(
@@ -474,6 +526,7 @@ class PackageService:
             weights_file=artifact.weights_file, weights_format=artifact.format,
             input_size=_image_size(settings), job_id=_text(run.get("annotationJobId")),
             version_id=_text(run.get("versionId")), files=entries, created_at=created,
+            exports=exports or [],
         )
         metrics = _clean_metrics(run.get("finalMetrics"), contract.metric_ids_for(family_id))
         # A value the rules refuse (a long class name list, say) must not hide the package: retry without them.
@@ -484,6 +537,16 @@ class PackageService:
                 continue
         logger.warning("Run %s: no manifest could be built", run_id)
         return None
+
+    async def _export_entries(self, run: dict[str, Any], run_id: str, user_id: str) -> list[ExportEntry]:
+        """The run's completed exports that checked out against the API's own hash; none when anything goes wrong."""
+        try:
+            from occiplab_api.services.model_export_service import service_for
+
+            return await service_for(self._c, self).manifest_entries(run, run_id, user_id)
+        except Exception as exc:  # noqa: BLE001 - an export problem must not hide the package
+            logger.warning("Run %s: exports not listed in the package (%s)", run_id, type(exc).__name__)
+            return []
 
     async def _class_names(self, run: dict[str, Any]) -> list[str]:
         job_id, version_id = _text(run.get("annotationJobId")), _text(run.get("versionId"))

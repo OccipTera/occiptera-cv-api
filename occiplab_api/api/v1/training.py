@@ -8,7 +8,7 @@ camelCase bodies and a ``302`` to a short-lived link for the weights.
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -49,9 +49,15 @@ from occiplab_api.compute.targets import (
     resolve_placement,
     to_http,
 )
-from occiplab_api.dependencies import get_current_user, get_package_service, get_training_service
+from occiplab_api.dependencies import (
+    get_current_user,
+    get_model_export_service,
+    get_package_service,
+    get_training_service,
+)
 from occiplab_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from occiplab_api.services.entitlements import allows
+from occiplab_api.services.model_export_service import ExportNotFound
 from occiplab_api.services.model_package import PackageStorageError
 
 router = APIRouter(tags=["Training runs"])
@@ -146,6 +152,62 @@ class ModelPackage(CamelModel):
     licence: dict[str, Any] | None
     tier: str
     files: list[PackageFile]
+
+
+class StartModelExport(StrictRequest):
+    """The one thing the caller chooses: the format. Where it runs, the file names and the weights all come from the server."""
+
+    format: Literal["onnx"]
+
+
+class ExportFile(CamelModel):
+    name: str = Field(description="The file name a download is saved as.")
+    size: int = Field(description="The API's own measure of the stored file.")
+    sha256: str | None = Field(description="The API's own SHA-256 of the stored file (null while it could not be hashed).")
+
+
+class ExportParity(CamelModel):
+    images: int
+    source: str = Field(description="stored: the run's validation pictures; generated: synthetic pictures")
+    max_abs_diff: float
+    rtol: float
+    atol: float
+
+
+class ModelExport(CamelModel):
+    """One export of a run. Everything here is mapped or measured by the API, never copied from a worker's text."""
+
+    export_id: str
+    format: str
+    state: str = Field(description="QUEUED, RUNNING, COMPLETED, FAILED or CANCELLED")
+    percent: float
+    stage: str | None = Field(default=None, description="preparing, downloading, staging, converting, verifying or uploading")
+    created_at: str
+    finished_at: str | None = None
+    placement: str = Field(description="cloud or machine: where it runs, copied from where the run was trained")
+    error: str | None = Field(default=None, description="One of a fixed set of reasons, for a failed or stopped export")
+    checksum: str | None = Field(
+        default=None, description="verified, mismatch or unavailable (completed exports only); only verified is downloadable"
+    )
+    file: ExportFile | None = None
+    parity: ExportParity | None = None
+    opset: int | None = None
+    image_size: int | None = None
+    framework_versions: dict[str, str] | None = None
+    download_path: str | None = Field(default=None, description="The download route, only for a verified export")
+
+
+class ExportFormatInfo(CamelModel):
+    format: str
+    label: str
+    extension: str
+    help: str
+    machine_only: bool = Field(description="The run was trained on a machine, so it can only be exported on a machine")
+
+
+class ModelExports(CamelModel):
+    exports: list[ModelExport] = Field(description="The latest export of each format")
+    formats: list[ExportFormatInfo] = Field(description="The formats the run's family can be exported to (none: not yet)")
 
 
 async def _run_owner_check(run_id: str, user: User, request: Request) -> None:
@@ -514,3 +576,97 @@ async def tracking_models(user: User = Depends(get_current_user)):
         {"id": m.id, "name": m.name, "description": m.description, "default": m.default}
         for m in load_catalog().tracking_models
     ]
+
+
+@router.post("/api/v1/training-runs/{run_id}/exports", status_code=202, response_model=ModelExport,
+             dependencies=[Depends(require_run_access)],
+             operation_id="trainingRuns_startExport", summary="Export a completed run's model to another format",
+             responses={200: {"description": "A completed export of these weights already exists; nothing was queued."}})
+async def start_model_export(
+    run_id: str,
+    body: StartModelExport,
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Queues an export where the run was trained (the cloud, or one of your Windows machines). With an
+    ``Idempotency-Key`` a retry returns the export it started. 409: the family cannot be exported, the weights changed,
+    an export is already running, or no machine can take it; 429: a run or daily limit; 503: try again."""
+    service = get_model_export_service(request)
+    key = validate_key(idempotency_key)
+    blob = request.app.state.container.blob_client
+    store = IdempotencyStore(blob, get_tunables().job_requests_container) if (key and blob) else None
+    fp = fingerprint({"runId": run_id, **body.model_dump()})
+    outcome: dict[str, bool] = {}
+
+    async def start() -> str:
+        view, created = await service.start(run_id, user, body.format)
+        outcome["created"] = created
+        return str(view["exportId"])
+
+    try:
+        if store is None:
+            export_id = await start()
+        else:
+            assert key is not None
+            async with store.lock(user.user_id, key):
+                export_id = await store.lookup(user.user_id, key, fp) or await start()
+                await store.remember(user.user_id, key, fp, export_id)
+        _, view = await service.get(run_id, export_id, str(user.user_id))
+    except PackageStorageError as exc:
+        raise HTTPException(status_code=503, detail="Training runs are unavailable") from exc
+    except ExportNotFound as exc:
+        raise HTTPException(status_code=404, detail="Export not found.") from exc
+    # 200 when nothing new was queued: an existing completed export, or a retry that finds its export already done.
+    response.status_code = 202 if outcome.get("created", view["state"] != "COMPLETED") else 200
+    response.headers["Location"] = f"/api/v1/training-runs/{run_id}/exports"
+    response.headers["Cache-Control"] = "no-store"
+    return view
+
+
+@router.get("/api/v1/training-runs/{run_id}/exports", response_model=ModelExports,
+            dependencies=[Depends(require_run_access)],
+            operation_id="trainingRuns_exports", summary="The exports of a completed run and the formats it can be exported to")
+async def list_model_exports(
+    run_id: str,
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+):
+    """The latest export of each format, and the formats the run's family offers (an empty list: it cannot be exported yet).
+    The file size and SHA-256 are the API's own, taken from the stored file. The answer is never cached."""
+    try:
+        listed = await get_model_export_service(request).list_exports(run_id, str(user.user_id))
+    except PackageStorageError as exc:
+        raise HTTPException(status_code=503, detail="Training runs are unavailable") from exc
+    if listed is None:
+        raise HTTPException(status_code=404, detail="This run has no trained model")
+    response.headers["Cache-Control"] = "no-store"
+    return listed
+
+
+@router.get("/api/v1/training-runs/{run_id}/exports/{export_id}/download", status_code=302,
+            dependencies=[Depends(require_run_access)],
+            operation_id="trainingRuns_exportDownload", summary="Download a completed export",
+            responses={302: {"description": "Redirect to a short-lived read-only link."}})
+async def download_model_export(
+    run_id: str,
+    export_id: str,
+    request: Request,
+    redirect: bool = Query(default=True, description="false: answer with the link as JSON instead of redirecting"),
+    user: User = Depends(get_current_user),
+):
+    """A short-lived link to the export's file, saved as an attachment. Only a completed export whose stored file
+    matches the API's own checksum has one. A browser link cannot send the bearer token, so a page asks with
+    ``redirect=false`` and opens the returned link itself."""
+    try:
+        link = await get_model_export_service(request).download_link(run_id, export_id, str(user.user_id))
+    except PackageStorageError as exc:
+        raise HTTPException(status_code=503, detail="Training runs are unavailable") from exc
+    except ExportNotFound as exc:
+        raise HTTPException(status_code=404, detail="Export not found.") from exc
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    if not redirect:
+        return JSONResponse({"url": link}, headers=headers)
+    return RedirectResponse(link, status_code=302, headers=headers)

@@ -31,6 +31,7 @@ def test_every_event_name_is_documented():
     assert {
         "auth.signup", "auth.signin", "auth.suspended", "access.denied", "job.deleted", "upload.rejected",
         "compute.machine_paired", "compute.machine_removed", "compute.run_assigned", "compute.connector_rejected",
+        "model_export.started", "model_export.completed", "model_export.failed", "model_export.downloaded",
     } == AUDIT_EVENTS
 
 
