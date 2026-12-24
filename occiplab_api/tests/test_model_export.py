@@ -440,6 +440,9 @@ def test_only_windows_machines_with_a_new_enough_bundle_are_offered_the_kind(mon
     assert "model.export" not in service.allowed_kinds_for(explicit)
     _publish_training_bundle(monkeypatch, tmp_path, "0.0.1")
     assert "model.export" not in service.allowed_kinds_for(explicit)
+    # 0.7.0 has the handler but its runner cannot import its libraries on a connector (#571)
+    _publish_training_bundle(monkeypatch, tmp_path, "0.7.0")
+    assert "model.export" not in service.allowed_kinds_for(explicit)
     _publish_training_bundle(monkeypatch, tmp_path, first_good)
     assert service.allowed_kinds_for(explicit) == ["training.run", "model.export"]
     linux = _connector("linux")
