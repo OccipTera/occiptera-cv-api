@@ -392,20 +392,123 @@
       },
       "CatalogModel": {
         "properties": {
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
             "type": "string"
           },
+          "licence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence"
+          },
           "name": {
             "title": "Name",
+            "type": "string"
+          },
+          "tier": {
+            "title": "Tier",
             "type": "string"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "family",
+          "tier"
         ],
         "title": "CatalogModel",
+        "type": "object"
+      },
+      "CheckHealth": {
+        "additionalProperties": false,
+        "description": "The check takes no input: a body with any field is refused.",
+        "properties": {},
+        "title": "CheckHealth",
+        "type": "object"
+      },
+      "CheckResult": {
+        "additionalProperties": false,
+        "properties": {
+          "count": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "id": {
+            "maxLength": 60,
+            "title": "Id",
+            "type": "string"
+          },
+          "needs": {
+            "items": {
+              "enum": [
+                "labels",
+                "masks",
+                "split",
+                "tracks",
+                "frames"
+              ],
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Needs",
+            "type": "array"
+          },
+          "nextStep": {
+            "maxLength": 300,
+            "title": "Nextstep",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 300,
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "warning",
+              "note",
+              "passed",
+              "skipped"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "title": "Title",
+            "type": "string"
+          },
+          "total": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "needs",
+          "status",
+          "reason",
+          "nextStep",
+          "count",
+          "total"
+        ],
+        "title": "CheckResult",
         "type": "object"
       },
       "ClassIn": {
@@ -442,6 +545,56 @@
         "title": "ClassIn",
         "type": "object"
       },
+      "ClassRow": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Id",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 100,
+            "title": "Name",
+            "type": "string"
+          },
+          "trainFrames": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Trainframes",
+            "type": "integer"
+          },
+          "trainInstances": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Traininstances",
+            "type": "integer"
+          },
+          "valFrames": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Valframes",
+            "type": "integer"
+          },
+          "valInstances": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Valinstances",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "trainInstances",
+          "valInstances",
+          "trainFrames",
+          "valFrames"
+        ],
+        "title": "ClassRow",
+        "type": "object"
+      },
       "CompleteUpload": {
         "additionalProperties": false,
         "properties": {
@@ -461,6 +614,51 @@
         "title": "CompleteUpload",
         "type": "object"
       },
+      "ComputeTarget": {
+        "additionalProperties": false,
+        "description": "``{\"type\": \"cloud\"}`` or ``{\"type\": \"machine\", \"machineId\": \"AG\u2026\", \"deviceId\": \"GPU-\u2026\"}``\n(no machine id = any of my machines; a device id pins one GPU of that machine).",
+        "properties": {
+          "deviceId": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deviceid"
+          },
+          "machineId": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machineid"
+          },
+          "type": {
+            "enum": [
+              "cloud",
+              "machine"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "ComputeTarget",
+        "type": "object"
+      },
       "CreateJob": {
         "additionalProperties": false,
         "properties": {
@@ -471,6 +669,18 @@
             "maxItems": 200,
             "title": "Classes",
             "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional job name, 1 to 80 characters once trimmed.",
+            "title": "Name"
           }
         },
         "title": "CreateJob",
@@ -719,12 +929,40 @@
       },
       "DatasetVersion": {
         "properties": {
+          "classColors": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classcolors"
+          },
           "classCounts": {
             "additionalProperties": {
               "type": "integer"
             },
             "title": "Classcounts",
             "type": "object"
+          },
+          "classNames": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classnames"
           },
           "createdAt": {
             "title": "Createdat",
@@ -779,6 +1017,31 @@
             "title": "Number",
             "type": "integer"
           },
+          "readiness": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReadinessWarningView"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Readiness"
+          },
+          "sizeBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizebytes"
+          },
           "source": {
             "default": "draft",
             "title": "Source",
@@ -827,6 +1090,13 @@
       },
       "DatasetView": {
         "properties": {
+          "classColors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Classcolors",
+            "type": "object"
+          },
           "classCounts": {
             "additionalProperties": {
               "type": "integer"
@@ -852,6 +1122,17 @@
             "title": "Jobdeleted",
             "type": "boolean"
           },
+          "jobName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jobname"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -870,6 +1151,17 @@
             "default": 0,
             "title": "Outputscount",
             "type": "integer"
+          },
+          "sizeBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizebytes"
           },
           "sourceJobIds": {
             "items": {
@@ -922,6 +1214,276 @@
         "title": "DeleteResult",
         "type": "object"
       },
+      "DuplicateGroup": {
+        "additionalProperties": false,
+        "properties": {
+          "frames": {
+            "items": {
+              "maximum": 10000000.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 200,
+            "title": "Frames",
+            "type": "array"
+          },
+          "train": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Train",
+            "type": "integer"
+          },
+          "val": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Val",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "frames",
+          "train",
+          "val"
+        ],
+        "title": "DuplicateGroup",
+        "type": "object"
+      },
+      "Duplicates": {
+        "additionalProperties": false,
+        "properties": {
+          "distinctTrain": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Distincttrain",
+            "type": "integer"
+          },
+          "distinctVal": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Distinctval",
+            "type": "integer"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/DuplicateGroup"
+            },
+            "maxItems": 500,
+            "title": "Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "groups",
+          "distinctTrain",
+          "distinctVal"
+        ],
+        "title": "Duplicates",
+        "type": "object"
+      },
+      "ExportFile": {
+        "properties": {
+          "name": {
+            "description": "The file name a download is saved as.",
+            "title": "Name",
+            "type": "string"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The API's own SHA-256 of the stored file (null while it could not be hashed).",
+            "title": "Sha256"
+          },
+          "size": {
+            "description": "The API's own measure of the stored file.",
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "size",
+          "sha256"
+        ],
+        "title": "ExportFile",
+        "type": "object"
+      },
+      "ExportFormatInfo": {
+        "properties": {
+          "extension": {
+            "title": "Extension",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "help": {
+            "title": "Help",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "machineOnly": {
+            "description": "The run was trained on a machine, so it can only be exported on a machine",
+            "title": "Machineonly",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "format",
+          "label",
+          "extension",
+          "help",
+          "machineOnly"
+        ],
+        "title": "ExportFormatInfo",
+        "type": "object"
+      },
+      "ExportParity": {
+        "properties": {
+          "atol": {
+            "title": "Atol",
+            "type": "number"
+          },
+          "images": {
+            "title": "Images",
+            "type": "integer"
+          },
+          "maxAbsDiff": {
+            "title": "Maxabsdiff",
+            "type": "number"
+          },
+          "rtol": {
+            "title": "Rtol",
+            "type": "number"
+          },
+          "source": {
+            "description": "stored: the run's validation pictures; generated: synthetic pictures",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "images",
+          "source",
+          "maxAbsDiff",
+          "rtol",
+          "atol"
+        ],
+        "title": "ExportParity",
+        "type": "object"
+      },
+      "FlaggedFrame": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "maxLength": 300,
+            "title": "Detail",
+            "type": "string"
+          },
+          "frame": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Frame",
+            "type": "integer"
+          },
+          "reasons": {
+            "items": {
+              "maxLength": 300,
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Reasons",
+            "type": "array"
+          },
+          "split": {
+            "enum": [
+              "train",
+              "val",
+              "both"
+            ],
+            "title": "Split",
+            "type": "string"
+          }
+        },
+        "required": [
+          "frame",
+          "split",
+          "reasons",
+          "detail"
+        ],
+        "title": "FlaggedFrame",
+        "type": "object"
+      },
+      "FrameHash": {
+        "additionalProperties": false,
+        "properties": {
+          "dhash": {
+            "pattern": "^[0-9a-f]{16}$",
+            "title": "Dhash",
+            "type": "string"
+          },
+          "frame": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Frame",
+            "type": "integer"
+          },
+          "phash": {
+            "pattern": "^[0-9a-f]{16}$",
+            "title": "Phash",
+            "type": "string"
+          },
+          "split": {
+            "enum": [
+              "train",
+              "val",
+              "both"
+            ],
+            "title": "Split",
+            "type": "string"
+          }
+        },
+        "required": [
+          "frame",
+          "split",
+          "phash",
+          "dhash"
+        ],
+        "title": "FrameHash",
+        "type": "object"
+      },
+      "FrameSize": {
+        "additionalProperties": false,
+        "properties": {
+          "height": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "width": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "title": "FrameSize",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -933,6 +1495,253 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "Headline": {
+        "additionalProperties": false,
+        "properties": {
+          "nextStep": {
+            "maxLength": 300,
+            "title": "Nextstep",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 300,
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text",
+          "nextStep"
+        ],
+        "title": "Headline",
+        "type": "object"
+      },
+      "HealthDocument": {
+        "additionalProperties": false,
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/CheckResult"
+            },
+            "maxItems": 9,
+            "title": "Checks",
+            "type": "array"
+          },
+          "classes": {
+            "items": {
+              "$ref": "#/components/schemas/ClassRow"
+            },
+            "maxItems": 1000,
+            "title": "Classes",
+            "type": "array"
+          },
+          "coreVersion": {
+            "maxLength": 40,
+            "title": "Coreversion",
+            "type": "string"
+          },
+          "createdAt": {
+            "maxLength": 300,
+            "title": "Createdat",
+            "type": "string"
+          },
+          "duplicates": {
+            "$ref": "#/components/schemas/Duplicates"
+          },
+          "flagged": {
+            "items": {
+              "$ref": "#/components/schemas/FlaggedFrame"
+            },
+            "maxItems": 500,
+            "title": "Flagged",
+            "type": "array"
+          },
+          "frame": {
+            "$ref": "#/components/schemas/FrameSize"
+          },
+          "frameHashes": {
+            "items": {
+              "$ref": "#/components/schemas/FrameHash"
+            },
+            "maxItems": 20000,
+            "title": "Framehashes",
+            "type": "array"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Headline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "histograms": {
+            "$ref": "#/components/schemas/Histograms"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/Inputs"
+          },
+          "jobId": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Jobid",
+            "type": "string"
+          },
+          "leakage": {
+            "$ref": "#/components/schemas/Leakage"
+          },
+          "schema": {
+            "const": "dataset-health",
+            "title": "Schema",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/Summary"
+          },
+          "truncated": {
+            "$ref": "#/components/schemas/Truncated"
+          },
+          "version": {
+            "const": 1,
+            "title": "Version",
+            "type": "integer"
+          },
+          "versionId": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Versionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schema",
+          "version",
+          "jobId",
+          "versionId",
+          "createdAt",
+          "coreVersion",
+          "frame",
+          "inputs",
+          "summary",
+          "checks",
+          "classes",
+          "histograms",
+          "headline",
+          "leakage",
+          "duplicates",
+          "flagged",
+          "frameHashes",
+          "truncated"
+        ],
+        "title": "HealthDocument",
+        "type": "object"
+      },
+      "Histogram": {
+        "additionalProperties": false,
+        "properties": {
+          "edges": {
+            "items": {
+              "maximum": 10000000.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            "maxItems": 101,
+            "minItems": 2,
+            "title": "Edges",
+            "type": "array"
+          },
+          "train": {
+            "items": {
+              "maximum": 10000000.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "title": "Train",
+            "type": "array"
+          },
+          "val": {
+            "items": {
+              "maximum": 10000000.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 100,
+            "title": "Val",
+            "type": "array"
+          }
+        },
+        "required": [
+          "edges",
+          "train",
+          "val"
+        ],
+        "title": "Histogram",
+        "type": "object"
+      },
+      "Histograms": {
+        "additionalProperties": false,
+        "properties": {
+          "boxArea": {
+            "$ref": "#/components/schemas/Histogram"
+          },
+          "objectsPerFrame": {
+            "$ref": "#/components/schemas/Histogram"
+          },
+          "timeline": {
+            "$ref": "#/components/schemas/Histogram"
+          }
+        },
+        "required": [
+          "boxArea",
+          "objectsPerFrame",
+          "timeline"
+        ],
+        "title": "Histograms",
+        "type": "object"
+      },
+      "Inputs": {
+        "additionalProperties": false,
+        "properties": {
+          "frames": {
+            "title": "Frames",
+            "type": "boolean"
+          },
+          "labels": {
+            "title": "Labels",
+            "type": "boolean"
+          },
+          "masks": {
+            "title": "Masks",
+            "type": "boolean"
+          },
+          "split": {
+            "title": "Split",
+            "type": "boolean"
+          },
+          "tracks": {
+            "title": "Tracks",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "labels",
+          "masks",
+          "split",
+          "tracks",
+          "frames"
+        ],
+        "title": "Inputs",
         "type": "object"
       },
       "JobCard": {
@@ -1286,16 +2095,12 @@
           "media": {
             "anyOf": [
               {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
+                "$ref": "#/components/schemas/WorkspaceMedia"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Media"
+            ]
           },
           "objects": {
             "anyOf": [
@@ -1355,6 +2160,57 @@
         "title": "JobWorkspace",
         "type": "object"
       },
+      "Leakage": {
+        "additionalProperties": false,
+        "properties": {
+          "hashDistance": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Hashdistance",
+            "type": "integer"
+          },
+          "neighbourGap": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Neighbourgap",
+            "type": "integer"
+          },
+          "tracks": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Tracks",
+            "type": "integer"
+          },
+          "tracksInBothSplits": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Tracksinbothsplits",
+            "type": "integer"
+          },
+          "valNearTrain": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Valneartrain",
+            "type": "integer"
+          },
+          "valWithTrainNeighbour": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Valwithtrainneighbour",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "neighbourGap",
+          "valWithTrainNeighbour",
+          "tracks",
+          "tracksInBothSplits",
+          "hashDistance",
+          "valNearTrain"
+        ],
+        "title": "Leakage",
+        "type": "object"
+      },
       "LibraryModel": {
         "properties": {
           "datasetId": {
@@ -1406,6 +2262,17 @@
           "runId": {
             "title": "Runid",
             "type": "string"
+          },
+          "sizeBytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sizebytes"
           },
           "startedAt": {
             "anyOf": [
@@ -1490,6 +2357,177 @@
           "items"
         ],
         "title": "LogPage",
+        "type": "object"
+      },
+      "MachineCurrentRun": {
+        "properties": {
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId",
+          "kind"
+        ],
+        "title": "MachineCurrentRun",
+        "type": "object"
+      },
+      "MachineGpu": {
+        "properties": {
+          "disabled": {
+            "default": false,
+            "title": "Disabled",
+            "type": "boolean"
+          },
+          "freeVramMb": {
+            "title": "Freevrammb",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "vramMb": {
+            "title": "Vrammb",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "vramMb",
+          "freeVramMb"
+        ],
+        "title": "MachineGpu",
+        "type": "object"
+      },
+      "MachineList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MachineOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "MachineList",
+        "type": "object"
+      },
+      "MachineOut": {
+        "properties": {
+          "allowedKinds": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowedkinds",
+            "type": "array"
+          },
+          "connectorVersion": {
+            "title": "Connectorversion",
+            "type": "string"
+          },
+          "currentRun": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MachineCurrentRun"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpus": {
+            "items": {
+              "$ref": "#/components/schemas/MachineGpu"
+            },
+            "title": "Gpus",
+            "type": "array"
+          },
+          "lastSeenAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lastseenat"
+          },
+          "machineId": {
+            "title": "Machineid",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "online": {
+            "title": "Online",
+            "type": "boolean"
+          },
+          "os": {
+            "title": "Os",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "machineId",
+          "name",
+          "os",
+          "connectorVersion",
+          "online",
+          "status"
+        ],
+        "title": "MachineOut",
+        "type": "object"
+      },
+      "MachineUpdate": {
+        "additionalProperties": false,
+        "description": "Rename a machine and/or choose which workloads it may run.",
+        "properties": {
+          "allowedKinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowedkinds"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "MachineUpdate",
         "type": "object"
       },
       "MarkRead": {
@@ -1658,6 +2696,246 @@
           "status"
         ],
         "title": "Model",
+        "type": "object"
+      },
+      "ModelExport": {
+        "description": "One export of a run. Everything here is mapped or measured by the API, never copied from a worker's text.",
+        "properties": {
+          "checksum": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "verified, mismatch or unavailable (completed exports only); only verified is downloadable",
+            "title": "Checksum"
+          },
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "downloadPath": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The download route, only for a verified export",
+            "title": "Downloadpath"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One of a fixed set of reasons, for a failed or stopped export",
+            "title": "Error"
+          },
+          "exportId": {
+            "title": "Exportid",
+            "type": "string"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExportFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "frameworkVersions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frameworkversions"
+          },
+          "imageSize": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imagesize"
+          },
+          "opset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Opset"
+          },
+          "parity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExportParity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "percent": {
+            "title": "Percent",
+            "type": "number"
+          },
+          "placement": {
+            "description": "cloud or machine: where it runs, copied from where the run was trained",
+            "title": "Placement",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "preparing, downloading, staging, converting, verifying or uploading",
+            "title": "Stage"
+          },
+          "state": {
+            "description": "QUEUED, RUNNING, COMPLETED, FAILED or CANCELLED",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "exportId",
+          "format",
+          "state",
+          "percent",
+          "createdAt",
+          "placement"
+        ],
+        "title": "ModelExport",
+        "type": "object"
+      },
+      "ModelExports": {
+        "properties": {
+          "exports": {
+            "description": "The latest export of each format",
+            "items": {
+              "$ref": "#/components/schemas/ModelExport"
+            },
+            "title": "Exports",
+            "type": "array"
+          },
+          "formats": {
+            "description": "The formats the run's family can be exported to (none: not yet)",
+            "items": {
+              "$ref": "#/components/schemas/ExportFormatInfo"
+            },
+            "title": "Formats",
+            "type": "array"
+          }
+        },
+        "required": [
+          "exports",
+          "formats"
+        ],
+        "title": "ModelExports",
+        "type": "object"
+      },
+      "ModelPackage": {
+        "description": "A completed run's model package as the API builds it (the stored copy is only compared, never served).",
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/PackageFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "licence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Licence"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manifest"
+          },
+          "source": {
+            "description": "package when the worker's package was read, else synthesised",
+            "title": "Source",
+            "type": "string"
+          },
+          "tier": {
+            "title": "Tier",
+            "type": "string"
+          },
+          "weights": {
+            "$ref": "#/components/schemas/PackageWeights"
+          }
+        },
+        "required": [
+          "manifest",
+          "source",
+          "weights",
+          "licence",
+          "tier",
+          "files"
+        ],
+        "title": "ModelPackage",
         "type": "object"
       },
       "Notification": {
@@ -1892,6 +3170,105 @@
         "title": "OutputResult",
         "type": "object"
       },
+      "PackageFile": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "size"
+        ],
+        "title": "PackageFile",
+        "type": "object"
+      },
+      "PackageWeights": {
+        "properties": {
+          "checksum": {
+            "description": "verified, computed, mismatch or unavailable",
+            "title": "Checksum",
+            "type": "string"
+          },
+          "file": {
+            "title": "File",
+            "type": "string"
+          },
+          "format": {
+            "title": "Format",
+            "type": "string"
+          },
+          "formatLabel": {
+            "title": "Formatlabel",
+            "type": "string"
+          },
+          "recordedSha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recordedsha256"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file",
+          "format",
+          "formatLabel",
+          "size",
+          "sha256",
+          "recordedSha256",
+          "checksum"
+        ],
+        "title": "PackageWeights",
+        "type": "object"
+      },
+      "PairingCodeOut": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "expiresAt": {
+            "title": "Expiresat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expiresAt",
+          "command"
+        ],
+        "title": "PairingCodeOut",
+        "type": "object"
+      },
       "PatchJob": {
         "additionalProperties": false,
         "description": "Fields that can change on an existing job. Omitted fields are left alone.",
@@ -1924,6 +3301,103 @@
         "title": "PatchJob",
         "type": "object"
       },
+      "Placement": {
+        "description": "Where a run runs (the run views carry it; cloud runs send none).",
+        "properties": {
+          "deviceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deviceid"
+          },
+          "deviceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Devicename"
+          },
+          "machineId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machineid"
+          },
+          "machineName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machinename"
+          },
+          "requested": {
+            "default": "any",
+            "title": "Requested",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "Placement",
+        "type": "object"
+      },
+      "PredictionImage": {
+        "properties": {
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "url"
+        ],
+        "title": "PredictionImage",
+        "type": "object"
+      },
+      "PredictionImages": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PredictionImage"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PredictionImages",
+        "type": "object"
+      },
       "Preferences": {
         "additionalProperties": false,
         "description": "Interface choices that follow you between browsers. Every field is optional;\n``PATCH`` changes only the fields you send.",
@@ -1942,6 +3416,20 @@
               }
             ],
             "title": "Classpalette"
+          },
+          "computeTargets": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computetargets"
           },
           "terminalDockCollapsed": {
             "anyOf": [
@@ -2244,6 +3732,46 @@
         "title": "QualityIssuePage",
         "type": "object"
       },
+      "ReadinessWarningView": {
+        "properties": {
+          "classIds": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Classids",
+            "type": "array"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "nextStep": {
+            "title": "Nextstep",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "info",
+              "warn"
+            ],
+            "title": "Severity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "severity",
+          "reason",
+          "nextStep"
+        ],
+        "title": "ReadinessWarningView",
+        "type": "object"
+      },
       "ReanchorIn": {
         "additionalProperties": false,
         "properties": {
@@ -2336,6 +3864,35 @@
         "title": "RenameDataset",
         "type": "object"
       },
+      "RetargetRun": {
+        "additionalProperties": false,
+        "description": "Where the run should go instead: ``{\"target\": {\"type\": \"cloud\"}}``. Only the cloud is offered:\na machine run can be moved to the cloud (\"run in the cloud instead\"); the\nother way is not, because a cloud run may already be picked up.",
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/RetargetTarget"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "RetargetRun",
+        "type": "object"
+      },
+      "RetargetTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "type": {
+            "const": "cloud",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "RetargetTarget",
+        "type": "object"
+      },
       "ReviewFrame": {
         "properties": {
           "boxes": {
@@ -2373,6 +3930,22 @@
           "overrides"
         ],
         "title": "ReviewFrame",
+        "type": "object"
+      },
+      "ReviewFrames": {
+        "properties": {
+          "frames": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewFrame"
+            },
+            "title": "Frames",
+            "type": "array"
+          }
+        },
+        "required": [
+          "frames"
+        ],
+        "title": "ReviewFrames",
         "type": "object"
       },
       "SaveOverrides": {
@@ -2459,6 +4032,22 @@
         "title": "StartExport",
         "type": "object"
       },
+      "StartModelExport": {
+        "additionalProperties": false,
+        "description": "The one thing the caller chooses: the format. Where it runs, the file names and the weights all come from the server.",
+        "properties": {
+          "format": {
+            "const": "onnx",
+            "title": "Format",
+            "type": "string"
+          }
+        },
+        "required": [
+          "format"
+        ],
+        "title": "StartModelExport",
+        "type": "object"
+      },
       "StartReanchor": {
         "additionalProperties": false,
         "description": "One or more objects to restart from a corrected box, as one operation.",
@@ -2471,6 +4060,16 @@
             "minItems": 1,
             "title": "Items",
             "type": "array"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputeTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2496,6 +4095,16 @@
             ],
             "title": "Scope",
             "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputeTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "StartTrackingRun",
@@ -2505,31 +4114,88 @@
         "additionalProperties": false,
         "properties": {
           "batchSize": {
-            "default": 16,
-            "exclusiveMinimum": 0.0,
-            "maximum": 1024.0,
-            "title": "Batchsize",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batchsize"
           },
           "epochs": {
-            "default": 50,
-            "exclusiveMinimum": 0.0,
-            "maximum": 10000.0,
-            "title": "Epochs",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Epochs"
           },
           "imageSize": {
-            "default": 640,
-            "exclusiveMinimum": 0.0,
-            "maximum": 8192.0,
-            "title": "Imagesize",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imagesize"
           },
           "modelId": {
             "maxLength": 100,
             "minLength": 1,
             "title": "Modelid",
             "type": "string"
+          },
+          "parameters": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameters"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputeTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "versionId": {
             "anyOf": [
@@ -2548,6 +4214,238 @@
           "modelId"
         ],
         "title": "StartTrainingRun",
+        "type": "object"
+      },
+      "Summary": {
+        "additionalProperties": false,
+        "properties": {
+          "classes": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Classes",
+            "type": "integer"
+          },
+          "flaggedFrames": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Flaggedframes",
+            "type": "integer"
+          },
+          "frames": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Frames",
+            "type": "integer"
+          },
+          "instances": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Instances",
+            "type": "integer"
+          },
+          "notes": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Notes",
+            "type": "integer"
+          },
+          "objects": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Objects",
+            "type": "integer"
+          },
+          "train": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Train",
+            "type": "integer"
+          },
+          "val": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Val",
+            "type": "integer"
+          },
+          "warnings": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Warnings",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "frames",
+          "train",
+          "val",
+          "instances",
+          "objects",
+          "classes",
+          "warnings",
+          "notes",
+          "flaggedFrames"
+        ],
+        "title": "Summary",
+        "type": "object"
+      },
+      "TargetDevice": {
+        "description": "One GPU of a machine target, as the picker shows it.",
+        "properties": {
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "deviceId": {
+            "title": "Deviceid",
+            "type": "string"
+          },
+          "freeVramMb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freevrammb"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "vramMb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vrammb"
+          }
+        },
+        "required": [
+          "deviceId"
+        ],
+        "title": "TargetDevice",
+        "type": "object"
+      },
+      "TargetOut": {
+        "properties": {
+          "available": {
+            "default": true,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "devices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TargetDevice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Devices"
+          },
+          "machineId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Machineid"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "TargetOut",
+        "type": "object"
+      },
+      "TargetsOut": {
+        "properties": {
+          "default": {
+            "title": "Default",
+            "type": "string"
+          },
+          "defaultDeviceId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defaultdeviceid"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/TargetOut"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "default",
+          "targets"
+        ],
+        "title": "TargetsOut",
         "type": "object"
       },
       "TrackingModelOption": {
@@ -2643,6 +4541,16 @@
             "title": "Jobid",
             "type": "string"
           },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Placement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "progress": {
             "anyOf": [
               {
@@ -2716,6 +4624,16 @@
               }
             ],
             "title": "Totalframes"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Waiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2767,6 +4685,22 @@
               }
             ],
             "title": "Imagesize"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "enum": [
+                  "fast",
+                  "balanced",
+                  "best"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
           }
         },
         "title": "TrainingDefaults",
@@ -2846,6 +4780,16 @@
             "title": "Percent",
             "type": "number"
           },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Placement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runId": {
             "title": "Runid",
             "type": "string"
@@ -2880,6 +4824,16 @@
               }
             ],
             "title": "Versionid"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Waiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2951,6 +4905,16 @@
             "title": "Percent",
             "type": "number"
           },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Placement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "runId": {
             "title": "Runid",
             "type": "string"
@@ -2985,6 +4949,16 @@
               }
             ],
             "title": "Versionid"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Waiting"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2992,6 +4966,36 @@
           "status"
         ],
         "title": "TrainingRunSummary",
+        "type": "object"
+      },
+      "Truncated": {
+        "additionalProperties": false,
+        "properties": {
+          "flagged": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Flagged",
+            "type": "integer"
+          },
+          "frameHashes": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Framehashes",
+            "type": "integer"
+          },
+          "groups": {
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Groups",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "flagged",
+          "groups",
+          "frameHashes"
+        ],
+        "title": "Truncated",
         "type": "object"
       },
       "UnreadCount": {
@@ -3194,6 +5198,75 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VersionHealth": {
+        "description": "The check of a version's data: its state and, once ready, the validated report.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "percent": {
+            "default": 0.0,
+            "title": "Percent",
+            "type": "number"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HealthDocument"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startedat"
+          },
+          "state": {
+            "enum": [
+              "none",
+              "queued",
+              "running",
+              "ready",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "VersionHealth",
+        "type": "object"
+      },
       "VersionList": {
         "properties": {
           "draftChangedSince": {
@@ -3221,6 +5294,10 @@
             "title": "Expiresin",
             "type": "integer"
           },
+          "rendition": {
+            "title": "Rendition",
+            "type": "string"
+          },
           "ticket": {
             "title": "Ticket",
             "type": "string"
@@ -3228,16 +5305,220 @@
         },
         "required": [
           "ticket",
-          "expiresIn"
+          "expiresIn",
+          "rendition"
         ],
         "title": "VideoTicket",
+        "type": "object"
+      },
+      "VideoTicketRequest": {
+        "additionalProperties": false,
+        "description": "The optional body of POST /video-ticket: which rendition of the video the ticket reads.",
+        "properties": {
+          "rendition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "source",
+                  "playback"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rendition"
+          }
+        },
+        "title": "VideoTicketRequest",
+        "type": "object"
+      },
+      "Waiting": {
+        "description": "Why a queued machine run is waiting (only while it is QUEUED).",
+        "properties": {
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "Waiting",
+        "type": "object"
+      },
+      "WorkloadOut": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "needs": {
+            "title": "Needs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "needs"
+        ],
+        "title": "WorkloadOut",
+        "type": "object"
+      },
+      "WorkspaceMedia": {
+        "description": "Where the workspace reads the job's video and what it needs to map time to frames. API paths, not storage links.",
+        "properties": {
+          "displayHeight": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displayheight"
+          },
+          "displayWidth": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Displaywidth"
+          },
+          "frameTableState": {
+            "enum": [
+              "ready",
+              "pending",
+              "failed"
+            ],
+            "title": "Frametablestate",
+            "type": "string"
+          },
+          "frameTableUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frametableurl"
+          },
+          "playback": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspacePlayback"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scrubUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scruburl"
+          },
+          "vfr": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vfr"
+          },
+          "videoUrl": {
+            "title": "Videourl",
+            "type": "string"
+          }
+        },
+        "required": [
+          "videoUrl",
+          "frameTableState"
+        ],
+        "title": "WorkspaceMedia",
+        "type": "object"
+      },
+      "WorkspacePlayback": {
+        "description": "The playback copy of the job's video: its state, and what the player needs to know about it.",
+        "properties": {
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "state": {
+            "enum": [
+              "none",
+              "pending",
+              "ready",
+              "failed",
+              "skipped"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "WorkspacePlayback",
         "type": "object"
       }
     }
   },
   "info": {
     "description": "Backend API for video annotation, tracking, dataset review and training",
-    "title": "CV Foundry API",
+    "title": "OccipLab API",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",
@@ -3289,6 +5570,29 @@
         ]
       }
     },
+    "/api/v1/catalog/training-contract": {
+      "get": {
+        "operationId": "catalog_trainingContract",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Catalog Trainingcontract",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The training settings, presets, metrics, charts and result documents",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
     "/api/v1/catalog/training-models": {
       "get": {
         "operationId": "catalog_trainingModels",
@@ -3311,6 +5615,208 @@
         "summary": "Base models available for training",
         "tags": [
           "Training runs"
+        ]
+      }
+    },
+    "/api/v1/compute/machines": {
+      "get": {
+        "description": "The machines paired to your account, with their live status.\n\nA machine is online when it checked in within the last 90 seconds.",
+        "operationId": "compute_listMachines",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Your machines",
+        "tags": [
+          "Compute"
+        ]
+      }
+    },
+    "/api/v1/compute/machines/{machine_id}": {
+      "delete": {
+        "description": "Revokes the machine: it can do nothing from then on. Work running on it\nends with \"machine removed\" when its lease expires.",
+        "operationId": "compute_removeMachine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove a machine",
+        "tags": [
+          "Compute"
+        ]
+      },
+      "patch": {
+        "description": "Changes the machine's name and/or the workloads it may run.\n\n``allowedKinds`` is a list of workload kinds (``GET /compute/workloads``\nlists them); a kind the machine cannot meet is refused.",
+        "operationId": "compute_updateMachine",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "machine_id",
+            "required": true,
+            "schema": {
+              "title": "Machine Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MachineUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename a machine or choose which workloads it may run",
+        "tags": [
+          "Compute"
+        ]
+      }
+    },
+    "/api/v1/compute/pairing-codes": {
+      "post": {
+        "description": "A one-time code for pairing a machine: shown once, ten minutes, single use.",
+        "operationId": "compute_createPairingCode",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairingCodeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Create a pairing code for a machine",
+        "tags": [
+          "Compute"
+        ]
+      }
+    },
+    "/api/v1/compute/targets": {
+      "get": {
+        "description": "The data behind the \"where to run\" picker for one workload.\n\n``default`` is the choice remembered for this workload (``cloud`` when none\nwas saved) and ``defaultDeviceId`` the remembered device when the saved\nchoice names one the machine still reports. A machine's ``reason`` when it\nis not available: ``offline``, ``paused``, ``not_enough_vram``,\n``gpus_disabled`` (every GPU was turned off on the machine),\n``update_required`` or ``workload_not_allowed``. Each machine target lists\nits ``devices`` \u2014 the machine's reported GPUs, in order \u2014 each with its own\n``reason`` when it cannot take this workload: ``disabled``, ``too_small``\nor ``busy`` (an offline machine's devices carry no ``freeVramMb`` and are\nnever ``busy``).",
+        "operationId": "compute_targets",
+        "parameters": [
+          {
+            "description": "The workload, e.g. tracking.run.",
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "The workload, e.g. tracking.run.",
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TargetsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Where a workload can run, and why a machine cannot",
+        "tags": [
+          "Compute"
+        ]
+      }
+    },
+    "/api/v1/compute/workloads": {
+      "get": {
+        "description": "The offloadable workloads the web app may offer, with what each needs in words.\n\nThe canary (``compute.selftest``) is not among them.",
+        "operationId": "compute_workloads",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WorkloadOut"
+                  },
+                  "title": "Response Compute Workloads",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The workloads a machine may run",
+        "tags": [
+          "Compute"
         ]
       }
     },
@@ -3699,6 +6205,146 @@
           }
         },
         "summary": "Export a version as a zip",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/health": {
+      "get": {
+        "operationId": "datasets_versionHealth",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionHealth"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The state of a version's health check and its report",
+        "tags": [
+          "Datasets"
+        ]
+      },
+      "post": {
+        "description": "Starts the check; no body (one with any field is a 422). With an ``Idempotency-Key`` a retry answers with the state instead of a 409.",
+        "operationId": "datasets_checkHealth",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckHealth"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionHealth"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The version is not ready, a check is in progress, it is already checked or it failed too often."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "The caller already has as many checks in progress as allowed."
+          }
+        },
+        "summary": "Check a version's data for leakage, duplicates and label problems",
         "tags": [
           "Datasets"
         ]
@@ -4414,7 +7060,7 @@
     },
     "/api/v1/jobs/{job_id}/dataset/files/content": {
       "get": {
-        "description": "The file's bytes with its real content type and a safe download name. Large\nfiles and unsupported types are refused. Pictures shown on a page are read from here too, with the user's sign-in.",
+        "description": "The file's bytes with its real content type and a safe download name. Large\nfiles and unsupported types are refused. Pictures shown on a page are read from here too, with the user's sign-in.\n\nCaching: a 200 carries the file's ``ETag``; a request that presents it back as\n``If-None-Match`` gets ``304`` without reading the file again. The ``v`` query\nparameter (the ETag the picture URL carries) marks the response ``immutable``\nfor a year; without it, or with a stale one, the browser revalidates after 60 s.",
         "operationId": "dataset_getFile",
         "parameters": [
           {
@@ -4436,6 +7082,38 @@
               "title": "Path",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "V"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-None-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-None-Match"
+            }
           }
         ],
         "responses": {
@@ -4446,6 +7124,9 @@
               }
             },
             "description": "Successful Response"
+          },
+          "304": {
+            "description": "The file has not changed since the ETag the client sent."
           },
           "413": {
             "description": "The file is too large to preview."
@@ -5089,6 +7770,73 @@
         ]
       }
     },
+    "/api/v1/jobs/{job_id}/review/frames": {
+      "get": {
+        "description": "The frames that exist in ``[from, from + count)``, in order; each element is\nexactly what ``GET .../frames/{n}`` returns for that frame. A range over the end\nyields only the frames that exist; ``from`` at or past the frame count yields none.",
+        "operationId": "review_getFrames",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First frame index (0-based).",
+            "in": "query",
+            "name": "from",
+            "required": true,
+            "schema": {
+              "description": "First frame index (0-based).",
+              "minimum": 0,
+              "title": "From",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many frames to ask for (at most REVIEW_BATCH_MAX_FRAMES).",
+            "in": "query",
+            "name": "count",
+            "required": true,
+            "schema": {
+              "description": "How many frames to ask for (at most REVIEW_BATCH_MAX_FRAMES).",
+              "minimum": 1,
+              "title": "Count",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewFrames"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A range of frames: each one's boxes, the reviewer's edits and a link to its image",
+        "tags": [
+          "Review"
+        ]
+      }
+    },
     "/api/v1/jobs/{job_id}/review/frames/{frame_index}": {
       "get": {
         "description": "The boxes found for the frame, the reviewer's overrides for it, and a short-lived\npath to the preview image (read it with the same sign-in as any other request).",
@@ -5307,6 +8055,68 @@
           }
         },
         "summary": "List every background run of the job, newest first",
+        "tags": [
+          "Job runs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/runs/{run_id}/retarget": {
+      "post": {
+        "description": "\"Run in the cloud instead\": a machine run that no connector has started\ngoes to the cloud queue. ``409`` when a connector picked it up in the\nmeantime (``compute.retarget_conflict``) or the user is at their cloud run\nlimit (``dispatch.run_limit``); the run keeps waiting in both cases.",
+        "operationId": "jobRuns_retarget",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetargetRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackingRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Move a waiting machine run to the cloud",
         "tags": [
           "Job runs"
         ]
@@ -6115,7 +8925,7 @@
         ]
       },
       "get": {
-        "description": "The video's bytes, for the owner only. The ``<video>`` element cannot\nsend a bearer token, so it presents the short-lived ticket instead; the\nownership check runs either way, so a ticket for a foreign job is a 404.\n\nStreams in chunks (200 for the whole file, 206 for a range) \u2014 the file is\nnever read into memory at once.",
+        "description": "The video's bytes, for the owner only. The ``<video>`` element cannot\nsend a bearer token, so it presents the short-lived ticket instead; the\nticket names its user, whose ownership of the job is checked on every read.\n\nOne request answers at most ``video_range_max_bytes`` (8 MiB by default): a missing or longer range\n(``bytes=N-``) is a 206 with the exact ``Content-Range``, and the player asks again as it goes. A 200 is sent\nonly when the file fits. ``ETag``, ``Last-Modified`` and ``If-Range`` are supported.",
         "operationId": "jobs_getVideo",
         "parameters": [
           {
@@ -6135,6 +8945,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 2048,
                   "type": "string"
                 },
                 {
@@ -6144,6 +8955,38 @@
               "description": "A playback ticket from POST /video-ticket",
               "title": "Ticket"
             }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Range"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Range"
+            }
           }
         ],
         "responses": {
@@ -6151,10 +8994,10 @@
             "content": {
               "video/mp4": {}
             },
-            "description": "Successful Response"
+            "description": "The whole file, when it is no larger than one answer's cap."
           },
           "206": {
-            "description": "A byte range of the video."
+            "description": "A byte range of the video, never more than the cap."
           },
           "404": {
             "description": "No video for this job, or the ticket is invalid."
@@ -6181,7 +9024,7 @@
     },
     "/api/v1/jobs/{job_id}/video-ticket": {
       "post": {
-        "description": "A ticket that lets the ``<video>`` element (which cannot send a bearer\ntoken) read this job's video for a few seconds.",
+        "description": "A ticket that lets the ``<video>`` element (which cannot send a bearer\ntoken) read this job's video, as you, until it expires.\n\n``{\"rendition\": \"playback\"}`` asks for the smaller playback copy; it is\nissued only while the copy is ready (409 ``video.playback_not_ready``\notherwise). No body, or ``source``, reads the uploaded video as today.",
         "operationId": "jobs_createVideoTicket",
         "parameters": [
           {
@@ -6194,6 +9037,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/VideoTicketRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -6542,6 +9402,67 @@
         "summary": "Renew the upload (its expiry and limits)",
         "tags": [
           "Video uploads"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/video/frames": {
+      "get": {
+        "description": "The time of every frame of the job's video, for the owner only: gzip JSON\n``{\"v\":1,\"timescale\",\"firstPts\",\"count\",\"runs\":[[frames,ticks]],\"keyframes\",\"rotation\"}``.",
+        "operationId": "jobs_getFrameTable",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cache key of the video, as in media.frameTableUrl",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cache key of the video, as in media.frameTableUrl",
+              "title": "V"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "The frame table, sent with Content-Encoding: gzip."
+          },
+          "404": {
+            "description": "No frame table for this video (code video.frame_table_missing)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The video's frame table",
+        "tags": [
+          "Jobs"
         ]
       }
     },
@@ -7172,6 +10093,49 @@
         ]
       }
     },
+    "/api/v1/training-runs/{run_id}/artifacts/predictions": {
+      "get": {
+        "description": "Short-lived read links to the run's sample prediction images, one per stored image.\n\nAn unfinished run, or one without a readable predictions document, gets an empty list. An image\nthat is no longer there, or larger than the size cap, is left out. The answer is never cached.",
+        "operationId": "trainingRuns_predictions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PredictionImages"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Links to the run's sample prediction images",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
     "/api/v1/training-runs/{run_id}/cancel": {
       "post": {
         "operationId": "trainingRuns_cancel",
@@ -7209,6 +10173,275 @@
           }
         },
         "summary": "Cancel a training run",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/exports": {
+      "get": {
+        "description": "The latest export of each format, and the formats the run's family offers (an empty list: it cannot be exported yet).\nThe file size and SHA-256 are the API's own, taken from the stored file. The answer is never cached.",
+        "operationId": "trainingRuns_exports",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelExports"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The exports of a completed run and the formats it can be exported to",
+        "tags": [
+          "Training runs"
+        ]
+      },
+      "post": {
+        "description": "Queues an export where the run was trained (the cloud, or one of your Windows machines). With an\n``Idempotency-Key`` a retry returns the export it started. 409: the family cannot be exported, the weights changed,\nan export is already running, or no machine can take it; 429: a run or daily limit; 503: try again.",
+        "operationId": "trainingRuns_startExport",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartModelExport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A completed export of these weights already exists; nothing was queued."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelExport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export a completed run's model to another format",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/exports/{export_id}/download": {
+      "get": {
+        "description": "A short-lived link to the export's file, saved as an attachment. Only a completed export whose stored file\nmatches the API's own checksum has one. A browser link cannot send the bearer token, so a page asks with\n``redirect=false`` and opens the returned link itself.",
+        "operationId": "trainingRuns_exportDownload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "export_id",
+            "required": true,
+            "schema": {
+              "title": "Export Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "false: answer with the link as JSON instead of redirecting",
+            "in": "query",
+            "name": "redirect",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "false: answer with the link as JSON instead of redirecting",
+              "title": "Redirect",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Redirect to a short-lived read-only link."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download a completed export",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/package": {
+      "get": {
+        "description": "The run's weights facts, checksum state, licence and file list. Built by the API from its own records;\nthe checksum is the API's hash of the weights now in storage.",
+        "operationId": "trainingRuns_package",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPackage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The model package of a completed run",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/package/files/{name}": {
+      "get": {
+        "description": "Only ``model.json`` and the run's licence files, as bytes the API built; any other name is a 404.",
+        "operationId": "trainingRuns_packageFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/plain": {}
+            },
+            "description": "The file as an attachment."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download model.json or a licence file of a run's package",
         "tags": [
           "Training runs"
         ]

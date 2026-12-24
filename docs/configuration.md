@@ -34,8 +34,14 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `DISPATCH_CANCEL_TIMEOUT_SECONDS` | int | `120` | ≥ 10 and ≤ 3600 | A cancel the worker has not acknowledged after this long is forced to CANCELLED. |
 | `DISPATCH_REQUEUE_AFTER_SECONDS` | int | `900` | ≥ 60 and ≤ 86400 | A QUEUED run unclaimed for this long gets its message sent again (lost enqueue recovery). |
 | `DISPATCH_MAX_ACTIVE_RUNS_PER_USER` | int | `3` | ≥ 0 and ≤ 1000 | Most tracking, re-anchor and training runs one user can have queued or running at once. 0 means no limit. |
+| `MODEL_EXPORT_DAILY_CLOUD_LIMIT` | int | `10` | ≥ 0 and ≤ 1000 | Most model exports one user can start per day on the cloud workers. 0 means no cloud exports. |
 | `PUBLISH_MAX_CONCURRENT_PER_USER` | int | `1` | ≥ 0 and ≤ 1000 | Most dataset-version builds one user can have running at once; further publishes wait in a queue. Other users are not delayed by this limit. 0 means no limit. |
+| `HEALTH_AUTO_START` | bool | `true` | — | Start the dataset-health check by itself when a version becomes ready. Off: the check runs only when a user asks for it. |
+| `HEALTH_MAX_ACTIVE_PER_USER` | int | `2` | ≥ 0 and ≤ 1000 | Most dataset-health checks one user can have queued or running at once. 0 means no limit. |
+| `HEALTH_MAX_FAILED_PER_VERSION` | int | `3` | ≥ 1 and ≤ 100 | Failed dataset-health attempts after which a version is not checked again until the cause is fixed. |
+| `HEALTH_MAX_SECONDS` | int | `1200` | ≥ 60 and ≤ 7200 | Wall-clock limit of one dataset-health check (decoding the video is most of it). |
 | `PUBLISH_COPY_WORKERS` | int | `16` | ≥ 1 and ≤ 64 | Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). The build waits on storage, not the CPU, so more is faster until the storage account throttles. |
+| `STAGING_TRANSFER_CONCURRENCY` | int | `16` | ≥ 1 and ≤ 64 | Blob transfers the staging area (stage_prefix, publish_directory) runs side by side. The transfers wait on storage, not the CPU, so more is faster until the storage account throttles. |
 | `DISPATCH_RECONCILE_INTERVAL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How often the reconciler repairs expired leases and lost messages. 0 disables it. |
 | `JOB_REQUESTS_CONTAINER` | str | `job-requests` | — | Blob container holding the full request document of each dispatched run. |
 | `DISPATCH_QUEUE_PREFIX` | str | `(empty)` | — | Prefix for storage queue names (separates environments sharing one account). |
@@ -59,7 +65,18 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `MEDIA_MAX_DIMENSION` | int | `8192` | ≥ 16 and ≤ 65536 | Largest accepted width or height in pixels. |
 | `MEDIA_MAX_FRAMES` | int | `2000000` | ≥ 1 and ≤ 1e+08 | Most frames accepted in one video. |
 | `MEDIA_PROBE_TIMEOUT_SECONDS` | int | `120` | ≥ 5 and ≤ 3600 | Time limit for each ffprobe / ffmpeg call. |
+| `VIDEO_RANGE_MAX_BYTES` | int | `8388608` | ≥ 1.04858e+06 and ≤ 6.71089e+07 | Most bytes the video route answers an open-ended range (bytes=N-) with; the browser asks again as it plays. |
+| `REVIEW_BATCH_MAX_FRAMES` | int | `64` | ≥ 1 and ≤ 64 | Most frames one review batch request returns. |
+| `PLAYBACK_COPY_ENABLED` | bool | `false` | — | Make smaller playback copies of heavy videos (costs compute and storage). Off: the player uses the source. |
+| `PLAYBACK_COPY_MAX_HEIGHT` | int | `1080` | ≥ 144 and ≤ 4320 | A video taller than this gets a playback copy, and the copy is at most this tall. |
+| `PLAYBACK_COPY_MAX_BITRATE` | int | `12000000` | ≥ 100000 and ≤ 1e+09 | A video with a higher bit rate (bits per second) than this gets a playback copy. |
+| `PLAYBACK_COPY_MAX_KEYFRAME_SECONDS` | float | `2.0` | ≥ 0.1 and ≤ 600 | A video with a longer gap between keyframes than this gets a playback copy. |
+| `PLAYBACK_COPY_CRF` | int | `23` | ≥ 15 and ≤ 40 | x264 quality of the playback copy (lower is better and bigger). |
+| `PLAYBACK_COPY_MAXRATE` | int | `14000000` | ≥ 500000 and ≤ 1e+08 | Highest bit rate (bits per second) of the playback copy. |
+| `PLAYBACK_COPY_DISK_BUDGET_BYTES` | int | `6442450944` | ≥ 1.04858e+08 and ≤ 1.07374e+11 | Largest playback copy the job's disk allows; long videos get a lower bit rate to fit it. |
+| `PLAYBACK_COPY_TIMEOUT_SECONDS` | int | `14400` | ≥ 60 and ≤ 86400 | Time limit for encoding one playback copy. |
 | `MAX_REQUEST_BODY_BYTES` | int | `10485760` | ≥ 0 and ≤ 1.07374e+09 | Largest accepted request body (all API requests are JSON; videos upload straight to blob). 0 disables. |
 | `RATE_LIMIT_READ_PER_MINUTE` | int | `1200` | ≥ 0 and ≤ 1e+06 | Per-user (else per-IP) read requests allowed per minute. 0 disables the limit. |
 | `RATE_LIMIT_WRITE_PER_MINUTE` | int | `600` | ≥ 0 and ≤ 1e+06 | Per-user (else per-IP) command requests (POST/PUT/PATCH/DELETE) allowed per minute. 0 disables the limit. |
+| `RATE_LIMIT_VIDEO_PER_MINUTE` | int | `6000` | ≥ 0 and ≤ 1e+06 | Per-user requests per minute to the video route made with a playback ticket (each seek takes several). 0 disables the limit. |
 | `ALLOWED_VIDEO_EXTENSIONS` | csv | `.mp4,.webm,.mov` | — | Comma-separated video file extensions accepted for upload. |

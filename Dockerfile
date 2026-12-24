@@ -39,12 +39,15 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # Tests are excluded by .dockerignore.
 # The shared core package (queue, blob, settings, domain, auth, logging), built in the "core" stage above.
 COPY --from=core /core/ /opt/
-COPY foundry_api/ /opt/foundry_api/
+COPY occiplab_api/ /opt/occiplab_api/
+# No local defaults in the image: the package's appsettings.json points at the emulators and is left out of the build. A
+# container takes its settings from its environment and the settings store only.
+COPY appsettings.image.json /opt/occiplab_api/appsettings.json
 
-LABEL org.opencontainers.image.title="cv-foundry-api"
+LABEL org.opencontainers.image.title="occiplab-api"
 
 USER app
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=4s --start-period=20s --retries=5 \
     CMD python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"
-CMD ["python", "-m", "foundry_api.main"]
+CMD ["python", "-m", "occiplab_api.main"]

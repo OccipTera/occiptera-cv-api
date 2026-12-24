@@ -1,0 +1,117 @@
+"""The API's view of the workload registry.
+
+The descriptors (where each workload may run, what it needs, what it may read
+and write) live in core: the API, the worker repositories and the bundle build
+must all read the same declaration. This module is the API's thin view over
+them, plus the release data the bundle publish job writes to ``bundles.yaml``
+beside it (which signed bundle version a runtime role uses).
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+import yaml
+
+from cvf_core.domain.workloads import WorkloadDescriptor, descriptor, offloadable
+from cvf_core.queue.messages import JobKind
+
+BUNDLES_PATH = Path(__file__).with_name("bundles.yaml")
+
+# A bundle entry: the signed manifest a connector downloads for one runtime role.
+Bundle = dict[str, object]
+
+
+@lru_cache(maxsize=1)
+def _release_data() -> tuple[dict[str, Bundle], dict[str, str]]:
+    """The release data: role -> the signed manifest of its bundle, and role -> pinned image.
+
+    Written by the bundle publish job, never by hand. An absent or empty file
+    means no bundle has been published yet (a development checkout).
+    """
+    if not BUNDLES_PATH.exists():
+        return {}, {}
+    data = yaml.safe_load(BUNDLES_PATH.read_text(encoding="utf-8")) or {}
+    if not isinstance(data, dict):
+        raise ValueError("bundles.yaml: expected a mapping")
+
+    bundles: dict[str, Bundle] = {}
+    raw_bundles = data.get("bundles")
+    if raw_bundles is not None:
+        if not isinstance(raw_bundles, dict):
+            raise ValueError("bundles.yaml: 'bundles' must be a mapping")
+        for role, entry in raw_bundles.items():
+            if not isinstance(entry, dict):
+                raise ValueError(f"bundles.yaml: {role} must be a mapping")
+            for name in ("version", "manifestSha256", "platforms"):
+                if name not in entry:
+                    raise ValueError(f"bundles.yaml: {role} is missing '{name}'")
+            version, digest = entry["version"], entry["manifestSha256"]
+            if not isinstance(version, str) or not version:
+                raise ValueError(f"bundles.yaml: {role} 'version' must be a non-empty string")
+            if not isinstance(digest, str) or not digest:
+                raise ValueError(f"bundles.yaml: {role} 'manifestSha256' must be a non-empty string")
+            platforms = entry["platforms"]
+            if not isinstance(platforms, list) or not all(isinstance(p, str) and p for p in platforms):
+                raise ValueError(f"bundles.yaml: {role} 'platforms' must be a list of non-empty strings")
+            bundles[str(role)] = dict(entry)
+
+    images: dict[str, str] = {}
+    raw_images = data.get("images")
+    if raw_images is not None:
+        if not isinstance(raw_images, dict):
+            raise ValueError("bundles.yaml: 'images' must be a mapping")
+        for role, ref in raw_images.items():
+            if not isinstance(ref, str) or not ref:
+                raise ValueError(f"bundles.yaml: image {role} must be a non-empty reference")
+            images[str(role)] = ref
+
+    return bundles, images
+
+
+def bundle_for(role: str) -> Bundle | None:
+    """The signed manifest a connector downloads for a runtime role, or None when none is published."""
+    return _release_data()[0].get(role)
+
+
+def image_for(role: str) -> str | None:
+    """The pinned Docker image reference for a runtime role, or None when the role runs natively only."""
+    return _release_data()[1].get(role)
+
+
+# Kinds that need a bundle newer than the first one: role and the first bundle version whose worker has the handler. A machine
+# is told the published bundle version of each role it may run, so a published bundle below this one never gets the kind.
+# The model export first ships in the training bundle that carries its handler: 0.7.0 (the published bundle is 0.6.5, so no machine is offered the kind until 0.7.0 is published). It must equal the tag of the release that includes the handler.
+MODEL_EXPORT_MIN_TRAINING_BUNDLE = "0.7.0"
+KIND_MIN_BUNDLE: dict[JobKind, tuple[str, str]] = {JobKind.MODEL_EXPORT: ("training", MODEL_EXPORT_MIN_TRAINING_BUNDLE)}
+
+
+def bundle_supports(kind: JobKind | str) -> bool:
+    """True when the published bundle of the kind's role is new enough to run it (no published bundle: False, fail closed)."""
+    from occiplab_api.compute.service import version_below
+
+    needed = KIND_MIN_BUNDLE.get(JobKind(kind))
+    if needed is None:
+        return True
+    bundle = bundle_for(needed[0])
+    return bundle is not None and not version_below(str(bundle["version"]), needed[1])
+
+
+def runtime_for(kind: JobKind | str) -> str:
+    """The runtime role that runs the kind (which bundle or image it goes in)."""
+    return descriptor(kind).runtime
+
+
+def min_vram_mb(kind: JobKind | str) -> int:
+    """The per-GPU VRAM a machine run of the kind needs (from the descriptor's resources)."""
+    d = descriptor(kind)
+    if d.resources is None:
+        raise ValueError(f"{d.kind.value}: the descriptor declares no resources")
+    return d.resources.min_vram_mb
+
+
+__all__ = [
+    "Bundle", "BUNDLES_PATH", "KIND_MIN_BUNDLE", "MODEL_EXPORT_MIN_TRAINING_BUNDLE", "bundle_for", "bundle_supports", "descriptor", "image_for",
+    "min_vram_mb", "offloadable", "runtime_for", "WorkloadDescriptor",
+]

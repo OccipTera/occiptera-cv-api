@@ -1,18 +1,20 @@
 # The image installs requirements_api.lock (every package at an exact version, with hashes). After changing this file,
-# regenerate it (pip install uv; run from backend/):
+# regenerate it (pip install uv; run from the repository root):
 #   uv pip compile requirements_api.txt --python-platform linux --python-version 3.12 --generate-hashes --no-header -o requirements_api.lock
-fastapi==0.141.1
-starlette==1.6.0
-pydantic==2.13.5
-python-multipart==0.0.32
-uvicorn[standard]==0.53.0
-numpy==2.5.2
+fastapi==0.168.3
+starlette==1.11.2
+pydantic==2.14.4
+python-multipart==0.0.34
+uvicorn[standard]==0.58.0
+numpy==2.5.5
 pillow==13.0.0
-PyYAML==6.0.3
+PyYAML==6.0.4
 azure-data-tables==12.7.0
-azure-storage-blob==12.25.0
-azure-storage-queue==12.12.0
-azure-identity==1.25.1
-redis==8.1.0
+azure-storage-blob==12.31.1
+azure-storage-queue==12.18.2
+azure-identity==1.27.1
+azure-appconfiguration==1.10.1
+azure-keyvault-secrets==4.12.0
+redis==8.2.1
 PyJWT[crypto]==2.15.1
-cryptography==50.0.2
+cryptography==51.0.1
