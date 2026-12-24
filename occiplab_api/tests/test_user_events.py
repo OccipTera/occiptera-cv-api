@@ -167,3 +167,70 @@ def test_history_read_drops_a_lower_percent_written_before_the_fix():
 def test_an_event_without_an_attempt_does_not_reset_the_mark():
     got = _published([_tick(90), _tick(88, attempt="", name="tracking.saved", etype="log"), _tick(89)])
     assert [e["data"].get("percent") for e in got if e["type"] == "progress"] == [90]
+
+
+# The data the training worker sends with each line about preparing a segmentation run.
+OUTLINES = {"maskCount": 1284, "maskMatchPercent": 97}
+MASK_PARTS = {"masksSpecked": 12, "masksMultiPart": 31}
+LEFT_OUT = {"framesLeftOut": 6, "leftOutBoxWithoutOutline": 6}
+
+
+def prepared(**data):
+    return for_user(event("training.prepared", scope="training", message="worker text /srv/x", **data))
+
+
+def test_the_segmentation_summary_is_written_from_its_numbers():
+    assert [prepared(**data)["message"] for data in (OUTLINES, MASK_PARTS, LEFT_OUT)] == [
+        "Outlines made from 1,284 masks; they match the masks at 97% on average.",
+        "12 masks had specks removed; 31 were in several pieces and were joined.",
+        "6 frames left out because a corrected box has no matching outline.",
+    ]
+    assert prepared(**OUTLINES)["data"] == OUTLINES and prepared(**LEFT_OUT)["data"] == LEFT_OUT
+    assert prepared(maskCount=3)["message"] == "Outlines made from 3 masks."
+    assert prepared(maskCount=0)["message"] == "Outlines made from 0 masks."
+
+
+def test_the_part_and_left_out_lines_in_their_other_forms():
+    for data, line in (
+        ({"masksSpecked": 1, "masksMultiPart": 0}, "1 mask had specks removed."),
+        ({"masksSpecked": 0, "masksMultiPart": 1}, "1 mask was in several pieces and was joined."),
+        ({"masksSpecked": 0, "masksMultiPart": 3100}, "3,100 masks were in several pieces and were joined."),
+        ({"masksSpecked": 1, "masksMultiPart": 1}, "1 mask had specks removed; 1 was in several pieces and was joined."),
+        ({"framesLeftOut": 1, "leftOutOtherReason": 1}, "1 frame left out because of another reason."),
+        (
+            {"framesLeftOut": 1214, "leftOutOtherReason": 9, "leftOutUnusableMask": 3, "leftOutMissingMask": 2,
+             "leftOutBoxWithoutOutline": 1200},
+            "1,214 frames left out: 1,200 because a corrected box has no matching outline, "
+            "2 because the number of masks and boxes differs, 3 because a mask could not be traced to an outline, "
+            "9 because of another reason.",
+        ),
+    ):
+        assert prepared(**data)["message"] == line
+
+
+def test_text_in_the_summary_keys_is_never_shown():
+    keys = [*OUTLINES, *MASK_PARTS, *LEFT_OUT, "leftOutMissingMask", "leftOutUnusableMask", "leftOutOtherReason"]
+    for value in ("/srv/x", True, None, float("nan"), float("inf"), 10**400, ["x"]):
+        shown = prepared(**{key: value for key in keys}, note="/srv/x")
+        assert shown["message"] == "Training data is ready." and shown["data"] == {}
+    assert prepared(maskCount=5, maskMatchPercent="/srv/x")["message"] == "Outlines made from 5 masks."
+    assert prepared(framesLeftOut=6, leftOutBoxWithoutOutline="/srv/x")["message"] == "Training data is ready."
+
+
+def test_the_summary_lines_are_the_same_when_stored_and_read_again():
+    streams = InMemoryStreams()
+    publisher = EventPublisher(streams)
+
+    async def run():
+        for data in (OUTLINES, MASK_PARTS, LEFT_OUT, {"frames": 412}):
+            await publisher.publish(1, event("training.prepared", scope="training", message="worker text", **data))
+        return await streams.range_before(job_events_key("cvf:", "J"), None, 10)
+
+    stored = [json.loads(fields["d"]) for _, fields in asyncio.run(run())]
+    assert [line["message"] for line in stored] == [
+        "Outlines made from 1,284 masks; they match the masks at 97% on average.",
+        "12 masks had specks removed; 31 were in several pieces and were joined.",
+        "6 frames left out because a corrected box has no matching outline.",
+        "Training data is ready: 412 labelled frames.",
+    ]
+    assert [for_user(line) for line in stored] == stored
