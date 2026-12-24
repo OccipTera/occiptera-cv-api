@@ -234,3 +234,11 @@ def test_the_summary_lines_are_the_same_when_stored_and_read_again():
         "Training data is ready: 412 labelled frames.",
     ]
     assert [for_user(line) for line in stored] == stored
+
+
+def test_the_rotated_box_summary_is_written_from_its_numbers():
+    data = {"maskCount": 6537, "boxFillPercent": 87, "uprightFillPercent": 85}
+    assert prepared(**data)["message"] == (
+        "Rotated boxes made from 6,537 masks; the objects fill 87% of their box on average (85% of an upright box)."
+    )
+    assert prepared(maskCount=5, boxFillPercent="/srv/x", uprightFillPercent=3)["message"] == "Rotated boxes made from 5 masks."

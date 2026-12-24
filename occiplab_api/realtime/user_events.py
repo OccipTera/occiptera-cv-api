@@ -183,6 +183,11 @@ def _outlines_line(data: dict[str, Any]) -> str | None:
     masks = _count(data.get("maskCount"))
     if masks is None:
         return None
+    fill, upright = _count(data.get("boxFillPercent")), _count(data.get("uprightFillPercent"))
+    if fill is not None and upright is not None:
+        return f"Rotated boxes made from {masks} masks; the objects fill {fill}% of their box on average ({upright}% of an upright box)."
+    if "boxFillPercent" in data or "uprightFillPercent" in data:
+        return f"Rotated boxes made from {masks} masks."
     match = _count(data.get("maskMatchPercent"))
     if match is None:
         return f"Outlines made from {masks} masks."
@@ -289,7 +294,7 @@ _CATALOGUE: dict[tuple[str, str], Renderer] = {
 _NUMBER_KEYS = frozenset({
     "percent", "currentFrame", "totalFrames", "framesPerSecond", "etaSeconds", "elapsedSeconds", "queuePosition",
     "epoch", "epochsTotal", "frames", "annotationCount", "quality_totalFrames", "quality_goodFrames", "quality_flaggedFrames",
-    "maskCount", "maskMatchPercent", "masksSpecked", "masksMultiPart", "framesLeftOut",
+    "maskCount", "maskMatchPercent", "boxFillPercent", "uprightFillPercent", "masksSpecked", "masksMultiPart", "framesLeftOut",
     *(key for key, _ in _LEFT_OUT_REASONS),
 })
 _TEXT_KEYS = frozenset({
