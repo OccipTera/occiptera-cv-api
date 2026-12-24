@@ -245,6 +245,9 @@ def test_another_users_job_is_a_404_for_every_version_route(env):
         ("delete", "/api/v1/jobs/job-other/versions/dsv_x"),
     ):
         assert getattr(client, method)(path).status_code == 404, path
+    # An OBB model (family ultralytics.obb) gets no more access to another user's job than any other.
+    res = client.post("/api/v1/jobs/job-other/training-runs", json={"modelId": "yolo26s-obb", "versionId": "dsv_x"})
+    assert res.status_code == 404, res.text
 
 
 def test_training_a_job_with_no_published_version_is_told_to_publish_first(env):

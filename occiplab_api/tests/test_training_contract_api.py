@@ -45,6 +45,9 @@ def test_the_training_models_listing_carries_the_family(versions_env):
         assert item["family"] == load_catalog().training_model(item["id"]).family
     seg_ids = {item["id"] for item in items if item["family"] == "ultralytics.segment"}
     assert seg_ids == {"yolo26n-seg", "yolo26s-seg", "yolo26m-seg"}
+    obb = [item for item in items if item["family"] == "ultralytics.obb"]
+    assert {item["id"] for item in obb} == {"yolo26n-obb", "yolo26s-obb", "yolo26m-obb"}
+    assert all(item["tier"] == "free" and item["licence"]["code"] == "AGPL-3.0-only" for item in obb)
 
 
 # ---------------------------------------------------------------------------------------------

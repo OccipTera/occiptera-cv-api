@@ -530,6 +530,23 @@ def test_a_segmentation_run_asks_for_masks_and_records_the_segment_task(env, tmp
     assert settings["task"] == "segment"
 
 
+def test_an_obb_run_asks_for_masks_and_records_the_obb_task(env, tmp_path):
+    """A run on an oriented-box model sends ``task: obb``, the obb family and the ``dataset_masks``
+    grant (its polygons are read from masks/), and records the task on the run's settings."""
+    import asyncio
+
+    client, container, runs = _seed(env, tmp_path)
+    run_id = _start_run_and_wait_for_request(client, runs, model_id="yolo26s-obb")
+    payload = asyncio.run(runs.read_request(_wait_queued(runs, run_id)))
+
+    assert payload["modelId"] == "yolo26s-obb"
+    assert payload["task"] == "obb"
+    assert payload["family"] == "ultralytics.obb"
+    assert payload["dataset_masks"] == "masks/"
+    settings = container.services["training"]._runs[run_id]["settings"]
+    assert settings["task"] == "obb"
+
+
 def test_the_segment_run_logs_the_segment_task(env, tmp_path):
     _, _, training_service, _, _ = env
     client, _, runs = _seed(env, tmp_path)
