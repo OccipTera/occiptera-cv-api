@@ -444,6 +444,14 @@ def test_worklists_the_visible_offloadable_kinds_with_their_needs(env):
     assert "GPU" in tracking["needs"] and "6" in tracking["needs"]
 
 
+def test_the_export_is_worded_as_a_model_export_that_needs_no_gpu(env):
+    client, _, _ = env
+    export = next(w for w in client.get("/api/v1/compute/workloads").json() if w["kind"] == "model.export")
+    assert export["name"] == "Model export"
+    assert export["needs"] == "a Windows machine with the connector"
+    assert "GPU" not in export["needs"]  # #574: it used to say "an NVIDIA GPU with 0 GB"
+
+
 # -- a target on the start routes ------------------------------------------------
 #
 # These are blocked by a gap in files this task does not own: the start routes

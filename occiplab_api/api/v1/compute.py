@@ -383,6 +383,10 @@ async def targets(
                       targets=[TargetOut(type="cloud", available=True), *machine_targets])
 
 
+# Kinds whose name and needs the generic rule below words badly: the export needs no GPU, only a Windows machine with the connector (#574).
+_WORDED_WORKLOADS = {JobKind.MODEL_EXPORT: ("Model export", "a Windows machine with the connector")}
+
+
 @router.get("/workloads", response_model=list[WorkloadOut], operation_id="compute_workloads",
             summary="The workloads a machine may run")
 async def workloads_list(user: User = Depends(get_current_user)) -> list[WorkloadOut]:
@@ -392,6 +396,10 @@ async def workloads_list(user: User = Depends(get_current_user)) -> list[Workloa
     """
     out = []
     for kind in workloads.visible_offloadable():
+        if kind in _WORDED_WORKLOADS:
+            name, needs = _WORDED_WORKLOADS[kind]
+            out.append(WorkloadOut(kind=kind.value, name=name, needs=needs))
+            continue
         descriptor = workloads.descriptor(kind)
         name = " ".join(part.capitalize() for part in kind.value.split(".")[:-1]) or kind.value
         needs = f"an NVIDIA GPU with {min_vram_mb(kind) // 1000} GB"
