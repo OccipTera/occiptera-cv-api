@@ -174,7 +174,63 @@ def _quality_done(scope: str, event: str, data: dict[str, Any]) -> str:
     return "Quality check finished."
 
 
+def _total(value: Any) -> int:
+    number = _number(value)
+    return 0 if number is None else int(number)
+
+
+def _outlines_line(data: dict[str, Any]) -> str | None:
+    masks = _count(data.get("maskCount"))
+    if masks is None:
+        return None
+    match = _count(data.get("maskMatchPercent"))
+    if match is None:
+        return f"Outlines made from {masks} masks."
+    return f"Outlines made from {masks} masks; they match the masks at {match}% on average."
+
+
+def _mask_parts_line(data: dict[str, Any]) -> str | None:
+    specked, multi = _total(data.get("masksSpecked")), _total(data.get("masksMultiPart"))
+    halves = []
+    if specked > 0:
+        halves.append("1 mask had specks removed" if specked == 1 else f"{specked:,} masks had specks removed")
+    if multi > 0:
+        # After the first half has named the masks, the second one does not repeat the word.
+        subject = f"{multi:,}" if halves else "1 mask" if multi == 1 else f"{multi:,} masks"
+        halves.append(f"{subject} was in several pieces and was joined" if multi == 1
+                      else f"{subject} were in several pieces and were joined")
+    return "; ".join(halves) + "." if halves else None
+
+
+# The key that counts the frames left out for a reason -> the words for it, in the order they are listed.
+_LEFT_OUT_REASONS = (
+    ("leftOutBoxWithoutOutline", "a corrected box has no matching outline"),
+    ("leftOutMissingMask", "the number of masks and boxes differs"),
+    ("leftOutUnusableMask", "a mask could not be traced to an outline"),
+    ("leftOutOtherReason", "of another reason"),
+)
+
+
+def _left_out_line(data: dict[str, Any]) -> str | None:
+    total = _total(data.get("framesLeftOut"))
+    reasons = [(words, _total(data.get(key))) for key, words in _LEFT_OUT_REASONS]
+    reasons = [(words, count) for words, count in reasons if count > 0]
+    if total <= 0 or not reasons:
+        return None
+    frames = "1 frame" if total == 1 else f"{total:,} frames"
+    if len(reasons) == 1:
+        return f"{frames} left out because {reasons[0][0]}."
+    return f"{frames} left out: " + ", ".join(f"{count:,} because {words}" for words, count in reasons) + "."
+
+
+# The sentences about how the training data was prepared; each is written when its numbers are there.
+_PREPARATION_LINES = (_outlines_line, _mask_parts_line, _left_out_line)
+
+
 def _prepared(scope: str, event: str, data: dict[str, Any]) -> str:
+    lines = [line for line in (render(data) for render in _PREPARATION_LINES) if line]
+    if lines:
+        return " ".join(lines)
     frames = _count(data.get("frames"))
     return f"Training data is ready: {frames} labelled frames." if frames else "Training data is ready."
 
@@ -233,6 +289,8 @@ _CATALOGUE: dict[tuple[str, str], Renderer] = {
 _NUMBER_KEYS = frozenset({
     "percent", "currentFrame", "totalFrames", "framesPerSecond", "etaSeconds", "elapsedSeconds", "queuePosition",
     "epoch", "epochsTotal", "frames", "annotationCount", "quality_totalFrames", "quality_goodFrames", "quality_flaggedFrames",
+    "maskCount", "maskMatchPercent", "masksSpecked", "masksMultiPart", "framesLeftOut",
+    *(key for key, _ in _LEFT_OUT_REASONS),
 })
 _TEXT_KEYS = frozenset({
     "status", "stage", "errorCategory", "trainingStatus", "placementMachineId", "runId", "uploadId", "uploadStatus",
