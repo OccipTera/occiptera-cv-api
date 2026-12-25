@@ -42,6 +42,8 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `HEALTH_MAX_SECONDS` | int | `1200` | ≥ 60 and ≤ 7200 | Wall-clock limit of one dataset-health check (decoding the video is most of it). |
 | `PUBLISH_COPY_WORKERS` | int | `16` | ≥ 1 and ≤ 64 | Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). The build waits on storage, not the CPU, so more is faster until the storage account throttles. |
 | `STAGING_TRANSFER_CONCURRENCY` | int | `16` | ≥ 1 and ≤ 64 | Blob transfers the staging area (stage_prefix, publish_directory) runs side by side. The transfers wait on storage, not the CPU, so more is faster until the storage account throttles. |
+| `STAGING_DATASET_MAX_BYTES` | int | `2147483648` | ≥ 0 and ≤ 1.09951e+12 | Most bytes the API stages for one dataset; a larger dataset is refused before anything is downloaded. It limits what the API stages locally, not what the workers read. 0 means no limit. |
+| `STAGING_DATASET_MAX_FILES` | int | `20000` | ≥ 0 and ≤ 1e+07 | Most files the API stages for one dataset; a larger dataset is refused before anything is downloaded. It limits what the API stages locally, not what the workers read. 0 means no limit. |
 | `DISPATCH_RECONCILE_INTERVAL_SECONDS` | int | `60` | ≥ 0 and ≤ 3600 | How often the reconciler repairs expired leases and lost messages. 0 disables it. |
 | `JOB_REQUESTS_CONTAINER` | str | `job-requests` | — | Blob container holding the full request document of each dispatched run. |
 | `DISPATCH_QUEUE_PREFIX` | str | `(empty)` | — | Prefix for storage queue names (separates environments sharing one account). |

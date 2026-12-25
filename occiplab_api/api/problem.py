@@ -84,6 +84,7 @@ CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
     (403, "worker.artifact_scope", "worker.artifact_scope", "The run asked for a blob outside what it may read or write."),
     (401, "run token", "worker.run_token_invalid", "The run token is invalid, expired or the run has ended."),
     (403, "run token scope", "worker.run_token_scope", "The run token does not cover this run."),
+    (413, "too large for the api", "dataset.too_large", "The dataset is larger than the API may open (staging byte or file cap)."),
     (503, "dispatch", "dispatch.unavailable", "Work queues are not configured."),
     (503, "storage", "storage.unavailable", "Storage is temporarily unavailable."),
 )
