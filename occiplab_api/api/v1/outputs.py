@@ -48,6 +48,7 @@ class StartExport(StrictRequest):
 class OutputResult(CamelModel):
     model_run_id: str | None = None
     download_path: str | None = None
+    evaluation_id: str | None = None
 
 
 class DatasetOutput(CamelModel):
@@ -82,6 +83,7 @@ class LibraryModel(CamelModel):
     finished_at: str | None = None
     final_metrics: dict[str, Any] | None = None
     size_bytes: int | None = None
+    tools: list[str] = Field(default_factory=list, description="Tools this model can be used with: evaluate (trained on a machine, in a family that can be scored)")
 
 
 def _runs(request: Request):
@@ -131,6 +133,10 @@ async def _outputs(request: Request, job_id: str, version_id: str | None) -> lis
             "error": (run.error or None) if run else "The export record has no run.",
             "result": {"downloadPath": f"/api/v1/jobs/{job_id}/exports/{record['exportId']}/download" if done else None},
         })
+    if container.blob_client is not None:
+        from occiplab_api.services.evaluation_service import service_for
+
+        found.extend(await service_for(container).outputs_for(job_id, version_id))
     found.sort(key=lambda o: o.get("createdAt") or "", reverse=True)
     return found
 
@@ -281,7 +287,11 @@ async def library_models(request: Request, user: User = Depends(get_current_user
         qualifying.append((run, found, (metrics or {}).get("finalMetrics")))
     limit = asyncio.Semaphore(_SIZE_READS_AT_ONCE)
     sizes = await asyncio.gather(*(_model_size(request, run["runId"], limit) for run, _, _ in qualifying))
-    return [_model_row(run, found, final_metrics, size) for (run, found, final_metrics), size in zip(qualifying, sizes)]
+    evaluable = await asyncio.gather(*(_can_evaluate(request, run, limit) for run, _, _ in qualifying))
+    return [
+        _model_row(run, found, final_metrics, size, ["evaluate"] if can else [])
+        for ((run, found, final_metrics), size, can) in zip(qualifying, sizes, evaluable)
+    ]
 
 
 _SIZE_READS_AT_ONCE = 8
@@ -302,13 +312,27 @@ async def _model_size(request: Request, run_id: str, limit: asyncio.Semaphore) -
         return None
 
 
-def _model_row(run: dict[str, Any], found: dict[str, Any], final_metrics: Any, size_bytes: int | None = None) -> dict[str, Any]:
+async def _can_evaluate(request: Request, run: dict[str, Any], limit: asyncio.Semaphore) -> bool:
+    """Whether the run is offered the evaluate tool; a run that cannot be checked is simply not offered it."""
+    from occiplab_api.services.evaluation_service import service_for
+
+    try:
+        async with limit:
+            return await service_for(request.app.state.container).can_evaluate(run)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not tell whether run %s can be evaluated: %s", run["runId"], type(exc).__name__)
+        return False
+
+
+def _model_row(
+    run: dict[str, Any], found: dict[str, Any], final_metrics: Any, size_bytes: int | None = None, tools: list[str] | None = None,
+) -> dict[str, Any]:
     dataset, version = found["dataset"], found["version"]
     return {
         "runId": run["runId"], "jobId": str(run["jobId"]), "datasetId": dataset["datasetId"], "datasetName": dataset["name"],
         "versionId": version["versionId"], "versionName": version["name"], "versionNumber": version["number"],
         "modelId": run.get("modelId"), "startedAt": run.get("startedAt"), "finishedAt": run.get("finishedAt"),
-        "finalMetrics": final_metrics, "sizeBytes": size_bytes,
+        "finalMetrics": final_metrics, "sizeBytes": size_bytes, "tools": tools or [],
     }
 
 

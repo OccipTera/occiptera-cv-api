@@ -152,7 +152,7 @@ def test_a_hostile_model_json_counts_as_no_package(env, case):
     assert body["source"] == "synthesised" and body["weights"]["recordedSha256"] is None
     assert body["weights"]["checksum"] == "computed" and body["weights"]["sha256"] == SHA
     link = client.get(f"/api/v1/training-runs/{RUN}/artifacts/model", params={"redirect": "false"}).json()["url"]
-    assert link.endswith(f"/{RUN}/models/best.pt")
+    assert link.split("?")[0].endswith(f"/{RUN}/models/best.pt")  # the fake link may carry the header query
 
 
 def test_a_model_json_that_grows_is_never_read_past_its_limit(env, monkeypatch):

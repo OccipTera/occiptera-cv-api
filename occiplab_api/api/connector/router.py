@@ -140,6 +140,23 @@ async def _run_infos(request: Request, connector: ConnectorRecord, body: Heartbe
     return infos
 
 
+async def _evaluation_owner_ok(request: Request, runs: RunService, job_id: str, attempt_id: str) -> bool | None:
+    """At claim: the run's user still owns the model run its request names (the artifact scope cannot see that).
+
+    True: owner. False: not the owner (stop the run). None: could not be checked (leave the run queued for the next poll).
+    """
+    from occiplab_api.services.evaluation_service import service_for
+
+    try:
+        run = await runs.get(job_id, attempt_id)
+    except RunNotFound:
+        return False
+    except Exception:  # noqa: BLE001 - could not read the run row
+        logger.warning("Evaluation %s: run row not read at claim", attempt_id, exc_info=True)
+        return None
+    return await service_for(request.app.state.container).claim_allowed(run)
+
+
 def build_router() -> APIRouter:
     router = APIRouter(prefix="/connector/v1", include_in_schema=False, tags=["Connector"])
 
@@ -374,6 +391,17 @@ def build_router() -> APIRouter:
                     bundle_key = await store.key_for(descriptor.runtime) or ""
                 except BundleUnavailable:
                     continue
+            owner_ok = await _evaluation_owner_ok(request, runs, job_id, attempt_id) if kind is JobKind.MODEL_EVALUATE else True
+            if owner_ok is None:
+                continue  # could not check: the row stays queued and is looked at again at the next poll
+            if not owner_ok:
+                # The run's user no longer owns the model it names: stop the run and take it out of the line.
+                try:
+                    await runs.request_cancel(job_id, attempt_id, force=True)
+                except Exception:  # noqa: BLE001 - the row is dropped below either way
+                    logger.warning("Could not stop evaluation %s after a failed ownership check", attempt_id, exc_info=True)
+                await service.delete_line_row(connector.pool_id, str(row["RowKey"]))
+                continue
             try:
                 run = await runs.claim_for_connector(
                     job_id, attempt_id,

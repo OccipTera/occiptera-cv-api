@@ -372,9 +372,9 @@ class ComputeService:
 
     @staticmethod
     def _machine_may_run(connector: ConnectorRecord, kind: str) -> bool:
-        if kind != JobKind.MODEL_EXPORT.value:
+        if kind not in (JobKind.MODEL_EXPORT.value, JobKind.MODEL_EVALUATE.value):
             return True
-        return connector.os.strip().lower().startswith("win") and workloads_view.bundle_supports(JobKind.MODEL_EXPORT)
+        return connector.os.strip().lower().startswith("win") and workloads_view.bundle_supports(JobKind(kind))
 
     def update_required(self, connector: ConnectorRecord, minimum: str) -> bool:
         """True when the connector is below the minimum the server still hands work to."""

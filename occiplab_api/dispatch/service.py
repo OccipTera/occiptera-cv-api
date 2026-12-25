@@ -14,6 +14,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
+from cvf_core.domain import workloads
 from cvf_core.domain.state_machine import (
     ACTIVE,
     TERMINAL,
@@ -53,7 +54,9 @@ class RunNotFound(LookupError):
 
 # Runs that use GPU time and count against a user's limit (the media check
 # that follows an upload does not).
-USER_LIMITED_KINDS = (JobKind.TRACKING_RUN, JobKind.REANCHOR_RUN, JobKind.TRAINING_RUN, JobKind.MODEL_EXPORT)
+USER_LIMITED_KINDS = (
+    JobKind.TRACKING_RUN, JobKind.REANCHOR_RUN, JobKind.TRAINING_RUN, JobKind.MODEL_EXPORT, JobKind.MODEL_EVALUATE,
+)
 USER_LIMITED_VALUES = frozenset(k.value for k in USER_LIMITED_KINDS)
 
 
@@ -192,6 +195,10 @@ class RunService:
         """
         placement = placement or Placement()
         on_machine = placement.is_machine
+        if (MACHINE if on_machine else CLOUD) not in workloads.descriptor(kind).targets:
+            # The workload's declaration says where it may run; a placement it does not name (the cloud for a kind that is
+            # machine-only) never gets a row, whatever the caller meant.
+            raise PlacementNotAllowed(f"{kind.value} cannot run {'on a machine' if on_machine else 'in the cloud'}.")
         if on_machine:
             if self._line is None or not self._line.allows_machine(kind):
                 raise PlacementNotAllowed(f"{kind.value} cannot run on a machine.")
@@ -269,8 +276,9 @@ class RunService:
         The change is ETag-guarded: if a connector claimed the run meanwhile this raises RunConflict.
         """
         before = await self.get(job_id, attempt_id)
-        if before.kind is JobKind.MODEL_EXPORT:
-            # Weights a machine wrote are never loaded by cloud code, so a machine export stays on its machine.
+        if before.kind in (JobKind.MODEL_EXPORT, JobKind.MODEL_EVALUATE):
+            # Weights a machine wrote are never loaded by cloud code, so these stay on the machine (an evaluation has no cloud
+            # placement at all yet).
             raise RunConflict("This kind of run cannot move to the cloud.")
         if not before.on_machine:
             raise RunConflict("The run is already set to run in the cloud.")

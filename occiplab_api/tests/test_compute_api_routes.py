@@ -439,7 +439,7 @@ def test_worklists_the_visible_offloadable_kinds_with_their_needs(env):
     res = client.get("/api/v1/compute/workloads")
     assert res.status_code == 200
     kinds = {w["kind"] for w in res.json()}
-    assert kinds == {"tracking.run", "reanchor.run", "training.run", "model.export"}  # the canary is not visible
+    assert kinds == {"tracking.run", "reanchor.run", "training.run", "model.export", "model.evaluate"}  # the canary is not visible
     tracking = next(w for w in res.json() if w["kind"] == "tracking.run")
     assert "GPU" in tracking["needs"] and "6" in tracking["needs"]
 
@@ -951,3 +951,10 @@ def test_retarget_clears_the_requested_device_id(env):
     row = fakes["run_repo"].get("1004", run_id)
     assert row["requestedDeviceId"] == ""
     assert row["requestedMachineId"] == ""
+
+
+def test_the_evaluation_is_worded_as_a_model_evaluation_that_needs_windows_and_a_gpu(env):
+    client, _, _ = env
+    evaluation = next(w for w in client.get("/api/v1/compute/workloads").json() if w["kind"] == "model.evaluate")
+    assert evaluation["name"] == "Model evaluation"
+    assert "Windows machine" in evaluation["needs"] and "NVIDIA GPU" in evaluation["needs"]

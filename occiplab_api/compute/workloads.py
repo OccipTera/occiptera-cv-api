@@ -84,7 +84,15 @@ def image_for(role: str) -> str | None:
 # is told the published bundle version of each role it may run, so a published bundle below this one never gets the kind.
 # The model export first works in training bundle 0.7.1. 0.7.0 carries the handler, but its sandboxed runner cannot import its libraries on a connector (#571), so a machine on 0.7.0 must not be offered the kind. It must equal the tag of the first release whose export runs on a machine.
 MODEL_EXPORT_MIN_TRAINING_BUNDLE = "0.7.1"
-KIND_MIN_BUNDLE: dict[JobKind, tuple[str, str]] = {JobKind.MODEL_EXPORT: ("training", MODEL_EXPORT_MIN_TRAINING_BUNDLE)}
+# The model evaluation first works in the training bundle that carries its handler and predict runner (#562): 0.11.0. Bundle
+# 0.10.0 and every earlier one has no handler, so a connector on them must not be offered the kind. This must stay above the
+# latest published training bundle until the release that carries the handler is published (fail closed); it must equal the tag
+# of that release.
+MODEL_EVALUATE_MIN_TRAINING_BUNDLE = "0.11.0"
+KIND_MIN_BUNDLE: dict[JobKind, tuple[str, str]] = {
+    JobKind.MODEL_EXPORT: ("training", MODEL_EXPORT_MIN_TRAINING_BUNDLE),
+    JobKind.MODEL_EVALUATE: ("training", MODEL_EVALUATE_MIN_TRAINING_BUNDLE),
+}
 
 
 def bundle_supports(kind: JobKind | str) -> bool:
@@ -112,6 +120,6 @@ def min_vram_mb(kind: JobKind | str) -> int:
 
 
 __all__ = [
-    "Bundle", "BUNDLES_PATH", "KIND_MIN_BUNDLE", "MODEL_EXPORT_MIN_TRAINING_BUNDLE", "bundle_for", "bundle_supports", "descriptor", "image_for",
+    "Bundle", "BUNDLES_PATH", "KIND_MIN_BUNDLE", "MODEL_EVALUATE_MIN_TRAINING_BUNDLE", "MODEL_EXPORT_MIN_TRAINING_BUNDLE", "bundle_for", "bundle_supports", "descriptor", "image_for",
     "min_vram_mb", "offloadable", "runtime_for", "WorkloadDescriptor",
 ]

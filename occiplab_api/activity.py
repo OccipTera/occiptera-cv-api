@@ -15,7 +15,7 @@ from typing import Any
 
 from cvf_core.domain.state_machine import TERMINAL, RunState
 from cvf_core.queue.messages import JobKind
-from occiplab_api import model_exports
+from occiplab_api import model_evaluations, model_exports
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.progress import overall_percent
 
@@ -26,6 +26,7 @@ KIND_NAMES: dict[JobKind, str] = {
     JobKind.QUALITY_RUN: "quality",
     JobKind.DATASET_EXPORT: "export",
     JobKind.MODEL_EXPORT: "model-export",
+    JobKind.MODEL_EVALUATE: "evaluation",
 }
 
 
@@ -40,8 +41,12 @@ def run_view(run: RunRecord, queue_position: int | None = None) -> dict[str, Any
     if run.kind is JobKind.MODEL_EXPORT:
         # A worker's text and result are untrusted: only the closed reasons are shown.
         state, error = model_exports.run_outcome(run)
+    elif run.kind is JobKind.MODEL_EVALUATE:
+        state, error = model_evaluations.run_outcome(run)
     stage = run.stage or None
     if run.kind is JobKind.MODEL_EXPORT and stage not in model_exports.STAGES:
+        stage = None
+    if run.kind is JobKind.MODEL_EVALUATE and stage not in model_evaluations.STAGES:
         stage = None
     return {
         "jobId": run.job_id,
@@ -90,7 +95,9 @@ async def publish_run_end(events, user_id: int | str | None, job_id: str, run: R
     kind = KIND_NAMES.get(run.kind)
     if kind is None:
         return
-    status = model_exports.run_outcome(run)[0] if run.kind is JobKind.MODEL_EXPORT else run.state.value
+    status = run.state.value
+    if run.kind is JobKind.MODEL_EXPORT:
+        status = model_exports.run_outcome(run)[0]
     suffix = _END_SUFFIX.get(status)
     if suffix is None:
         return  # not terminal: the ended event is published exactly once, at the end

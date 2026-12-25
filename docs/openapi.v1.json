@@ -1280,6 +1280,483 @@
         "title": "Duplicates",
         "type": "object"
       },
+      "Evaluation": {
+        "description": "One evaluation. Everything here is mapped by the API or parsed by core from the stored document, never a worker's text.",
+        "properties": {
+          "classes": {
+            "description": "The document's class order: every model class, then the version-only classes",
+            "items": {
+              "type": "string"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "datasetId": {
+            "title": "Datasetid",
+            "type": "string"
+          },
+          "document": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The validated result (type evaluation, version 1), only when COMPLETED and readable",
+            "title": "Document"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One of a fixed set of reasons, for a failed or stopped evaluation",
+            "title": "Error"
+          },
+          "evaluationId": {
+            "title": "Evaluationid",
+            "type": "string"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "model": {
+            "$ref": "#/components/schemas/EvaluationModel"
+          },
+          "percent": {
+            "title": "Percent",
+            "type": "number"
+          },
+          "placement": {
+            "description": "machine: where it runs, the machine the model was trained on",
+            "title": "Placement",
+            "type": "string"
+          },
+          "split": {
+            "enum": [
+              "val",
+              "train",
+              "all"
+            ],
+            "title": "Split",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "preparing, downloading, staging, cutting, predicting, scoring or uploading",
+            "title": "Stage"
+          },
+          "state": {
+            "description": "QUEUED, RUNNING, COMPLETED, FAILED or CANCELLED",
+            "title": "State",
+            "type": "string"
+          },
+          "versionId": {
+            "title": "Versionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evaluationId",
+          "datasetId",
+          "versionId",
+          "split",
+          "state",
+          "percent",
+          "createdAt",
+          "placement",
+          "model",
+          "classes"
+        ],
+        "title": "Evaluation",
+        "type": "object"
+      },
+      "EvaluationCandidate": {
+        "properties": {
+          "baseModel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basemodel"
+          },
+          "classes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvaluationClassOverlap"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disabledMessage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabledmessage"
+          },
+          "disabledReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "version-not-ready, no-frames, family, not-yet, no-machine, no-class-in-common or classes-unreadable",
+            "title": "Disabledreason"
+          },
+          "evaluable": {
+            "title": "Evaluable",
+            "type": "boolean"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
+          "finalMetrics": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finalmetrics"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "placement": {
+            "description": "machine, cloud or unknown: where the model was trained (only machine can be evaluated yet)",
+            "title": "Placement",
+            "type": "string"
+          },
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "sameVersion": {
+            "description": "The model was trained on this very version",
+            "title": "Sameversion",
+            "type": "boolean"
+          },
+          "sameVideo": {
+            "description": "The model was trained on another version of the same video",
+            "title": "Samevideo",
+            "type": "boolean"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          },
+          "trainedOn": {
+            "$ref": "#/components/schemas/EvaluationTrainedOn"
+          }
+        },
+        "required": [
+          "runId",
+          "trainedOn",
+          "placement",
+          "sameVersion",
+          "sameVideo",
+          "evaluable"
+        ],
+        "title": "EvaluationCandidate",
+        "type": "object"
+      },
+      "EvaluationCandidates": {
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationCandidate"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "splits": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationSplitOption"
+            },
+            "title": "Splits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "splits",
+          "models"
+        ],
+        "title": "EvaluationCandidates",
+        "type": "object"
+      },
+      "EvaluationClassOverlap": {
+        "properties": {
+          "model": {
+            "description": "Classes the model knows",
+            "title": "Model",
+            "type": "integer"
+          },
+          "modelOnly": {
+            "description": "Model classes this version does not have",
+            "items": {
+              "type": "string"
+            },
+            "title": "Modelonly",
+            "type": "array"
+          },
+          "shared": {
+            "description": "Classes the model and this version name the same",
+            "title": "Shared",
+            "type": "integer"
+          },
+          "versionOnly": {
+            "description": "Version classes the model does not have",
+            "items": {
+              "type": "string"
+            },
+            "title": "Versiononly",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model",
+          "shared",
+          "modelOnly",
+          "versionOnly"
+        ],
+        "title": "EvaluationClassOverlap",
+        "type": "object"
+      },
+      "EvaluationFrame": {
+        "properties": {
+          "frame": {
+            "description": "The frame number in the source video",
+            "title": "Frame",
+            "type": "integer"
+          },
+          "index": {
+            "description": "1 to 24: the document's worst-frame index",
+            "title": "Index",
+            "type": "integer"
+          },
+          "url": {
+            "description": "Short-lived read link to the clean JPEG",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "frame",
+          "url"
+        ],
+        "title": "EvaluationFrame",
+        "type": "object"
+      },
+      "EvaluationFrames": {
+        "properties": {
+          "frames": {
+            "items": {
+              "$ref": "#/components/schemas/EvaluationFrame"
+            },
+            "title": "Frames",
+            "type": "array"
+          }
+        },
+        "required": [
+          "frames"
+        ],
+        "title": "EvaluationFrames",
+        "type": "object"
+      },
+      "EvaluationList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Evaluation"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "EvaluationList",
+        "type": "object"
+      },
+      "EvaluationModel": {
+        "properties": {
+          "baseModel": {
+            "title": "Basemodel",
+            "type": "string"
+          },
+          "deleted": {
+            "description": "The model's training run was deleted; the evaluation stays",
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "task": {
+            "title": "Task",
+            "type": "string"
+          },
+          "trainedOnDataset": {
+            "title": "Trainedondataset",
+            "type": "string"
+          },
+          "trainedOnVersion": {
+            "title": "Trainedonversion",
+            "type": "string"
+          },
+          "weightsSha256": {
+            "title": "Weightssha256",
+            "type": "string"
+          }
+        },
+        "required": [
+          "runId",
+          "baseModel",
+          "family",
+          "task",
+          "trainedOnDataset",
+          "trainedOnVersion",
+          "weightsSha256",
+          "deleted"
+        ],
+        "title": "EvaluationModel",
+        "type": "object"
+      },
+      "EvaluationSplitOption": {
+        "properties": {
+          "frames": {
+            "description": "Frames of this version in the split (0: nothing to evaluate)",
+            "title": "Frames",
+            "type": "integer"
+          },
+          "help": {
+            "title": "Help",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "help",
+          "frames"
+        ],
+        "title": "EvaluationSplitOption",
+        "type": "object"
+      },
+      "EvaluationTrainedOn": {
+        "properties": {
+          "datasetId": {
+            "title": "Datasetid",
+            "type": "string"
+          },
+          "datasetName": {
+            "title": "Datasetname",
+            "type": "string"
+          },
+          "versionId": {
+            "title": "Versionid",
+            "type": "string"
+          },
+          "versionName": {
+            "title": "Versionname",
+            "type": "string"
+          },
+          "versionNumber": {
+            "title": "Versionnumber",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "datasetId",
+          "datasetName",
+          "versionId",
+          "versionName",
+          "versionNumber"
+        ],
+        "title": "EvaluationTrainedOn",
+        "type": "object"
+      },
       "ExportFile": {
         "properties": {
           "name": {
@@ -2285,6 +2762,14 @@
             ],
             "title": "Startedat"
           },
+          "tools": {
+            "description": "Tools this model can be used with: evaluate (trained on a machine, in a family that can be scored)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
           "versionId": {
             "title": "Versionid",
             "type": "string"
@@ -3035,6 +3520,17 @@
             ],
             "title": "Datasetid"
           },
+          "evaluationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluationid"
+          },
           "jobId": {
             "anyOf": [
               {
@@ -3154,6 +3650,17 @@
               }
             ],
             "title": "Downloadpath"
+          },
+          "evaluationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluationid"
           },
           "modelRunId": {
             "anyOf": [
@@ -4005,6 +4512,32 @@
           }
         },
         "title": "SplitIn",
+        "type": "object"
+      },
+      "StartEvaluation": {
+        "additionalProperties": false,
+        "description": "The two things the caller chooses. Where it runs, the weights, the classes and every key come from the server.",
+        "properties": {
+          "modelRunId": {
+            "pattern": "^train-[0-9a-f]{32}$",
+            "title": "Modelrunid",
+            "type": "string"
+          },
+          "split": {
+            "enum": [
+              "val",
+              "train",
+              "all"
+            ],
+            "title": "Split",
+            "type": "string"
+          }
+        },
+        "required": [
+          "modelRunId",
+          "split"
+        ],
+        "title": "StartEvaluation",
         "type": "object"
       },
       "StartExport": {
@@ -6128,6 +6661,457 @@
           }
         },
         "summary": "Get one version of a dataset",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations": {
+      "get": {
+        "description": "Without their documents: open one to read its scores.",
+        "operationId": "datasets_evaluations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The evaluations of a version, newest first",
+        "tags": [
+          "Datasets"
+        ]
+      },
+      "post": {
+        "description": "Starts an evaluation of one of your models on a version's frames (validation by default in the page). The model runs on the\nmachine it was trained on: a model trained in the cloud, or whose origin is unknown, is a 409 for now. With an\n``Idempotency-Key`` a retry returns the evaluation it started.",
+        "operationId": "datasets_startEvaluation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartEvaluation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A completed evaluation of these weights, this version and split already exists; nothing was queued."
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Evaluation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The model cannot be evaluated yet, the weights changed, no class is in common, or an evaluation is already running."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many evaluations started in a minute."
+          },
+          "503": {
+            "description": "The weights could not be checked; try again."
+          }
+        },
+        "summary": "Evaluate a model on a version",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/candidates": {
+      "get": {
+        "description": "Your trained models, each with where it was trained, how its classes meet this version's and why it cannot be\nevaluated (when it cannot). Nothing is hashed here; the splits carry the version's frame counts.",
+        "operationId": "datasets_evaluationCandidates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationCandidates"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The models you can evaluate on a version, with their class overlap",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/{evaluation_id}": {
+      "get": {
+        "description": "While it is active this costs one small read. A completed evaluation's stored document is read with a bound and parsed\nagainst what the API recorded; one that does not match reads as FAILED with a fixed text.",
+        "operationId": "datasets_evaluation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Evaluation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One evaluation and, once it is completed, its result",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/{evaluation_id}/cancel": {
+      "post": {
+        "operationId": "datasets_cancelEvaluation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Evaluation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop an evaluation",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/{evaluation_id}/frames": {
+      "get": {
+        "description": "Short-lived JPEG links, only for the frames the stored document lists and only for pictures that passed a size and type\ncheck. The links are inline JPEGs; the answer is never cached.",
+        "operationId": "datasets_evaluationFrames",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this worst-frame index",
+            "in": "query",
+            "name": "index",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 24,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this worst-frame index",
+              "title": "Index"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvaluationFrames"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Links to the worst frames of a completed evaluation",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/{evaluation_id}/review-opened": {
+      "post": {
+        "description": "Writes one audit line (once per evaluation and person in a few minutes) and nothing else; a flood of them is a 429.",
+        "operationId": "datasets_evaluationReviewOpened",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "evaluation_id",
+            "required": true,
+            "schema": {
+              "title": "Evaluation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many notes in a minute."
+          }
+        },
+        "summary": "Note that a worst frame was opened in Review",
         "tags": [
           "Datasets"
         ]
