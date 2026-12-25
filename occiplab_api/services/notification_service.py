@@ -30,7 +30,7 @@ MAX_KEPT = 100
 MAX_AGE = timedelta(days=30)
 # The same dedupe key within this many newest notifications is the same event.
 DEDUPE_WINDOW = 50
-SOURCE_KEYS = ("jobId", "datasetId", "versionId", "runId")
+SOURCE_KEYS = ("jobId", "datasetId", "versionId", "runId", "evaluationId")
 
 
 def _now() -> datetime:
@@ -157,6 +157,11 @@ class NotificationService:
 
         if run.kind is JobKind.MODEL_EXPORT:
             await self._on_export_ended(run)
+            return
+        if run.kind is JobKind.MODEL_EVALUATE:
+            from occiplab_api.services.evaluation_service import service_for
+
+            await service_for(self._c).on_run_ended(run)
             return
         words = {
             JobKind.TRACKING_RUN: ("tracking", "Tracking"),

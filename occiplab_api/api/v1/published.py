@@ -21,15 +21,19 @@ from occiplab_api.api.v1 import outputs as outputs_api
 from occiplab_api.api.v1.training import StartTrainingRun, TrainingRunSummary, dispatch_training
 from occiplab_api.api.v1.versions import DatasetVersion
 from occiplab_api.auth.access import require_dataset_access, require_run_access
+from occiplab_api.auth.ownership import ensure_run_owner
 from occiplab_api.dependencies import (
     get_current_user,
+    get_evaluation_service,
     get_job_service,
     get_training_service,
     get_version_service,
 )
 from occiplab_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from occiplab_api.readiness import with_readiness
+from occiplab_api.services.evaluation_service import EvaluationNotFound
 from occiplab_api.services.health_service import HealthRefused
+from occiplab_api.services.model_package import PackageStorageError
 from occiplab_api.services.version_service import VersionInUse
 
 router = APIRouter(tags=["Datasets"])
@@ -320,6 +324,263 @@ async def download_export(
             if output["outputId"] == export_id and output["tool"] == "export" and output["versionId"] in versions:
                 return await outputs_api.export_download(request, job_id, export_id, redirect)
     raise HTTPException(status_code=404, detail="Export not found.")
+
+
+# -- evaluating a model on a version ----------------------------------------------------------------------------
+
+
+class StartEvaluation(StrictRequest):
+    """The two things the caller chooses. Where it runs, the weights, the classes and every key come from the server."""
+
+    model_run_id: Annotated[str, StringConstraints(pattern=r"^train-[0-9a-f]{32}$")]
+    split: Literal["val", "train", "all"]
+
+
+class EvaluationSplitOption(CamelModel):
+    id: str
+    label: str
+    help: str
+    frames: int = Field(description="Frames of this version in the split (0: nothing to evaluate)")
+
+
+class EvaluationClassOverlap(CamelModel):
+    model: int = Field(description="Classes the model knows")
+    shared: int = Field(description="Classes the model and this version name the same")
+    model_only: list[str] = Field(description="Model classes this version does not have")
+    version_only: list[str] = Field(description="Version classes the model does not have")
+
+
+class EvaluationTrainedOn(CamelModel):
+    dataset_id: str
+    dataset_name: str
+    version_id: str
+    version_name: str
+    version_number: int
+
+
+class EvaluationCandidate(CamelModel):
+    run_id: str
+    base_model: str | None = None
+    family: str | None = None
+    task: str | None = None
+    trained_on: EvaluationTrainedOn
+    finished_at: str | None = None
+    final_metrics: dict[str, Any] | None = None
+    placement: str = Field(description="machine, cloud or unknown: where the model was trained (only machine can be evaluated yet)")
+    classes: EvaluationClassOverlap | None = None
+    same_version: bool = Field(description="The model was trained on this very version")
+    same_video: bool = Field(description="The model was trained on another version of the same video")
+    evaluable: bool
+    disabled_reason: str | None = Field(
+        default=None, description="family, not-yet, no-machine, no-class-in-common or classes-unreadable",
+    )
+    disabled_message: str | None = None
+
+
+class EvaluationCandidates(CamelModel):
+    splits: list[EvaluationSplitOption]
+    models: list[EvaluationCandidate]
+
+
+class EvaluationModel(CamelModel):
+    run_id: str
+    base_model: str
+    family: str
+    task: str
+    trained_on_dataset: str
+    trained_on_version: str
+    weights_sha256: str
+    deleted: bool = Field(description="The model's training run was deleted; the evaluation stays")
+
+
+class Evaluation(CamelModel):
+    """One evaluation. Everything here is mapped by the API or parsed by core from the stored document, never a worker's text."""
+
+    evaluation_id: str
+    dataset_id: str
+    version_id: str
+    split: Literal["val", "train", "all"]
+    state: str = Field(description="QUEUED, RUNNING, COMPLETED, FAILED or CANCELLED")
+    percent: float
+    stage: str | None = Field(default=None, description="preparing, downloading, staging, cutting, predicting, scoring or uploading")
+    created_at: str
+    finished_at: str | None = None
+    placement: str = Field(description="machine: where it runs, the machine the model was trained on")
+    error: str | None = Field(default=None, description="One of a fixed set of reasons, for a failed or stopped evaluation")
+    model: EvaluationModel
+    classes: list[str] = Field(description="The document's class order: every model class, then the version-only classes")
+    document: dict[str, Any] | None = Field(
+        default=None, description="The validated result (type evaluation, version 1), only when COMPLETED and readable",
+    )
+
+
+class EvaluationList(CamelModel):
+    items: list[Evaluation]
+
+
+class EvaluationFrame(CamelModel):
+    index: int = Field(description="1 to 24: the document's worst-frame index")
+    frame: int = Field(description="The frame number in the source video")
+    url: str = Field(description="Short-lived read link to the clean JPEG")
+
+
+class EvaluationFrames(CamelModel):
+    frames: list[EvaluationFrame]
+
+
+def _evaluation_not_found() -> HTTPException:
+    return HTTPException(status_code=404, detail="Evaluation not found.")
+
+
+@one.get("/versions/{version_id}/evaluations/candidates", response_model=EvaluationCandidates,
+         operation_id="datasets_evaluationCandidates", summary="The models you can evaluate on a version, with their class overlap")
+async def evaluation_candidates(
+    dataset_id: str, version_id: str, request: Request, response: Response,
+    dataset: dict = Depends(require_dataset_access), user: User = Depends(get_current_user),
+):
+    """Your trained models, each with where it was trained, how its classes meet this version's and why it cannot be
+    evaluated (when it cannot). Nothing is hashed here; the splits carry the version's frame counts."""
+    version = await _version(request, dataset, version_id)
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await get_evaluation_service(request).candidates(dataset, version, user)
+    except PackageStorageError as exc:
+        raise HTTPException(status_code=503, detail="Training runs are unavailable") from exc
+
+
+@one.post("/versions/{version_id}/evaluations", status_code=202, response_model=Evaluation,
+          operation_id="datasets_startEvaluation", summary="Evaluate a model on a version",
+          responses={200: {"description": "A completed evaluation of these weights, this version and split already exists; nothing was queued."},
+                     409: {"description": "The model cannot be evaluated yet, the weights changed, no class is in common, or an evaluation is already running."},
+                     429: {"description": "Too many evaluations started in a minute."},
+                     503: {"description": "The weights could not be checked; try again."}})
+async def start_evaluation(
+    dataset_id: str, version_id: str, body: StartEvaluation, request: Request, response: Response,
+    dataset: dict = Depends(require_dataset_access), user: User = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Starts an evaluation of one of your models on a version's frames (validation by default in the page). The model runs on the
+    machine it was trained on: a model trained in the cloud, or whose origin is unknown, is a 409 for now. With an
+    ``Idempotency-Key`` a retry returns the evaluation it started."""
+    version = await _version(request, dataset, version_id)
+    try:
+        await ensure_run_owner(user, body.model_run_id, request)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        raise HTTPException(status_code=404, detail="Model not found.") from None
+    service = get_evaluation_service(request)
+    key = validate_key(idempotency_key)
+    blob = request.app.state.container.blob_client
+    store = IdempotencyStore(blob, get_tunables().job_requests_container) if (key and blob) else None
+    fp = fingerprint({"datasetId": dataset_id, "versionId": version_id, **body.model_dump()})
+    outcome: dict[str, bool] = {}
+
+    async def start() -> str:
+        view, created = await service.start(dataset, version, user, body.model_run_id, body.split)
+        outcome["created"] = created
+        return str(view["evaluationId"])
+
+    try:
+        if store is None:
+            evaluation_id = await start()
+        else:
+            assert key is not None
+            async with store.lock(user.user_id, key):
+                evaluation_id = await store.lookup(user.user_id, key, fp) or await start()
+                await store.remember(user.user_id, key, fp, evaluation_id)
+        view = await service.get(dataset, version, evaluation_id)
+    except PackageStorageError as exc:
+        raise HTTPException(status_code=503, detail="Training runs are unavailable") from exc
+    except EvaluationNotFound as exc:
+        raise _evaluation_not_found() from exc
+    response.status_code = 202 if outcome.get("created", view["state"] != "COMPLETED") else 200
+    response.headers["Location"] = f"/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/{evaluation_id}"
+    response.headers["Cache-Control"] = "no-store"
+    return view
+
+
+@one.get("/versions/{version_id}/evaluations", response_model=EvaluationList, operation_id="datasets_evaluations",
+         summary="The evaluations of a version, newest first")
+async def list_evaluations(
+    dataset_id: str, version_id: str, request: Request, response: Response, dataset: dict = Depends(require_dataset_access),
+):
+    """Without their documents: open one to read its scores."""
+    version = await _version(request, dataset, version_id)
+    response.headers["Cache-Control"] = "no-store"
+    return {"items": await get_evaluation_service(request).list_for_version(dataset, version)}
+
+
+@one.get("/versions/{version_id}/evaluations/{evaluation_id}", response_model=Evaluation,
+         operation_id="datasets_evaluation", summary="One evaluation and, once it is completed, its result")
+async def get_evaluation(
+    dataset_id: str, version_id: str, evaluation_id: str, request: Request, response: Response,
+    dataset: dict = Depends(require_dataset_access), user: User = Depends(get_current_user),
+):
+    """While it is active this costs one small read. A completed evaluation's stored document is read with a bound and parsed
+    against what the API recorded; one that does not match reads as FAILED with a fixed text."""
+    version = await _version(request, dataset, version_id)
+    service = get_evaluation_service(request)
+    try:
+        view = await service.get(dataset, version, evaluation_id)
+    except EvaluationNotFound as exc:
+        raise _evaluation_not_found() from exc
+    response.headers["Cache-Control"] = "no-store"
+    if view["state"] == "COMPLETED":
+        from occiplab_api.audit import audit
+
+        audit("model_evaluation.opened", user=user.user_id, run=view["model"]["runId"], evaluation=evaluation_id,
+              version=version_id, split=view["split"], placement="machine", outcome="opened")
+    return view
+
+
+@one.post("/versions/{version_id}/evaluations/{evaluation_id}/cancel", status_code=202, response_model=Evaluation,
+          operation_id="datasets_cancelEvaluation", summary="Stop an evaluation")
+async def cancel_evaluation(
+    dataset_id: str, version_id: str, evaluation_id: str, request: Request, response: Response,
+    dataset: dict = Depends(require_dataset_access), user: User = Depends(get_current_user),
+):
+    version = await _version(request, dataset, version_id)
+    try:
+        view = await get_evaluation_service(request).cancel(dataset, version, evaluation_id, user.user_id)
+    except EvaluationNotFound as exc:
+        raise _evaluation_not_found() from exc
+    response.headers["Cache-Control"] = "no-store"
+    return view
+
+
+@one.get("/versions/{version_id}/evaluations/{evaluation_id}/frames", response_model=EvaluationFrames,
+         operation_id="datasets_evaluationFrames", summary="Links to the worst frames of a completed evaluation")
+async def evaluation_frames(
+    dataset_id: str, version_id: str, evaluation_id: str, request: Request, response: Response,
+    index: int | None = Query(default=None, ge=1, le=24, description="Only this worst-frame index"),
+    dataset: dict = Depends(require_dataset_access),
+):
+    """Short-lived JPEG links, only for the frames the stored document lists and only for pictures that passed a size and type
+    check. The links are inline JPEGs; the answer is never cached."""
+    version = await _version(request, dataset, version_id)
+    try:
+        frames = await get_evaluation_service(request).frame_links(dataset, version, evaluation_id, index)
+    except EvaluationNotFound as exc:
+        raise _evaluation_not_found() from exc
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return {"frames": frames}
+
+
+@one.post("/versions/{version_id}/evaluations/{evaluation_id}/review-opened", status_code=204,
+          operation_id="datasets_evaluationReviewOpened", summary="Note that a worst frame was opened in Review")
+async def evaluation_review_opened(
+    dataset_id: str, version_id: str, evaluation_id: str, request: Request,
+    dataset: dict = Depends(require_dataset_access), user: User = Depends(get_current_user),
+):
+    """Writes one audit line and nothing else."""
+    version = await _version(request, dataset, version_id)
+    try:
+        await get_evaluation_service(request).opened(dataset, version, evaluation_id, user.user_id)
+    except EvaluationNotFound as exc:
+        raise _evaluation_not_found() from exc
+    return Response(status_code=204)
 
 
 @router.get("/api/v1/models/{run_id}", response_model=Model, dependencies=[Depends(require_run_access)],

@@ -24,6 +24,7 @@ class NotificationSource(CamelModel):
     dataset_id: str | None = None
     version_id: str | None = None
     run_id: str | None = None
+    evaluation_id: str | None = None
 
 
 class Notification(CamelModel):

@@ -32,6 +32,8 @@ def test_every_event_name_is_documented():
         "auth.signup", "auth.signin", "auth.suspended", "access.denied", "job.deleted", "upload.rejected",
         "compute.machine_paired", "compute.machine_removed", "compute.run_assigned", "compute.connector_rejected",
         "model_export.started", "model_export.completed", "model_export.failed", "model_export.downloaded",
+        "model_evaluation.started", "model_evaluation.completed", "model_evaluation.failed", "model_evaluation.cancelled",
+        "model_evaluation.opened", "model_evaluation.review_opened",
     } == AUDIT_EVENTS
 
 

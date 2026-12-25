@@ -516,6 +516,7 @@ class VersionService:
         health = self._c.services.get("health")
         if health is not None:
             await health.cancel_active(job_id, version_id)
+        await self._remove_evaluations(job_id, version_id=version_id)
         await self._discard_files(job_id, version_id)
         await asyncio.to_thread(self._repo.delete, job_id, version_id)
         if not await self.list(job_id) and await self._jobs.get_job(job_id) is None:
@@ -525,6 +526,23 @@ class VersionService:
             except Exception:  # noqa: BLE001
                 logger.warning("Could not remove the kept video of job %s", job_id, exc_info=True)
         return True
+
+    async def _remove_evaluations(self, job_id: str, version_id: str | None = None, keep: set[str] | None = None) -> None:
+        """Evaluations of a version (or of every version but ``keep``) are deleted with it; they never block its deletion.
+
+        They are stopped first and their records and files removed. A failure is logged and never stops the delete: a run that
+        ends later finds no record and removes its own files.
+        """
+        try:
+            from occiplab_api.services.evaluation_service import service_for
+
+            service = service_for(self._c)
+            if version_id is not None:
+                await service.remove_for_version(job_id, version_id)
+            else:
+                await service.remove_for_job(job_id, keep)
+        except Exception:  # noqa: BLE001
+            logger.warning("Could not remove the evaluations of job %s", job_id, exc_info=True)
 
     @staticmethod
     def source_key(job_id: str, video_file: str) -> str:
@@ -557,6 +575,7 @@ class VersionService:
 
     async def delete_unkept(self, job_id: str, kept: set[str]) -> None:
         """Remove the job's versions that are not kept (failed, still publishing, or made before datasets), with their files."""
+        await self._remove_evaluations(job_id, keep=kept)
         for version in await self.list(job_id):
             if version["versionId"] not in kept:
                 await self._discard_files(job_id, version["versionId"])
@@ -564,6 +583,7 @@ class VersionService:
 
     async def delete_by_job(self, job_id: str) -> None:
         """Remove every version of a job with its files (job deletion)."""
+        await self._remove_evaluations(job_id)
         try:
             await asyncio.to_thread(self._blob.delete_prefix, self._version_container, f"{job_id}/")
         except Exception:  # noqa: BLE001

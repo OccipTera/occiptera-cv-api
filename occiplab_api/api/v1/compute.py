@@ -384,7 +384,10 @@ async def targets(
 
 
 # Kinds whose name and needs the generic rule below words badly: the export needs no GPU, only a Windows machine with the connector (#574).
-_WORDED_WORKLOADS = {JobKind.MODEL_EXPORT: ("Model export", "a Windows machine with the connector")}
+_WORDED_WORKLOADS = {
+    JobKind.MODEL_EXPORT: ("Model export", "a Windows machine with the connector"),
+    JobKind.MODEL_EVALUATE: ("Model evaluation", "a Windows machine with the connector and an NVIDIA GPU with 2 GB (compute 7.5 or newer)"),
+}
 
 
 @router.get("/workloads", response_model=list[WorkloadOut], operation_id="compute_workloads",
