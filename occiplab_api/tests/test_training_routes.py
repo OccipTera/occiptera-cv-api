@@ -734,7 +734,8 @@ def test_download_training_model_serves_weights(env, tmp_path):
 
     res = client.get(f"/training/{run_id}/model", follow_redirects=False)
     assert res.status_code == 302
-    assert res.headers["location"] == (
+    # The fake link carries the attachment headers as a query; the blob it points at is the model.
+    assert res.headers["location"].split("?")[0] == (
         f"fake://blob/{container.settings.blob.training_container}/{model_key}"
     )
 
