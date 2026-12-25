@@ -933,6 +933,29 @@ def test_only_windows_machines_with_a_new_enough_bundle_are_offered_the_kind(mon
     workloads._release_data.cache_clear()
 
 
+def test_a_connector_on_the_published_training_bundle_is_not_offered_the_kind_until_that_bundle_carries_the_handler(monkeypatch):
+    """Against the real bundles.yaml: bundle 0.10.0 has no evaluation handler, so the minimum stays above whatever is published."""
+    from occiplab_api.compute import workloads
+    from occiplab_api.compute.models import ConnectorRecord
+    from occiplab_api.compute.service import ComputeService, version_below
+
+    from pathlib import Path
+
+    monkeypatch.setattr(workloads, "BUNDLES_PATH", Path(workloads.__file__).with_name("bundles.yaml"))  # the suite hides it by default
+    workloads._release_data.cache_clear()
+    published = str(workloads.bundle_for("training")["version"])
+    assert workloads.MODEL_EVALUATE_MIN_TRAINING_BUNDLE == "0.11.0"
+    assert version_below(published, workloads.MODEL_EVALUATE_MIN_TRAINING_BUNDLE) or published == "0.11.0"
+    record = ConnectorRecord(connector_id="c1", pool_id="p1", user_id=1, os="windows")
+    record.allowed_kinds = ["training.run", "model.evaluate"]
+    kinds = ComputeService.__new__(ComputeService).allowed_kinds_for(record)
+    assert ("model.evaluate" in kinds) == (not version_below(published, "0.11.0"))
+    if published == "0.10.0":
+        assert "model.evaluate" not in kinds
+        assert not workloads.bundle_supports(JobKind.MODEL_EVALUATE)
+    workloads._release_data.cache_clear()
+
+
 def test_the_connector_claim_check_stops_a_run_whose_user_lost_the_model(ev_env):
     client, c, version, line, _ = ev_env
     from occiplab_api.api.connector.router import _evaluation_owner_ok
