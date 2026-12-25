@@ -343,5 +343,15 @@ def test_v1_an_unusable_mask_gives_a_normal_answer_with_no_box_for_it(unusable_m
 def test_v1_saving_an_override_on_a_frame_with_an_unusable_mask_is_not_a_server_error(unusable_masks, review_client):
     client, _ = review_client
     saved = client.put(f"{V1}/overrides", json={"frames": {"000001": {"1": [10, 20, 60, 80]}}})
-    assert saved.status_code < 500
+    assert saved.status_code in (200, 400, 422)  # saved or cleanly refused, never a server error
     assert client.get(f"{V1}/frames/1").status_code == 200
+
+
+def test_a_decompression_bomb_preview_gives_no_size_instead_of_an_error(tmp_path, monkeypatch):
+    from occiplab_api.services.dataset_service import DatasetService
+
+    previews = tmp_path / "previews"
+    previews.mkdir()
+    Image.new("RGB", (20, 10)).save(previews / "000000.jpg")
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 10)  # 200 px is over twice the limit, so Pillow raises
+    assert DatasetService.preview_size(object.__new__(DatasetService), tmp_path) is None
