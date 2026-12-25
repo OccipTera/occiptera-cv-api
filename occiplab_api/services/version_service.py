@@ -507,16 +507,20 @@ class VersionService:
 
     async def delete(self, job_id: str, version_id: str) -> bool:
         """Remove a version and its files. Raises :class:`VersionInUse` while something uses it; False when it does not exist."""
+        return await self.delete_reporting(job_id, version_id) is not None
+
+    async def delete_reporting(self, job_id: str, version_id: str) -> list[str] | None:
+        """:meth:`delete`, answering the artifacts that could not be removed (``[]`` when all went), or None when the version does not exist."""
         row = await asyncio.to_thread(self._repo.get, job_id, version_id)
         if row is None:
-            return False
+            return None
         users = await self.users_of(job_id, version_id)
         if users:
             raise VersionInUse(users)
         health = self._c.services.get("health")
         if health is not None:
             await health.cancel_active(job_id, version_id)
-        await self._remove_evaluations(job_id, version_id=version_id)
+        orphaned = await self._remove_evaluations(job_id, version_id=version_id)
         await self._discard_files(job_id, version_id)
         await asyncio.to_thread(self._repo.delete, job_id, version_id)
         if not await self.list(job_id) and await self._jobs.get_job(job_id) is None:
@@ -525,24 +529,31 @@ class VersionService:
                 await asyncio.to_thread(self._blob.delete_prefix, self._version_container, f"{job_id}/source/")
             except Exception:  # noqa: BLE001
                 logger.warning("Could not remove the kept video of job %s", job_id, exc_info=True)
-        return True
+        if orphaned:
+            # The routes answer 204 with no body, so the artifacts a delete could not remove are named where an operator reads them.
+            logger.warning("Deleted version %s of job %s; could not remove: %s", version_id, job_id, ", ".join(orphaned))
+        return orphaned
 
-    async def _remove_evaluations(self, job_id: str, version_id: str | None = None, keep: set[str] | None = None) -> None:
+    async def _remove_evaluations(self, job_id: str, version_id: str | None = None, keep: set[str] | None = None) -> list[str]:
         """Evaluations of a version (or of every version but ``keep``) are deleted with it; they never block its deletion.
 
         They are stopped first and their records and files removed. A failure is logged and never stops the delete: a run that
-        ends later finds no record and removes its own files.
+        ends later finds no record and removes its own files. Returns the artifacts that could not be removed, for the caller to
+        surface the way a job delete does.
+
+        No route deletes a dataset or an account yet. When one exists it must call this (``remove_for_job`` for every job the
+        dataset or account names, versions not kept) before it drops its rows; this is the hook it uses.
         """
         try:
             from occiplab_api.services.evaluation_service import service_for
 
             service = service_for(self._c)
             if version_id is not None:
-                await service.remove_for_version(job_id, version_id)
-            else:
-                await service.remove_for_job(job_id, keep)
+                return await service.remove_for_version(job_id, version_id)
+            return await service.remove_for_job(job_id, keep)
         except Exception:  # noqa: BLE001
             logger.warning("Could not remove the evaluations of job %s", job_id, exc_info=True)
+            return [f"{self._c.settings.blob.training_container}/evaluations/{job_id}/"]
 
     @staticmethod
     def source_key(job_id: str, video_file: str) -> str:
@@ -573,22 +584,26 @@ class VersionService:
                     await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
         return {v["versionId"] for v in kept}
 
-    async def delete_unkept(self, job_id: str, kept: set[str]) -> None:
-        """Remove the job's versions that are not kept (failed, still publishing, or made before datasets), with their files."""
-        await self._remove_evaluations(job_id, keep=kept)
+    async def delete_unkept(self, job_id: str, kept: set[str]) -> list[str]:
+        """Remove the job's versions that are not kept (failed, still publishing, or made before datasets), with their files.
+
+        Returns the evaluation artifacts that could not be removed."""
+        orphaned = await self._remove_evaluations(job_id, keep=kept)
         for version in await self.list(job_id):
             if version["versionId"] not in kept:
                 await self._discard_files(job_id, version["versionId"])
                 await asyncio.to_thread(self._repo.delete, job_id, version["versionId"])
+        return orphaned
 
-    async def delete_by_job(self, job_id: str) -> None:
-        """Remove every version of a job with its files (job deletion)."""
-        await self._remove_evaluations(job_id)
+    async def delete_by_job(self, job_id: str) -> list[str]:
+        """Remove every version of a job with its files (job deletion). Returns the evaluation artifacts that could not be removed."""
+        orphaned = await self._remove_evaluations(job_id)
         try:
             await asyncio.to_thread(self._blob.delete_prefix, self._version_container, f"{job_id}/")
         except Exception:  # noqa: BLE001
             logger.warning("Could not remove the versions of job %s", job_id, exc_info=True)
         await asyncio.to_thread(self._repo.delete_by_job, job_id)
+        return orphaned
 
 
 __all__ = ["VersionService", "PublishBlocked", "BadPublishTarget", "VersionInUse", "PublishFacts"]

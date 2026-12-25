@@ -890,6 +890,28 @@ def test_the_link_headers_are_asked_for_on_the_blob_client(ev_env, monkeypatch):
     assert calls and all(d == f'inline; filename="frame-{i + 1}.jpg"' and t == "image/jpeg" for i, (_, d, t) in enumerate(calls))
 
 
+def test_a_version_delete_surfaces_the_evaluation_files_it_could_not_remove(ev_env, monkeypatch, caplog):
+    import logging
+
+    client, c, version, _, _ = ev_env
+    from occiplab_api.services import evaluation_service as svc
+
+    monkeypatch.setattr(svc, "CANCEL_WAIT_SECONDS", 0.0)
+    other = _wait_ready(client, _publish(client).json()["versionId"])  # the model was trained on the first version only
+    evaluation_id = _start(client, other)
+
+    def failing(blob, container, job_id, eid):
+        raise OSError("storage down")
+
+    monkeypatch.setattr(store, "delete_prefix", failing)
+    with caplog.at_level(logging.WARNING):
+        orphaned = asyncio.run(c.services["versions"].delete_reporting(JOB, other["versionId"]))
+    expected = f"{c.settings.blob.training_container}/{keys.evaluation_prefix(JOB, evaluation_id)}"
+    assert orphaned == [expected]
+    assert expected in " ".join(r.getMessage() for r in caplog.records)
+    assert asyncio.run(c.services["versions"].delete_reporting(JOB, other["versionId"])) is None  # gone now
+
+
 # -- the end of a run, notifications, audit ----------------------------------------------------------------------------
 
 

@@ -999,9 +999,9 @@ class TrackingService:
         # Cascade: the published versions, training runs + model artifacts, and archived log segments.
         if versions is not None:
             if kept:
-                await versions.delete_unkept(job_id, kept)
+                orphaned.extend(await versions.delete_unkept(job_id, kept) or [])
             else:
-                await versions.delete_by_job(job_id)
+                orphaned.extend(await versions.delete_by_job(job_id) or [])
         if not kept and self._c.services.get("datasets") is not None:
             await self._c.services["datasets"].forget_job(job_id)
         if training is not None:
