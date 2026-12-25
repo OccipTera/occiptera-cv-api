@@ -690,6 +690,34 @@ class EvaluationService:
         ]
         return [await self._view(r, with_document=False) for r in records]
 
+    async def outputs_for(self, job_id: str, version_id: str | None) -> list[dict[str, Any]]:
+        """The job's evaluations (of one version, or all) as outputs-list entries, newest first, without their documents."""
+        found: list[dict[str, Any]] = []
+        for record in await self._records(job_id):
+            if version_id and record["versionId"] != version_id:
+                continue
+            view = await self._view(record, with_document=False)
+            found.append({
+                "outputId": record["evaluationId"], "tool": "evaluate", "kind": "evaluation", "jobId": job_id,
+                "versionId": record["versionId"],
+                "settings": {"modelRunId": record["modelRunId"], "split": record["split"], "baseModel": record["model"]["baseModel"]},
+                "state": view["state"], "percent": view["percent"], "createdAt": record["createdAt"],
+                "endedAt": view["finishedAt"], "error": view["error"],
+                "result": {"evaluationId": record["evaluationId"] if view["state"] == "COMPLETED" else None},
+            })
+        return found
+
+    async def can_evaluate(self, run: dict[str, Any]) -> bool:
+        """True when this training run (a listing row) is offered the evaluate tool: it was trained on a machine, with a family
+        that has an evaluation. The candidates route says the rest (machines, classes, frames) per version."""
+        run_id = run["runId"]
+        trained = await self._training_dispatch(run.get("jobId"), run_id, strict=False)
+        if self._origin(trained) != "machine":
+            return False
+        facts = await self._package.facts(run_id)
+        family = self._contract_family(facts) if facts else None
+        return family is not None and family.evaluation is not None
+
     async def cancel(self, dataset: dict[str, Any], version: dict[str, Any], evaluation_id: str, user_id: int) -> dict[str, Any]:
         record = await self._record(dataset, version, evaluation_id)
         runs = self._runs()

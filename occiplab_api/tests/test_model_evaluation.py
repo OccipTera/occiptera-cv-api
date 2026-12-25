@@ -983,6 +983,29 @@ def test_an_idempotency_replay_whose_evaluation_is_gone_starts_a_fresh_one(ev_en
     assert third.json()["evaluationId"] == again.json()["evaluationId"]
 
 
+def test_the_outputs_list_has_the_evaluate_tool_and_the_library_marks_evaluable_models(ev_env):
+    client, c, version, _, _ = ev_env
+    evaluation_id = _start(client, version)
+    outputs = client.get(f"/api/v1/jobs/{JOB}/versions/{version['versionId']}/outputs").json()["items"]
+    (entry,) = [o for o in outputs if o["tool"] == "evaluate"]
+    assert entry["outputId"] == evaluation_id and entry["kind"] == "evaluation" and entry["state"] == "QUEUED"
+    assert entry["settings"] == {"modelRunId": RUN, "split": "val", "baseModel": "yolo26n"}
+    assert entry["result"]["evaluationId"] is None
+    _put_document(c, evaluation_id)
+    _finish(c, evaluation_id)
+    (done,) = [o for o in client.get(f"/api/v1/jobs/{JOB}/versions/{version['versionId']}/outputs").json()["items"]
+               if o["tool"] == "evaluate"]
+    assert done["state"] == "COMPLETED" and done["result"]["evaluationId"] == evaluation_id
+    # another version's outputs do not list it
+    other = _wait_ready(client, _publish(client).json()["versionId"])
+    assert not [o for o in client.get(f"/api/v1/jobs/{JOB}/versions/{other['versionId']}/outputs").json()["items"]
+                if o["tool"] == "evaluate"]
+    library = client.get("/api/v1/models").json()
+    assert [m["tools"] for m in library if m["runId"] == RUN] == [["evaluate"]]
+    _seed_run(c, version["versionId"], placement="cloud")
+    assert [m["tools"] for m in client.get("/api/v1/models").json() if m["runId"] == RUN] == [[]]
+
+
 def test_the_audit_lines_name_ids_only(ev_env, caplog):
     import logging
 
