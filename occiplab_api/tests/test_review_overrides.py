@@ -317,3 +317,31 @@ def test_v1_a_null_box_removes_a_saved_override_and_later_saves_merge(review_cli
     assert set(client.get(f"{V1}/overrides").json()) == {"000000", "000001"}
     client.put(f"{V1}/overrides", json={"frames": {"000000": {"1": None}}})
     assert set(client.get(f"{V1}/overrides").json()) == {"000001"}
+
+
+# ---------------------------------------------------------------------------
+# An oversized or unusable mask written by a connector must not take the API down (#583)
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def unusable_masks(dataset_dir):
+    """Frame 1's mask of object 1 declares 81 M pixels (a tiny file); frame 0 has an RGBA mask for object 2."""
+    Image.new("L", (9000, 9000), 255).save(dataset_dir / "masks" / "000001_obj1.png")
+    Image.new("RGBA", (VIDEO_W, VIDEO_H), (255, 255, 255, 255)).save(dataset_dir / "masks" / "000000_obj2.png")
+
+
+def test_v1_an_unusable_mask_gives_a_normal_answer_with_no_box_for_it(unusable_masks, review_client):
+    client, _ = review_client
+    frame0 = client.get(f"{V1}/frames/0")
+    assert frame0.status_code == 200
+    assert [box["objectId"] for box in frame0.json()["boxes"]] == [1]  # the RGBA mask of object 2 is left out
+    frame1 = client.get(f"{V1}/frames/1")
+    assert frame1.status_code == 200
+    assert frame1.json()["boxes"] == []
+
+
+def test_v1_saving_an_override_on_a_frame_with_an_unusable_mask_is_not_a_server_error(unusable_masks, review_client):
+    client, _ = review_client
+    saved = client.put(f"{V1}/overrides", json={"frames": {"000001": {"1": [10, 20, 60, 80]}}})
+    assert saved.status_code < 500
+    assert client.get(f"{V1}/frames/1").status_code == 200
