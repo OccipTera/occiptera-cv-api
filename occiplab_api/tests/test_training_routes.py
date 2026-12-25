@@ -547,6 +547,45 @@ def test_an_obb_run_asks_for_masks_and_records_the_obb_task(env, tmp_path):
     assert settings["task"] == "obb"
 
 
+@pytest.mark.parametrize("model_id", ["yolo26n-cls", "timm-convnext-tiny"])
+def test_a_classification_run_asks_for_masks_and_records_the_classify_task(env, tmp_path, model_id):
+    """A run on a classification model sends ``task: classify``, the catalogue's family and the
+    ``dataset_masks`` grant (its crops are read from masks/), and records the task on the run's settings."""
+    import asyncio
+
+    from cvf_core.domain.catalog import load_catalog
+
+    client, container, runs = _seed(env, tmp_path)
+    run_id = _start_run_and_wait_for_request(client, runs, model_id=model_id)
+    payload = asyncio.run(runs.read_request(_wait_queued(runs, run_id)))
+
+    assert payload["modelId"] == model_id
+    assert payload["task"] == "classify"
+    assert payload["family"] == load_catalog().training_model(model_id).family
+    assert payload["dataset_masks"] == "masks/"
+    settings = container.services["training"]._runs[run_id]["settings"]
+    assert settings["task"] == "classify"
+
+
+@pytest.mark.parametrize("model_id", ["yolo26n-cls", "timm-convnext-tiny"])
+def test_starting_a_classification_run_on_another_users_job_is_a_404(env, model_id):
+    """A classification model gets no more access to another user's job than any other: the start
+    route answers 404 (never 403), so another user's job ids are not enumerable."""
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
+    from occiplab_api.auth.service import USER_ID_BASE
+    from occiplab_api.storage import entities
+
+    client, *_ = env
+    container = client.app.state.container
+    other = TrackingJob(
+        job_id="job-other", video_file="x.mp4", output_dir="x", objects=[], status=TrackingJobStatus.COMPLETED,
+        created_at="2026-11-14T00:00:00+00:00", updated_at="2026-11-14T00:00:00+00:00", user_id=USER_ID_BASE + 9,
+    )
+    container.job_repo.upsert(entities.job_to_entity(other))
+    res = client.post("/training/start", json={"jobId": "job-other", "modelId": model_id})
+    assert res.status_code == 404, res.text
+
+
 def test_the_segment_run_logs_the_segment_task(env, tmp_path):
     _, _, training_service, _, _ = env
     client, _, runs = _seed(env, tmp_path)
