@@ -438,8 +438,8 @@ def test_no_machine_that_can_take_the_kind_is_a_409_and_nothing_is_recorded(ev_e
 
 def test_a_foreign_model_a_missing_model_and_a_foreign_dataset_give_the_same_404(ev_env):
     client, c, version, line, _ = ev_env
-    from occiplab_api.storage import entities
     from cvf_core.domain.models import TrackingJob, TrackingJobStatus
+    from occiplab_api.storage import entities
 
     c.job_repo.upsert(entities.job_to_entity(TrackingJob(
         job_id="job-victim", video_file="v.mp4", output_dir="x", objects=[], status=TrackingJobStatus.COMPLETED,
@@ -1034,8 +1034,8 @@ def test_the_claim_check_refuses_a_run_whose_user_no_longer_owns_the_model(ev_en
     assert asyncio.run(service.claim_allowed(run)) is True
     # the model now sits on a job another user owns, and no dataset of this user names it
     asyncio.run(c.services["training"]._update_run(RUN, annotationJobId="job-elsewhere"))
-    from occiplab_api.storage import entities
     from cvf_core.domain.models import TrackingJob, TrackingJobStatus
+    from occiplab_api.storage import entities
 
     c.job_repo.upsert(entities.job_to_entity(TrackingJob(
         job_id="job-elsewhere", video_file="v.mp4", output_dir="x", objects=[], status=TrackingJobStatus.COMPLETED,
@@ -1120,8 +1120,8 @@ def test_the_minimum_bundle_for_the_kind_is_one_named_constant():
 
 
 def test_only_windows_machines_with_a_new_enough_bundle_are_offered_the_kind(monkeypatch, tmp_path):
-    from occiplab_api.compute.models import ConnectorRecord
     from occiplab_api.compute import workloads
+    from occiplab_api.compute.models import ConnectorRecord
     from occiplab_api.compute.service import ComputeService
 
     def publish(version):
@@ -1149,11 +1149,11 @@ def test_only_windows_machines_with_a_new_enough_bundle_are_offered_the_kind(mon
 
 def test_a_connector_on_the_published_training_bundle_is_not_offered_the_kind_until_that_bundle_carries_the_handler(monkeypatch):
     """Against the real bundles.yaml: bundle 0.10.0 has no evaluation handler, so the minimum stays above whatever is published."""
+    from pathlib import Path
+
     from occiplab_api.compute import workloads
     from occiplab_api.compute.models import ConnectorRecord
     from occiplab_api.compute.service import ComputeService, version_below
-
-    from pathlib import Path
 
     monkeypatch.setattr(workloads, "BUNDLES_PATH", Path(workloads.__file__).with_name("bundles.yaml"))  # the suite hides it by default
     workloads._release_data.cache_clear()
@@ -1172,9 +1172,9 @@ def test_a_connector_on_the_published_training_bundle_is_not_offered_the_kind_un
 
 def test_the_connector_claim_check_stops_a_run_whose_user_lost_the_model(ev_env):
     client, c, version, line, _ = ev_env
+    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
     from occiplab_api.api.connector.router import _evaluation_owner_ok
     from occiplab_api.storage import entities
-    from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 
     evaluation_id = _start(client, version)
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(container=c)))
