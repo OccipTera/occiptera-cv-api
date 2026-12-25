@@ -1440,7 +1440,7 @@
                 "type": "null"
               }
             ],
-            "description": "family, not-yet, no-machine, no-class-in-common or classes-unreadable",
+            "description": "version-not-ready, no-frames, family, not-yet, no-machine, no-class-in-common or classes-unreadable",
             "title": "Disabledreason"
           },
           "evaluable": {
@@ -2762,6 +2762,14 @@
             ],
             "title": "Startedat"
           },
+          "tools": {
+            "description": "Tools this model can be used with: evaluate (trained on a machine, in a family that can be scored)",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          },
           "versionId": {
             "title": "Versionid",
             "type": "string"
@@ -3642,6 +3650,17 @@
               }
             ],
             "title": "Downloadpath"
+          },
+          "evaluationId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluationid"
           },
           "modelRunId": {
             "anyOf": [
@@ -7043,7 +7062,7 @@
     },
     "/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/{evaluation_id}/review-opened": {
       "post": {
-        "description": "Writes one audit line and nothing else.",
+        "description": "Writes one audit line (once per evaluation and person in a few minutes) and nothing else; a flood of them is a 429.",
         "operationId": "datasets_evaluationReviewOpened",
         "parameters": [
           {
@@ -7087,6 +7106,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many notes in a minute."
           }
         },
         "summary": "Note that a worst frame was opened in Review",
