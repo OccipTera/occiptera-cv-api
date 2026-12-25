@@ -689,39 +689,31 @@ class EvaluationService:
 
     # -- the broker's claim-time check -----------------------------------------------------------------------------
 
-    async def claim_allowed(self, run: RunRecord) -> bool:
-        """True when the run's user still owns the model run its request names (checked at claim; a refusal stops the run).
+    async def claim_allowed(self, run: RunRecord) -> bool | None:
+        """Whether the run's user still owns the model run its request names, checked at claim.
+
+        True: the owner; the run may be claimed. False: not the owner (the model is gone, or is another user's, or the request
+        names none); the run is stopped. None: it could not be checked (storage failed); the caller leaves the run queued and
+        tries again at the next poll, so a storage hiccup never cancels a good run.
 
         The ``training`` container has no owner check of its own in the broker, so this is the second look at the one thing
         the artifact scope cannot see.
         """
+        from cvf_core.domain.models import User
+        from occiplab_api.auth.ownership import user_owns_job_id
+
         try:
             request = await self._runs().read_request(run)
             model_run_id = request.get("model_run_id") if isinstance(request, dict) else None
             if not isinstance(model_run_id, str) or keys.TRAINING_RUN_ID.fullmatch(model_run_id) is None:
                 return False
-            training = self._c.services["training"]
-            job_id = await training.get_run_job_id(model_run_id)
+            job_id = await self._c.services["training"].get_run_job_id(model_run_id)
             if not job_id:
                 return False
-            return await self._user_owns_job(run.user_id, job_id)
-        except Exception:  # noqa: BLE001 - fail closed
+            return await user_owns_job_id(self._c, User(user_id=run.user_id, display_name="", email=""), job_id)
+        except Exception:  # noqa: BLE001 - could not check: not an answer
             logger.warning("Evaluation %s: claim check failed", run.attempt_id, exc_info=True)
-            return False
-
-    async def _user_owns_job(self, user_id: int, job_id: str) -> bool:
-        from cvf_core.auth.ownership import user_owns_job
-        from cvf_core.domain.models import User
-
-        user = User(user_id=user_id, display_name="", email="")
-        disabled = self._c.settings.auth.mode == "disabled"
-        job = await self._c.services["job"].get_job(job_id)
-        if job is not None:
-            return bool(user_owns_job(user, job, disabled))
-        datasets = self._c.services.get("datasets")
-        if datasets is None:
-            return False
-        return any(job_id in d.get("sourceJobIds", []) for d in await datasets.list_for_user(user))
+            return None
 
     # -- the end of a run ------------------------------------------------------------------------------------------
 

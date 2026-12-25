@@ -973,6 +973,29 @@ def test_the_connector_claim_check_stops_a_run_whose_user_lost_the_model(ev_env)
     assert asyncio.run(_evaluation_owner_ok(request, c.services["runs"], JOB, "ev_" + "0" * 16)) is False
 
 
+def test_a_claim_check_that_cannot_run_is_not_a_refusal(ev_env, monkeypatch):
+    client, c, version, line, _ = ev_env
+    from occiplab_api.api.connector.router import _evaluation_owner_ok
+    from occiplab_api.services.evaluation_service import service_for
+
+    evaluation_id = _start(client, version)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(container=c)))
+
+    async def broken(run_id):
+        raise OSError("table unavailable")
+
+    monkeypatch.setattr(c.services["training"], "get_run_job_id", broken)
+    assert asyncio.run(service_for(c).claim_allowed(_dispatch(c, evaluation_id))) is None
+    assert asyncio.run(_evaluation_owner_ok(request, c.services["runs"], JOB, evaluation_id)) is None
+    # a model that is gone is a definite no
+    async def gone(run_id):
+        return None
+
+    monkeypatch.setattr(c.services["training"], "get_run_job_id", gone)
+    assert asyncio.run(service_for(c).claim_allowed(_dispatch(c, evaluation_id))) is False
+    assert not _dispatch(c, evaluation_id).state.value == "CANCELLED"  # the check itself stops nothing
+
+
 def test_every_evaluation_route_checks_the_dataset_and_the_user():
     from occiplab_api.auth.access import require_dataset_access
     from occiplab_api.dependencies import get_current_user
