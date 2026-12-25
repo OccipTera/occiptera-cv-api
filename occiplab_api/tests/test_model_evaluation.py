@@ -519,7 +519,7 @@ def test_a_second_active_evaluation_is_a_409_and_the_start_rate_holds(ev_env, mo
     res = _post(client, version, split="train")
     assert res.status_code == 409 and res.json()["detail"] == "An evaluation is already running."
     assert _listing(c) == [f"evaluations/{JOB}/{first}.json"]
-    # the rate: each start is counted, a refused one that got that far too
+    # the rate: each start that is queued is counted
     from occiplab_api.services import evaluation_service as svc
 
     monkeypatch.setattr(svc, "START_PER_MINUTE", 2)
@@ -528,6 +528,84 @@ def test_a_second_active_evaluation_is_a_409_and_the_start_rate_holds(ev_env, mo
     asyncio.run(c.services["runs"].request_cancel(JOB, _active(c), force=True))
     res = _post(client, version, split="all")
     assert res.status_code == 429 and "several evaluations" in res.json()["detail"]
+
+
+def test_the_cheap_limits_answer_before_any_hash_or_blob_scan_and_a_refusal_costs_no_slot(ev_env, monkeypatch):
+    client, c, version, line, _ = ev_env
+    from occiplab_api.services import evaluation_service as svc
+    from occiplab_api.services.evaluation_service import service_for
+
+    service = service_for(c)
+    first = _start(client, version)
+
+    async def boom(*a, **k):
+        raise AssertionError("an expensive step ran before the one-active check")
+
+    monkeypatch.setattr(service._package, "weights_state", boom)
+    monkeypatch.setattr(service, "_split_counts", boom)
+    monkeypatch.setattr(service, "_records", boom)
+    assert _post(client, version, split="train").status_code == 409  # one active
+    asyncio.run(c.services["runs"].request_cancel(JOB, first, force=True))
+    monkeypatch.setattr(svc, "START_PER_MINUTE", 1)
+    service._starts[USER_ID_BASE].append(__import__("time").monotonic())
+    assert _post(client, version, split="train").status_code == 429  # rate limit, still no hash
+
+
+def test_a_refused_start_does_not_use_a_rate_limit_slot(ev_env, monkeypatch):
+    client, c, version, line, _ = ev_env
+    from occiplab_api.services import evaluation_service as svc
+    from occiplab_api.services.evaluation_service import service_for
+
+    monkeypatch.setattr(svc, "START_PER_MINUTE", 1)
+    dataset_versions = c.settings.blob.dataset_version_container
+    key = keys.version_key(JOB, version["versionId"], "split.json")
+    original = c.blob_client.download_bytes(dataset_versions, key)
+    c.blob_client.upload_bytes(json.dumps({"train": [0], "val": []}).encode(), dataset_versions, key)
+    assert _post(client, version, split="val").status_code == 409  # no frames
+    assert not service_for(c)._starts.get(USER_ID_BASE)
+    c.blob_client.upload_bytes(original, dataset_versions, key)
+    assert _post(client, version, split="val").status_code == 202  # the one slot is still there
+
+
+def test_a_version_deleted_while_the_start_runs_leaves_no_record_and_no_run(ev_env, monkeypatch):
+    client, c, version, line, _ = ev_env
+    from occiplab_api.services.evaluation_service import service_for
+
+    service = service_for(c)
+    versions = c.services["versions"]
+    real_get = versions.get
+    state = {"after_record": False}
+    real_write = store.write_record
+
+    def write_then_delete(blob, container, record):
+        real_write(blob, container, record)
+        state["after_record"] = True
+
+    monkeypatch.setattr(store, "write_record", write_then_delete)
+
+    async def get(job_id, version_id):
+        return None if state["after_record"] else await real_get(job_id, version_id)
+
+    monkeypatch.setattr(versions, "get", get)
+    res = _post(client, version)
+    assert res.status_code == 404
+    assert not _listing(c) and not line.rows
+    assert not [r for r in asyncio.run(c.services["runs"].list_active_runs(USER_ID_BASE)) if r.kind is JobKind.MODEL_EVALUATE]
+
+
+def test_removing_evaluations_reads_past_the_listing_cap(ev_env):
+    client, c, version, line, _ = ev_env
+    first = _start(client, version)
+    blob, container = c.blob_client, c.settings.blob.training_container
+    record = store.read_record(blob, container, JOB, first)
+    other = {**record, "evaluationId": "ev_" + "9" * 16, "createdAt": "2020-01-01T00:00:00+00:00"}
+    store.write_record(blob, container, other)
+    assert len(store.read_records(blob, container, JOB, 1)) == 1
+    assert len(store.read_records(blob, container, JOB, None)) == 2
+    from occiplab_api.services.evaluation_service import service_for
+
+    asyncio.run(service_for(c).remove_for_version(JOB, version["versionId"]))
+    assert not _listing(c)
 
 
 def _active(c):

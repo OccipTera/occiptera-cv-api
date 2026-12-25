@@ -66,6 +66,8 @@ START_PER_MINUTE = 6
 CANCEL_WAIT_SECONDS = 30.0
 CANCEL_POLL_SECONDS = 1.0
 FRAME_LINK_SECONDS = 300
+# How many of a job's newest evaluation records a start reads to look for a result it can reuse.
+REUSE_SCAN = 25
 
 # The closed reasons a candidate can be disabled for (code -> text).
 DISABLED = {
@@ -340,25 +342,52 @@ class EvaluationService:
             build_class_map(model_names, version_names)
         except ValueError:
             raise HTTPException(status_code=409, detail=NO_COMMON_CLASS) from None
-        if (await self._split_counts(job_id, version_id)).get(split, 0) < 1:
-            raise HTTPException(status_code=409, detail=NO_FRAMES)
-        source_video = await self._source_video(job_id, version)
+        placement = await self._place(trained, user_id)
 
-        state = await self._package.weights_state(model_run_id, str(user_id))
-        if state is None:
-            raise HTTPException(status_code=409, detail=NO_MODEL)
-        _, weights_sha, checksum = state
-        if checksum == "mismatch":
-            raise HTTPException(
-                status_code=409,
-                detail="The weights no longer match the checksum recorded at the end of training, so they cannot be evaluated.",
+        # The per-user lock, the one-active check and the rate limit come before anything that reads a blob or hashes weights, so
+        # a refused or repeated start costs the cheap checks above and nothing more.
+        lock = self._starting.setdefault(user_id, asyncio.Lock())
+        async with lock:
+            await self._ensure_none_active(user_id)
+            self._rate_check(user_id)
+            if (await self._split_counts(job_id, version_id)).get(split, 0) < 1:
+                raise HTTPException(status_code=409, detail=NO_FRAMES)
+            source_video = await self._source_video(job_id, version)
+            state = await self._package.weights_state(model_run_id, str(user_id))
+            if state is None:
+                raise HTTPException(status_code=409, detail=NO_MODEL)
+            _, weights_sha, checksum = state
+            if checksum == "mismatch":
+                raise HTTPException(
+                    status_code=409,
+                    detail="The weights no longer match the checksum recorded at the end of training, so they cannot be evaluated.",
+                )
+            if checksum == "unavailable" or weights_sha is None:
+                raise HTTPException(status_code=503, detail=BUSY)
+            # A completed evaluation of these very weights, this version and split, scored by this scorer, is the answer.
+            existing = await self._reusable(job_id, version_id, model_run_id, split, weights_sha)
+            if existing is not None:
+                return existing, False
+            self._rate_charge(user_id)
+            evaluation_id = await self._start_locked(
+                dataset, version, user_id, row, facts, placement, model_run_id, split, weights_sha, model_names,
+                version_names, source_video,
             )
-        if checksum == "unavailable" or weights_sha is None:
-            raise HTTPException(status_code=503, detail=BUSY)
-
         blob, container = self._blob(), self._container_name
-        # A completed evaluation of these very weights, this version and split, scored by this scorer, is the answer.
-        for known in await self._records(job_id, fresh=True):
+        record = await asyncio.to_thread(store.read_record, blob, container, job_id, evaluation_id)
+        view = await self._view(record, with_document=False) if record else None
+        if view is None:
+            raise HTTPException(status_code=404, detail="Evaluation not found.")
+        return view, True
+
+    async def _reusable(
+        self, job_id: str, version_id: str, model_run_id: str, split: str, weights_sha: str,
+    ) -> dict[str, Any] | None:
+        """The newest completed evaluation of these weights on this version and split by this scorer, when there is one.
+
+        Reads only the newest ``REUSE_SCAN`` records of the job, not its whole listing: an older answer is simply recomputed.
+        """
+        for known in await self._records(job_id, fresh=True, limit=REUSE_SCAN):
             if (known["versionId"], known["modelRunId"], known["split"]) != (version_id, model_run_id, split):
                 continue
             if known["model"]["weightsSha256"] != weights_sha:
@@ -366,19 +395,8 @@ class EvaluationService:
             existing = await self._view(known, with_document=True)
             document = existing.get("document")
             if existing["state"] == "COMPLETED" and document and document.get("scorerVersion") == SCORER_VERSION:
-                return existing, False
-
-        lock = self._starting.setdefault(user_id, asyncio.Lock())
-        async with lock:
-            evaluation_id = await self._start_locked(
-                dataset, version, user_id, row, facts, trained, model_run_id, split, weights_sha, model_names,
-                version_names, source_video,
-            )
-        record = await asyncio.to_thread(store.read_record, blob, container, job_id, evaluation_id)
-        view = await self._view(record, with_document=False) if record else None
-        if view is None:
-            raise HTTPException(status_code=404, detail="Evaluation not found.")
-        return view, True
+                return existing
+        return None
 
     async def _source_video(self, job_id: str, version: dict[str, Any]) -> dict[str, Any]:
         job = await self._c.services["job"].get_job(job_id)
@@ -387,30 +405,33 @@ class EvaluationService:
         except RuntimeError:
             raise HTTPException(status_code=409, detail=NO_VIDEO) from None
 
-    def _rate_limit(self, user_id: int) -> None:
+    def _rate_check(self, user_id: int) -> None:
+        """Refuse (429) when the user has used this minute's starts. Charges nothing: a start that is refused later costs no slot."""
         now = time.monotonic()
         hits = self._starts.setdefault(user_id, deque())
         while hits and now - hits[0] >= 60.0:
             hits.popleft()
         if len(hits) >= START_PER_MINUTE:
             raise HTTPException(status_code=429, detail=TOO_FAST)
-        hits.append(now)
+
+    def _rate_charge(self, user_id: int) -> None:
+        """Use one slot, once every cheap and expensive check has passed and work is about to be queued."""
+        self._starts.setdefault(user_id, deque()).append(time.monotonic())
+
+    async def _ensure_none_active(self, user_id: int) -> None:
+        """One active evaluation per user, across every job. One stuck in the line for too long is stopped first, so it does
+        not hold the user's slot for ever."""
+        active = [r for r in await self._runs().list_active_runs(user_id) if r.kind is JobKind.MODEL_EVALUATE]
+        if [r for r in active if not await self._expire(r)]:
+            raise HTTPException(status_code=409, detail=ALREADY_RUNNING)
 
     async def _start_locked(
         self, dataset: dict[str, Any], version: dict[str, Any], user_id: int, row: dict[str, Any],
-        facts: dict[str, Any], trained: RunRecord | None, model_run_id: str, split: str, weights_sha: str,
+        facts: dict[str, Any], placement: Placement, model_run_id: str, split: str, weights_sha: str,
         model_names: list[str], version_names: list[str], source_video: dict[str, Any],
     ) -> str:
         runs = self._runs()
         job_id, version_id = version["jobId"], version["versionId"]
-        # One active evaluation per user, across every job. One stuck in the line for too long is stopped first, so it does
-        # not hold the user's slot for ever.
-        active = [r for r in await runs.list_active_runs(user_id) if r.kind is JobKind.MODEL_EVALUATE]
-        if [r for r in active if not await self._expire(r)]:
-            raise HTTPException(status_code=409, detail=ALREADY_RUNNING)
-        self._rate_limit(user_id)
-        placement = await self._place(trained, user_id)
-
         blob, container = self._blob(), self._container_name
         evaluation_id = store.new_evaluation_id()
         contract_family = self._contract_family(facts)
@@ -457,6 +478,19 @@ class EvaluationService:
 
         async def undo() -> None:
             await asyncio.to_thread(store.delete_record, blob, container, job_id, evaluation_id)
+            try:
+                await asyncio.to_thread(store.delete_prefix, blob, container, job_id, evaluation_id)
+            except Exception:  # noqa: BLE001 - nothing was written there yet in the usual case
+                logger.warning("Could not remove the files of evaluation %s", evaluation_id, exc_info=True)
+
+        async def version_gone() -> bool:
+            """The version row, read again now the record exists: a delete that listed the records before this one was written
+            would never have seen it, so the start takes its own record back."""
+            return await self._c.services["versions"].get(job_id, version_id) is None
+
+        if await version_gone():
+            await undo()
+            raise HTTPException(status_code=404, detail="Version not found.")
 
         try:
             await runs.start_run(
@@ -478,6 +512,14 @@ class EvaluationService:
             finally:
                 await asyncio.shield(undo())
             raise
+        if await version_gone():
+            # Deleted while the run was being queued: stop it and take back the record and anything it wrote.
+            try:
+                await runs.request_cancel(job_id, evaluation_id, force=True)
+            except Exception:  # noqa: BLE001 - there may be nothing left to stop
+                logger.warning("Could not stop evaluation %s of a deleted version", evaluation_id, exc_info=True)
+            await undo()
+            raise HTTPException(status_code=404, detail="Version not found.")
         self._listed.pop(job_id, None)
         audit(
             "model_evaluation.started", user=user_id, run=model_run_id, evaluation=evaluation_id, version=version_id,
@@ -519,11 +561,16 @@ class EvaluationService:
 
     # -- reading -------------------------------------------------------------------------------------------------
 
-    async def _records(self, job_id: str, *, fresh: bool = False) -> list[dict[str, Any]]:
-        """The job's evaluation records, newest first. A listing is reused for a few seconds unless ``fresh``."""
+    async def _records(self, job_id: str, *, fresh: bool = False, limit: int | None = None) -> list[dict[str, Any]]:
+        """The job's evaluation records, newest first. A listing is reused for a few seconds unless ``fresh``.
+
+        ``limit`` reads only that many of the newest records and bypasses the cache (a partial listing is never cached).
+        """
         blob = self._c.blob_client
         if blob is None:
             return []
+        if limit is not None:
+            return await asyncio.to_thread(store.read_records, blob, self._container_name, job_id, limit)
         now = time.monotonic()
         cached = self._listed.get(job_id)
         if cached is not None and not fresh and now - cached[0] < store.LIST_CACHE_SECONDS:
@@ -808,7 +855,7 @@ class EvaluationService:
             return []
         container = self._container_name
         try:
-            records = [r for r in await asyncio.to_thread(store.read_records, blob, container, job_id) if chosen(r)]
+            records = [r for r in await asyncio.to_thread(store.read_records, blob, container, job_id, None) if chosen(r)]
         except Exception:  # noqa: BLE001
             logger.warning("Evaluations of job %s not listed", job_id, exc_info=True)
             records = []

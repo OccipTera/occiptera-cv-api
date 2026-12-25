@@ -159,8 +159,11 @@ def read_record(blob, container: str, job_id: str, evaluation_id: str) -> dict[s
         return None
 
 
-def record_ids(blob, container: str, job_id: str) -> list[dict[str, Any]]:
-    """The listing items of a job's record blobs (``name`` and ``last_modified``), newest first, at most MAX_RECORDS."""
+def record_ids(blob, container: str, job_id: str, limit: int | None = MAX_RECORDS) -> list[dict[str, Any]]:
+    """The listing items of a job's record blobs (``name`` and ``last_modified``), newest first.
+
+    At most ``limit`` (MAX_RECORDS by default); ``None`` lists every record, for a deletion that must not leave any behind.
+    """
     prefix = f"evaluations/{job_id}/"
     epoch = datetime.min.replace(tzinfo=timezone.utc)
     items = [
@@ -169,14 +172,17 @@ def record_ids(blob, container: str, job_id: str) -> list[dict[str, Any]]:
         and "/" not in i["name"][len(prefix):]
     ]
     items.sort(key=lambda i: (i.get("last_modified") or epoch, i["name"]), reverse=True)
-    return items[:MAX_RECORDS]
+    return items if limit is None else items[:limit]
 
 
-def read_records(blob, container: str, job_id: str) -> list[dict[str, Any]]:
-    """A job's newest evaluation records, newest first (blocking; run in a thread). At most 200 blobs of at most 16 KiB."""
+def read_records(blob, container: str, job_id: str, limit: int | None = MAX_RECORDS) -> list[dict[str, Any]]:
+    """A job's newest evaluation records, newest first (blocking; run in a thread). At most ``limit`` blobs of at most 16 KiB.
+
+    ``limit=None`` reads them all (deletion).
+    """
     prefix = f"evaluations/{job_id}/"
     records = []
-    for item in record_ids(blob, container, job_id):
+    for item in record_ids(blob, container, job_id, limit):
         record = read_record(blob, container, job_id, item["name"][len(prefix):-5])
         if record is not None:
             records.append(record)
