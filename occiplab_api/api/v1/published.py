@@ -484,12 +484,21 @@ async def start_evaluation(
     try:
         if store is None:
             evaluation_id = await start()
+            view = await service.get(dataset, version, evaluation_id)
         else:
             assert key is not None
             async with store.lock(user.user_id, key):
-                evaluation_id = await store.lookup(user.user_id, key, fp) or await start()
+                view = None
+                evaluation_id = await store.lookup(user.user_id, key, fp)
+                if evaluation_id is not None:
+                    try:
+                        view = await service.get(dataset, version, evaluation_id)
+                    except EvaluationNotFound:
+                        view = None  # the earlier evaluation is gone (its version or model was deleted): this is a fresh start
+                if view is None:
+                    evaluation_id = await start()
+                    view = await service.get(dataset, version, evaluation_id)
                 await store.remember(user.user_id, key, fp, evaluation_id)
-        view = await service.get(dataset, version, evaluation_id)
     except PackageStorageError as exc:
         raise HTTPException(status_code=503, detail="Training runs are unavailable") from exc
     except EvaluationNotFound as exc:
@@ -526,11 +535,7 @@ async def get_evaluation(
     except EvaluationNotFound as exc:
         raise _evaluation_not_found() from exc
     response.headers["Cache-Control"] = "no-store"
-    if view["state"] == "COMPLETED":
-        from occiplab_api.audit import audit
-
-        audit("model_evaluation.opened", user=user.user_id, run=view["model"]["runId"], evaluation=evaluation_id,
-              version=version_id, split=view["split"], placement="machine", outcome="opened")
+    service.note_opened(view, int(user.user_id))
     return view
 
 
@@ -569,15 +574,16 @@ async def evaluation_frames(
 
 
 @one.post("/versions/{version_id}/evaluations/{evaluation_id}/review-opened", status_code=204,
-          operation_id="datasets_evaluationReviewOpened", summary="Note that a worst frame was opened in Review")
+          operation_id="datasets_evaluationReviewOpened", summary="Note that a worst frame was opened in Review",
+          responses={429: {"description": "Too many notes in a minute."}})
 async def evaluation_review_opened(
     dataset_id: str, version_id: str, evaluation_id: str, request: Request,
     dataset: dict = Depends(require_dataset_access), user: User = Depends(get_current_user),
 ):
-    """Writes one audit line and nothing else."""
+    """Writes one audit line (once per evaluation and person in a few minutes) and nothing else; a flood of them is a 429."""
     version = await _version(request, dataset, version_id)
     try:
-        await get_evaluation_service(request).opened(dataset, version, evaluation_id, user.user_id)
+        await get_evaluation_service(request).opened(dataset, version, evaluation_id, int(user.user_id))
     except EvaluationNotFound as exc:
         raise _evaluation_not_found() from exc
     return Response(status_code=204)

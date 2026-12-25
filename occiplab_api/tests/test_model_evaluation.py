@@ -940,6 +940,49 @@ def test_a_cancelled_evaluation_notifies_nobody(ev_env):
     assert not [n for n in client.get("/api/v1/me/notifications").json()["items"] if n["type"].startswith("model-evaluation")]
 
 
+def _audit_events(caplog, name):
+    return [r for r in caplog.records if getattr(r, "audit_event", "") == name]
+
+
+def test_an_open_is_audited_once_per_window_and_review_opened_is_rate_limited(ev_env, caplog, monkeypatch):
+    import logging
+
+    client, c, version, _, _ = ev_env
+    from occiplab_api.services import evaluation_service as svc
+
+    evaluation_id = _done(client, c, version)
+    with caplog.at_level(logging.INFO, logger="occiplab.audit"):
+        for _ in range(5):
+            assert client.get(f"{_base(version)}/evaluations/{evaluation_id}").status_code == 200
+        for _ in range(5):
+            assert client.post(f"{_base(version)}/evaluations/{evaluation_id}/review-opened").status_code == 204
+        assert len(_audit_events(caplog, "model_evaluation.opened")) == 1
+        assert len(_audit_events(caplog, "model_evaluation.review_opened")) == 1
+        # a new window audits again
+        monkeypatch.setattr(svc, "OPENED_AUDIT_WINDOW", 0.0)
+        client.get(f"{_base(version)}/evaluations/{evaluation_id}")
+        assert len(_audit_events(caplog, "model_evaluation.opened")) == 2
+    monkeypatch.setattr(svc, "REVIEW_OPENED_PER_MINUTE", 6)
+    codes = [client.post(f"{_base(version)}/evaluations/{evaluation_id}/review-opened").status_code for _ in range(4)]
+    assert codes == [204, 429, 429, 429]  # five were already counted above
+
+
+def test_an_idempotency_replay_whose_evaluation_is_gone_starts_a_fresh_one(ev_env):
+    client, c, version, _, _ = ev_env
+    headers = {"Idempotency-Key": "replay-1"}
+    first = _post(client, version, headers=headers)
+    assert first.status_code == 202
+    first_id = first.json()["evaluationId"]
+    asyncio.run(c.services["runs"].request_cancel(JOB, first_id, force=True))
+    c.blob_client.delete(c.settings.blob.training_container, keys.evaluation_record_key(JOB, first_id))  # gone, as after a delete
+    again = _post(client, version, headers=headers)
+    assert again.status_code == 202, again.text
+    assert again.json()["evaluationId"] != first_id
+    # and the key now points at the new one
+    third = _post(client, version, headers=headers)
+    assert third.json()["evaluationId"] == again.json()["evaluationId"]
+
+
 def test_the_audit_lines_name_ids_only(ev_env, caplog):
     import logging
 

@@ -66,6 +66,10 @@ START_PER_MINUTE = 6
 CANCEL_WAIT_SECONDS = 30.0
 CANCEL_POLL_SECONDS = 1.0
 FRAME_LINK_SECONDS = 300
+# An open of one evaluation by one user is audited once per window, whatever the number of polls or clicks.
+OPENED_AUDIT_WINDOW = 300.0
+# One user's review-opened notes a minute (a frame opened in Review): more is a 429.
+REVIEW_OPENED_PER_MINUTE = 30
 # How many of a job's newest evaluation records a start reads to look for a result it can reuse.
 REUSE_SCAN = 25
 
@@ -92,6 +96,8 @@ class EvaluationService:
         self._starting: dict[int, asyncio.Lock] = {}
         self._starts: dict[int, deque[float]] = {}
         self._listed: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._noted: dict[tuple[str, int, str], float] = {}
+        self._reviews: dict[int, deque[float]] = {}
 
     # -- what the server holds -----------------------------------------------------------------------------------
 
@@ -741,7 +747,38 @@ class EvaluationService:
             links.append({"index": index, "frame": worst[index]["frame"], "url": url})
         return links
 
+    def _first_in_window(self, event: str, user_id: int, evaluation_id: str) -> bool:
+        """True the first time this user is seen to do ``event`` on the evaluation within OPENED_AUDIT_WINDOW."""
+        now = time.monotonic()
+        if len(self._noted) > 2048:
+            self._noted = {k: t for k, t in self._noted.items() if now - t < OPENED_AUDIT_WINDOW}
+        seen = self._noted.get((event, user_id, evaluation_id))
+        if seen is not None and now - seen < OPENED_AUDIT_WINDOW:
+            return False
+        self._noted[(event, user_id, evaluation_id)] = now
+        return True
+
+    def note_opened(self, view: dict[str, Any], user_id: int) -> None:
+        """One ``model_evaluation.opened`` line when a user reads a completed evaluation, once per window and not per poll."""
+        if view["state"] != "COMPLETED" or not self._first_in_window("opened", user_id, view["evaluationId"]):
+            return
+        audit(
+            "model_evaluation.opened", user=user_id, run=view["model"]["runId"], evaluation=view["evaluationId"],
+            version=view["versionId"], split=view["split"], placement="machine", outcome="opened",
+        )
+
     def review_opened(self, record: dict[str, Any], user_id: int) -> None:
+        """One ``model_evaluation.review_opened`` line per user and evaluation per window; a user sending more than
+        REVIEW_OPENED_PER_MINUTE of them a minute is refused (429)."""
+        now = time.monotonic()
+        hits = self._reviews.setdefault(user_id, deque())
+        while hits and now - hits[0] >= 60.0:
+            hits.popleft()
+        if len(hits) >= REVIEW_OPENED_PER_MINUTE:
+            raise HTTPException(status_code=429, detail=TOO_FAST)
+        hits.append(now)
+        if not self._first_in_window("review_opened", user_id, record["evaluationId"]):
+            return
         audit(
             "model_evaluation.review_opened", user=user_id, run=record["modelRunId"], evaluation=record["evaluationId"],
             version=record["versionId"], split=record["split"], placement="machine", outcome="opened",
