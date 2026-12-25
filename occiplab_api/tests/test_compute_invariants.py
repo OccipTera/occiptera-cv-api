@@ -140,6 +140,19 @@ def test_a_non_offloadable_kind_cannot_be_placed_on_a_machine(env, tmp_path):
         run(bare.start_run("1001", JobKind.MEDIA_PROBE, user_id=1000, request=REQUEST, placement=MACHINE))
 
 
+def test_a_placement_the_workload_does_not_declare_is_refused_before_anything_is_written(env):
+    service, queue, line_repo, _, repo = env
+    # model.evaluate targets the machine only: no cloud row and no queue message, however the caller asks
+    with pytest.raises(PlacementNotAllowed):
+        run(service.start_run("1001", JobKind.MODEL_EVALUATE, user_id=1000, request=REQUEST))
+    with pytest.raises(PlacementNotAllowed):
+        run(service.start_run("1001", JobKind.MODEL_EVALUATE, user_id=1000, request=REQUEST, placement=Placement()))
+    assert run(service.list_for_job("1001")) == []
+    # the same kind on a machine is fine
+    record = run(service.start_run("1001", JobKind.MODEL_EVALUATE, user_id=1000, request=REQUEST, placement=MACHINE))
+    assert record.on_machine
+
+
 def test_retarget_to_a_machine_is_not_a_path(env):
     # retarget only goes machine -> cloud; a cloud run cannot be moved to a machine at all.
     service, queue, line_repo, _, _ = env

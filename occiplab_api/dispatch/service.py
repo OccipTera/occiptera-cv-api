@@ -14,6 +14,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
+from cvf_core.domain import workloads
 from cvf_core.domain.state_machine import (
     ACTIVE,
     TERMINAL,
@@ -194,6 +195,10 @@ class RunService:
         """
         placement = placement or Placement()
         on_machine = placement.is_machine
+        if (MACHINE if on_machine else CLOUD) not in workloads.descriptor(kind).targets:
+            # The workload's declaration says where it may run; a placement it does not name (the cloud for a kind that is
+            # machine-only, such as model.evaluate) never gets a row, whatever the caller meant.
+            raise PlacementNotAllowed(f"{kind.value} cannot run {'on a machine' if on_machine else 'in the cloud'}.")
         if on_machine:
             if self._line is None or not self._line.allows_machine(kind):
                 raise PlacementNotAllowed(f"{kind.value} cannot run on a machine.")
