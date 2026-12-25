@@ -1,3 +1,3 @@
 # The shared core package, installed from its release tag (the Dockerfile does this with the "core_token" BuildKit secret the workflows pass).
 # TODO(#241): bump to the core tag that carries classification (0.18.0) once the owner approves tagging it; tests ran with PYTHONPATH to the feat/241-classification checkout.
-occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-core.git@v0.17.0
+occiptera-cv-core @ git+https://github.com/OccipTera/occiptera-cv-core.git@v0.17.1
