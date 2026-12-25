@@ -222,6 +222,7 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `dataset.file_not_found` | 404 | That dataset file does not exist. |
 | `dataset.folder_not_found` | 404 | That dataset folder does not exist. |
 | `dataset.not_found` | 404 | The dataset does not exist or is not yours. |
+| `dataset.too_large` | 413 | The dataset is larger than the API may open (staging byte or file cap). |
 | `dispatch.unavailable` | 503 | Work queues are not configured. |
 | `export.not_found` | 404 | The export does not exist for this run or is not yours. |
 | `export.unsupported` | 409 | This model family cannot be exported to that format. |
