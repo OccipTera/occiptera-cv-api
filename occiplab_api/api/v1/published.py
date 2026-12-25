@@ -489,15 +489,15 @@ async def start_evaluation(
             assert key is not None
             async with store.lock(user.user_id, key):
                 view = None
-                evaluation_id = await store.lookup(user.user_id, key, fp)
-                if evaluation_id is not None:
+                known = await store.lookup(user.user_id, key, fp)
+                if known is not None:
                     try:
-                        view = await service.get(dataset, version, evaluation_id)
+                        view = await service.get(dataset, version, known)
                     except EvaluationNotFound:
                         view = None  # the earlier evaluation is gone (its version or model was deleted): this is a fresh start
                 if view is None:
-                    evaluation_id = await start()
-                    view = await service.get(dataset, version, evaluation_id)
+                    view = await service.get(dataset, version, await start())
+                evaluation_id = str(view["evaluationId"])
                 await store.remember(user.user_id, key, fp, evaluation_id)
     except PackageStorageError as exc:
         raise HTTPException(status_code=503, detail="Training runs are unavailable") from exc

@@ -509,7 +509,7 @@ class VersionService:
         """Remove a version and its files. Raises :class:`VersionInUse` while something uses it; False when it does not exist."""
         return await self.delete_reporting(job_id, version_id) is not None
 
-    async def delete_reporting(self, job_id: str, version_id: str) -> list[str] | None:
+    async def delete_reporting(self, job_id: str, version_id: str) -> List[str] | None:
         """:meth:`delete`, answering the artifacts that could not be removed (``[]`` when all went), or None when the version does not exist."""
         row = await asyncio.to_thread(self._repo.get, job_id, version_id)
         if row is None:
@@ -534,7 +534,7 @@ class VersionService:
             logger.warning("Deleted version %s of job %s; could not remove: %s", version_id, job_id, ", ".join(orphaned))
         return orphaned
 
-    async def _remove_evaluations(self, job_id: str, version_id: str | None = None, keep: set[str] | None = None) -> list[str]:
+    async def _remove_evaluations(self, job_id: str, version_id: str | None = None, keep: set[str] | None = None) -> List[str]:
         """Evaluations of a version (or of every version but ``keep``) are deleted with it; they never block its deletion.
 
         They are stopped first and their records and files removed. A failure is logged and never stops the delete: a run that
@@ -584,7 +584,7 @@ class VersionService:
                     await asyncio.to_thread(self._repo.upsert, entities.version_to_entity(job_id, version))
         return {v["versionId"] for v in kept}
 
-    async def delete_unkept(self, job_id: str, kept: set[str]) -> list[str]:
+    async def delete_unkept(self, job_id: str, kept: set[str]) -> List[str]:
         """Remove the job's versions that are not kept (failed, still publishing, or made before datasets), with their files.
 
         Returns the evaluation artifacts that could not be removed."""
@@ -595,7 +595,7 @@ class VersionService:
                 await asyncio.to_thread(self._repo.delete, job_id, version["versionId"])
         return orphaned
 
-    async def delete_by_job(self, job_id: str) -> list[str]:
+    async def delete_by_job(self, job_id: str) -> List[str]:
         """Remove every version of a job with its files (job deletion). Returns the evaluation artifacts that could not be removed."""
         orphaned = await self._remove_evaluations(job_id)
         try:
