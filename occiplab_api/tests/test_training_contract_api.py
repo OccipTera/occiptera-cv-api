@@ -13,6 +13,7 @@ import asyncio
 import pytest
 
 from cvf_core.domain.catalog import load_catalog
+from cvf_core.domain.licences import effective_licence, effective_tier
 from cvf_core.domain.training_contract import load_training_contract
 from occiplab_api.tests.test_published_api import _ready
 from occiplab_api.tests.test_training_routes import _seed, _wait_queued, env  # noqa: F401  (env is a fixture)
@@ -48,6 +49,29 @@ def test_the_training_models_listing_carries_the_family(versions_env):
     obb = [item for item in items if item["family"] == "ultralytics.obb"]
     assert {item["id"] for item in obb} == {"yolo26n-obb", "yolo26s-obb", "yolo26m-obb"}
     assert all(item["tier"] == "free" and item["licence"]["code"] == "AGPL-3.0-only" for item in obb)
+
+    # The six classification models: three Ultralytics, three timm. Each carries a licence whose
+    # served shape is the catalogue's effective licence (tier read from it, warning only when present).
+    cls_ids = {item["id"] for item in items if item["family"] == "ultralytics.classify"}
+    assert cls_ids == {"yolo26n-cls", "yolo26s-cls", "yolo26m-cls"}
+    timm_ids = {item["id"] for item in items if item["family"] == "timm.classify"}
+    assert timm_ids == {"timm-efficientnet-b0", "timm-convnext-tiny", "timm-vit-small"}
+    by_id = {item["id"]: item for item in items}
+    for model_id in cls_ids | timm_ids:
+        item = by_id[model_id]
+        assert item["tier"] == effective_tier(model_id)
+        assert item["licence"] is not None, f"{model_id} has no licence"
+        eff = effective_licence(model_id)
+        assert eff is not None, f"{model_id} has no effective licence"
+        assert item["licence"]["source"] == eff.source
+        assert item["licence"]["code"] == eff.code
+        if eff.warning is not None:
+            assert item["licence"]["warning"] == eff.warning
+        else:
+            assert "warning" not in item["licence"]
+    # Each timm model's licence source is a huggingface.co/timm URL.
+    for model_id in timm_ids:
+        assert by_id[model_id]["licence"]["source"].startswith("https://huggingface.co/timm/")
 
 
 # ---------------------------------------------------------------------------------------------
