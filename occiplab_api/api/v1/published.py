@@ -372,7 +372,7 @@ class EvaluationCandidate(CamelModel):
     same_video: bool = Field(description="The model was trained on another version of the same video")
     evaluable: bool
     disabled_reason: str | None = Field(
-        default=None, description="family, not-yet, no-machine, no-class-in-common or classes-unreadable",
+        default=None, description="version-not-ready, no-frames, family, not-yet, no-machine, no-class-in-common or classes-unreadable",
     )
     disabled_message: str | None = None
 

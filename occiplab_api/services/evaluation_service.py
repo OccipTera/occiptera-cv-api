@@ -69,6 +69,8 @@ FRAME_LINK_SECONDS = 300
 
 # The closed reasons a candidate can be disabled for (code -> text).
 DISABLED = {
+    "version-not-ready": NOT_READY,
+    "no-frames": NO_FRAMES,
     "family": FAMILY_NOT_YET,
     "not-yet": NOT_YET,
     "no-machine": NO_MACHINE,
@@ -111,6 +113,10 @@ class EvaluationService:
     def _contract_family(facts: dict[str, Any]):
         return load_training_contract().family(facts["family"])
 
+    def _model_path_ok(self, run_id: str, model_path: Any) -> bool:
+        """True when the run's model path is the one this API would have recorded (the one check for start and the listing)."""
+        return model_path == f"blob://{self._container_name}/{keys.training_key(run_id, WEIGHTS_BLOB)}"
+
     async def _model_row(self, run_id: str) -> dict[str, Any] | None:
         """The training run row when it is COMPLETED with the model path this API would have recorded, else None."""
         try:
@@ -120,18 +126,18 @@ class EvaluationService:
             raise PackageStorageError from None
         if row is None or str(row.get("status", "")).upper() != "COMPLETED":
             return None
-        if row.get("modelPath") != f"blob://{self._container_name}/{keys.training_key(run_id, WEIGHTS_BLOB)}":
+        if not self._model_path_ok(run_id, row.get("modelPath")):
             return None
         return row
 
-    async def _training_dispatch(self, row: dict[str, Any], run_id: str, *, strict: bool) -> RunRecord | None:
+    async def _training_dispatch(self, job_id_raw: Any, run_id: str, *, strict: bool) -> RunRecord | None:
         """The training run's dispatch row: where it was placed.
 
         ``strict`` (a start) fails closed: no dispatch service, no job id, a missing row or an unreadable one is a refusal, never
         a guess of "cloud". Without it (a listing) a row that cannot be read answers None.
         """
         runs = self._c.services.get("runs")
-        job_id = _text(row.get("annotationJobId"))
+        job_id = _text(job_id_raw)
         if runs is None or not job_id:
             if strict:
                 raise HTTPException(status_code=409 if runs is not None else 503, detail=NOT_YET)
@@ -155,16 +161,22 @@ class EvaluationService:
             return "unknown"
         return "machine" if trained.on_machine and trained.pool_id else "cloud"
 
-    async def _machine_ready(self, pool_id: str, user_id: int) -> bool:
+    async def _ready_pools(self, user_id: int) -> set[str]:
+        """The pools where one of the user's machines can take the kind (one machine listing; empty when it cannot be read)."""
         compute = self._c.services.get("compute")
-        if compute is None or not pool_id:
-            return False
+        if compute is None:
+            return set()
         try:
-            machines = [m for m in await compute.list_machines(user_id) if not m.revoked and m.pool_id == pool_id]
+            machines = [m for m in await compute.list_machines(user_id) if not m.revoked]
         except Exception:  # noqa: BLE001
             logger.warning("Machines could not be listed", exc_info=True)
-            return False
-        return any(JobKind.MODEL_EVALUATE.value in compute.allowed_kinds_for(m) for m in machines)
+            return set()
+        return {
+            m.pool_id for m in machines if m.pool_id and JobKind.MODEL_EVALUATE.value in compute.allowed_kinds_for(m)
+        }
+
+    async def _machine_ready(self, pool_id: str, user_id: int) -> bool:
+        return bool(pool_id) and pool_id in await self._ready_pools(user_id)
 
     async def _place(self, trained: RunRecord | None, user_id: int) -> Placement:
         """Where an evaluation of this training run runs. The only place that decides.
@@ -228,25 +240,29 @@ class EvaluationService:
         for ds in await datasets.list_for_user(user):
             for v in await versions.list_for_dataset(ds):
                 index[v["versionId"]] = (ds, v)
+        # Only runs started on a version of the caller's datasets can be candidates: ask for exactly their jobs.
+        owned_jobs = {v["jobId"] for _, v in index.values()}
+        ready_pools = await self._ready_pools(int(user.user_id))
+        # What holds for every model on this version: it is ready, and has frames to score.
+        version_reason = "version-not-ready" if version.get("state") != "ready" else "no-frames" if not counts.get("all") else None
         training = self._c.services["training"]
         items: list[dict[str, Any]] = []
-        for run in await training.list_runs():
+        for run in await training.list_runs(job_ids=owned_jobs):
             found = index.get(run.get("versionId") or "")
-            if found is None or run["status"] != "COMPLETED" or not run.get("modelPath"):
+            if found is None or run["status"] != "COMPLETED" or not self._model_path_ok(run["runId"], run.get("modelPath")):
                 continue
-            items.append(await self._candidate(run, found, version, version_names, int(user.user_id)))
+            items.append(await self._candidate(run, found, version, version_names, ready_pools, version_reason))
         items.sort(key=lambda c: c["finishedAt"] or "", reverse=True)
-        return {"splits": splits, "models": [c for c in items if c is not None]}
+        return {"splits": splits, "models": items}
 
     async def _candidate(
         self, run: dict[str, Any], found: tuple[dict[str, Any], dict[str, Any]], version: dict[str, Any],
-        version_names: list[str], user_id: int,
+        version_names: list[str], ready_pools: set[str], version_reason: str | None,
     ) -> dict[str, Any]:
         ds, trained_on = found
         run_id = run["runId"]
         facts = await self._package.facts(run_id)
-        row = await self._c.services["training"].run_row(run_id) or {}
-        trained = await self._training_dispatch(row, run_id, strict=False)
+        trained = await self._training_dispatch(run.get("jobId"), run_id, strict=False)
         origin = self._origin(trained)
         metrics = await self._c.services["training"].get_run_metrics(run_id) or {}
         view: dict[str, Any] = {
@@ -261,13 +277,13 @@ class EvaluationService:
             "sameVideo": trained_on["versionId"] != version["versionId"] and trained_on["jobId"] == version["jobId"],
             "evaluable": False, "disabledReason": None, "disabledMessage": None,
         }
-        reason: str | None = None
+        reason: str | None = version_reason
         model_names: list[str] = facts["classNames"] if facts else []
         family = self._contract_family(facts) if facts else None
         if facts is None or family is None or family.evaluation is None:
-            reason = "family"
+            reason = reason or "family"
         elif not model_names or not version_names:
-            reason = "classes-unreadable"
+            reason = reason or "classes-unreadable"
         else:
             try:
                 shared = build_class_map(model_names, version_names)
@@ -280,10 +296,10 @@ class EvaluationService:
                 "versionOnly": [n for n in version_names if n not in model_set],
             }
             if not shared:
-                reason = "no-class-in-common"
+                reason = reason or "no-class-in-common"
         if reason is None and origin != "machine":
             reason = "not-yet"
-        if reason is None and trained is not None and not await self._machine_ready(trained.pool_id, user_id):
+        if reason is None and trained is not None and trained.pool_id not in ready_pools:
             reason = "no-machine"
         if reason is None:
             view["evaluable"] = True
@@ -312,7 +328,7 @@ class EvaluationService:
         family = self._contract_family(facts) if facts else None
         if facts is None or family is None or family.evaluation is None:
             raise HTTPException(status_code=409, detail=FAMILY_NOT_YET)
-        trained = await self._training_dispatch(row, model_run_id, strict=True)
+        trained = await self._training_dispatch(row.get("annotationJobId"), model_run_id, strict=True)
         if self._origin(trained) != "machine":
             raise HTTPException(status_code=409, detail=NOT_YET)
 

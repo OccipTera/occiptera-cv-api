@@ -275,6 +275,54 @@ def test_other_reasons_a_model_is_disabled(ev_env, monkeypatch):
     assert client.get(url).json()["models"][0]["disabledReason"] == "classes-unreadable"
 
 
+def test_candidates_use_the_refusals_of_start_and_the_same_model_path_check(ev_env, monkeypatch):
+    client, c, version, _, state = ev_env
+    from occiplab_api.services.evaluation_service import service_for
+
+    service = service_for(c)
+    user = SimpleNamespace(user_id=USER_ID_BASE)
+    # a version that is not ready, or has no frames in any split, disables every model with the message start would give
+    not_ready = asyncio.run(service.candidates({}, {**version, "state": "failed"}, user))
+    assert not_ready["models"][0]["disabledReason"] == "version-not-ready" and not not_ready["models"][0]["evaluable"]
+
+    async def zero(job_id, version_id):
+        return {"val": 0, "train": 0, "all": 0}
+
+    with monkeypatch.context() as local:
+        local.setattr(service, "_split_counts", zero)
+        empty = asyncio.run(service.candidates({}, version, user))
+    assert empty["models"][0]["disabledReason"] == "no-frames"
+    assert empty["models"][0]["disabledMessage"] == "This version has no frames in that split."
+    # a run whose model path is not the one this API records is not listed (start would refuse it as having no weights)
+    asyncio.run(c.services["training"]._update_run(RUN, modelPath="blob://elsewhere/best.pt"))
+    assert client.get(f"{_base(version)}/evaluations/candidates").json()["models"] == []
+
+
+def test_candidates_ask_for_the_callers_jobs_and_list_the_machines_once(ev_env, monkeypatch):
+    client, c, version, _, state = ev_env
+    _seed_run(c, version["versionId"], run_id="train-" + "c" * 32)
+    seen = {"jobs": None, "machines": 0}
+    training = c.services["training"]
+    real_list = training.list_runs
+
+    async def list_runs(job_ids=None):
+        seen["jobs"] = job_ids
+        return await real_list(job_ids=job_ids)
+
+    monkeypatch.setattr(training, "list_runs", list_runs)
+    compute = c.services["compute"]
+    real_machines = compute.list_machines
+
+    async def counting(user_id):
+        seen["machines"] += 1
+        return await real_machines(user_id)
+
+    c.services["compute"] = SimpleNamespace(list_machines=counting, allowed_kinds_for=compute.allowed_kinds_for)
+    models = client.get(f"{_base(version)}/evaluations/candidates").json()["models"]
+    assert len(models) == 2 and all(m["evaluable"] for m in models)
+    assert seen["jobs"] == {JOB} and seen["machines"] == 1
+
+
 async def _none():
     return None
 
