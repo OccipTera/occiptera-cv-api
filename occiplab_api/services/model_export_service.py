@@ -215,7 +215,7 @@ class ModelExportService:
             "family": family_id,
             "format": fmt,
             "base_model": _text(row.get("modelId")),
-            "image_size": _image_size(settings),
+            "image_size": _image_size(settings, load_catalog().training_model(row.get("modelId"))),
             "weights_key": keys.training_key(run_id, WEIGHTS_BLOB),
             "weights_sha256": weights_sha,
             "export_key": keys.package_key(run_id, export_name(export_id, extension)),

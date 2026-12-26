@@ -426,3 +426,18 @@ def test_a_cancelled_request_keeps_its_slot_until_the_thread_returns():
         assert h._users == {}
 
     asyncio.run(go())
+
+
+def test_a_segmentation_run_without_an_image_size_reports_the_catalogue_size(env):
+    client, c = env
+    run = c.services["training"]._runs[RUN]
+    run["modelId"] = "rfdetr-seg-large"
+    run["settings"] = {"family": "rfdetr.segment", "task": "segment", "parameters": {}}
+    body = client.get(f"/api/v1/training-runs/{RUN}/package").json()
+    assert body["manifest"]["inputSize"] == 504 and body["manifest"]["family"] == "rfdetr.segment"
+
+
+def test_a_run_with_its_own_image_size_keeps_it(env):
+    client, _c = env
+    body = client.get(f"/api/v1/training-runs/{RUN}/package").json()
+    assert body["manifest"]["inputSize"] == 640
