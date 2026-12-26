@@ -1226,3 +1226,30 @@ def test_every_evaluation_route_checks_the_dataset_and_the_user():
     for route in routes:
         calls = _calls(route.dependant)
         assert require_dataset_access in calls and get_current_user in calls, route.path
+
+
+# Every failure text training_worker/handlers/evaluation.py can send. Listed here because the API cannot import the worker: when the
+# worker gains a reason, add it here and to model_evaluations._WORKER_REASONS, or it reads as the generic text.
+WORKER_FAILURE_TEXTS = (
+    "This kind of model cannot be evaluated yet.",  # EVALUATION_UNSUPPORTED
+    "The weights changed since the evaluation was requested. Open the model and try again.",  # WEIGHTS_CHANGED
+    "This split of the version has no frames to score.",  # NO_FRAMES
+    "The source video of this version is no longer available.",  # VIDEO_UNAVAILABLE
+    "The model could not be evaluated.",  # EVALUATION_FAILED
+    "The evaluation could not be confined on the cloud worker, so it did not start.",  # SANDBOX_UNAVAILABLE_EVALUATION
+    "This machine cannot confine the evaluation. Evaluations of models trained on your machines need a Windows machine with the connector.",
+)
+
+
+@pytest.mark.parametrize("text", WORKER_FAILURE_TEXTS)
+def test_every_worker_failure_text_is_shown_as_sent(text):
+    assert store.failure_reason(text) == text
+
+
+@pytest.mark.parametrize("text", ["evaluation_prefix is missing", "KeyError: 'x'", "", None, 7, "The model could not be evaluated. extra"])
+def test_unknown_failure_text_reads_generic(text):
+    assert store.failure_reason(text) == store.GENERIC
+
+
+def test_worker_texts_are_the_whole_worker_set():
+    assert set(WORKER_FAILURE_TEXTS) == set(store._WORKER_REASONS)

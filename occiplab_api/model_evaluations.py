@@ -44,7 +44,21 @@ GENERIC = "The evaluation could not be run."
 UNREADABLE = "The evaluation result could not be read."
 STOPPED = "The evaluation was stopped."
 EXPIRED = "The evaluation did not start in time. Try again."
+# The texts the training worker sends when it refuses an evaluation (training_worker/handlers/evaluation.py), word for word as the
+# design lists them. Internal contract errors the worker meets (a missing field, a key that does not match) are reported by the worker
+# as EVALUATION_FAILED, never with their own text, so nothing internal can reach the browser.
+_WORKER_REASONS = (
+    "This kind of model cannot be evaluated yet.",
+    "The weights changed since the evaluation was requested. Open the model and try again.",
+    "This split of the version has no frames to score.",
+    "The source video of this version is no longer available.",
+    "The model could not be evaluated.",
+    "The evaluation could not be confined on the cloud worker, so it did not start.",
+    "This machine cannot confine the evaluation. Evaluations of models trained on your machines need a Windows machine with the connector.",
+)
 _REASONS = frozenset({
+    *_WORKER_REASONS,
+    # Texts this API gives itself when it refuses a start.
     "The weights changed since the evaluation was requested. Open the model page and try again.",
     "This machine cannot confine the evaluation, so it did not start. Evaluations need a Windows machine with the connector.",
     "The model and this version have no class in common.",
