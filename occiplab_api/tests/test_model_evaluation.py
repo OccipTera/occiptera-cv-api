@@ -362,12 +362,19 @@ def test_start_queues_an_evaluation_on_the_machine_with_a_request_the_api_derive
         "version_prefix": keys.version_prefix(JOB, version["versionId"]),
         "artifact_container": c.settings.blob.training_container, "weights_key": f"{RUN}/models/best.pt",
         "weights_sha256": hashlib.sha256(WEIGHTS).hexdigest(), "weights_origin": "machine",
-        "result_prefix": f"evaluations/{JOB}/{evaluation_id}/", "family": "ultralytics.detect", "task": "detect",
+        "evaluation_prefix": f"evaluations/{JOB}/{evaluation_id}/", "family": "ultralytics.detect", "task": "detect",
         "predictor": "ultralytics", "metrics": ["precision", "recall", "map50", "map5095"], "image_size": 640,
-        "split": "val", "model_class_names": ["car"], "version_class_names": ["car"],
+        "split": "val", "class_names": ["car"], "version_class_names": ["car"],
         "source_video": request["source_video"], "max_frames": 5000,
     }
     assert request["source_video"]["key"] == keys.video_key(JOB, "clip.mp4")
+    # The names the training worker's check_request reads (docs/design/264-evaluate-model, part 2): a renamed key is refused there, three
+    # seconds into a run, so the message must carry every one of them.
+    worker_reads = {
+        "evaluation_id", "model_run_id", "family", "task", "class_names", "image_size", "weights_key", "weights_sha256", "weights_origin",
+        "version_id", "version_container", "version_prefix", "source_video", "split", "evaluation_prefix", "artifact_container", "max_frames",
+    }
+    assert worker_reads <= set(request)
     assert _listing(c) == [f"evaluations/{JOB}/{evaluation_id}.json"]
     record = json.loads(c.blob_client.download_bytes(c.settings.blob.training_container, _listing(c)[0]))
     assert (record["datasetId"], record["jobId"], record["versionId"], record["modelRunId"], record["userId"]) == (
