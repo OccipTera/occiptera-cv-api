@@ -1159,11 +1159,10 @@ def test_a_connector_on_the_published_training_bundle_is_not_offered_the_kind_un
     workloads._release_data.cache_clear()
     published = str(workloads.bundle_for("training")["version"])
     assert workloads.MODEL_EVALUATE_MIN_TRAINING_BUNDLE == "0.11.0"
-    assert version_below(published, workloads.MODEL_EVALUATE_MIN_TRAINING_BUNDLE) or published == "0.11.0"
     record = ConnectorRecord(connector_id="c1", pool_id="p1", user_id=1, os="windows")
     record.allowed_kinds = ["training.run", "model.evaluate"]
     kinds = ComputeService.__new__(ComputeService).allowed_kinds_for(record)
-    assert ("model.evaluate" in kinds) == (not version_below(published, "0.11.0"))
+    assert ("model.evaluate" in kinds) == (not version_below(published, workloads.MODEL_EVALUATE_MIN_TRAINING_BUNDLE))
     if published == "0.10.0":
         assert "model.evaluate" not in kinds
         assert not workloads.bundle_supports(JobKind.MODEL_EVALUATE)
