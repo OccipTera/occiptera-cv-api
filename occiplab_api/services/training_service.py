@@ -94,7 +94,7 @@ def _epoch_view(point: dict[str, Any]) -> dict[str, Any]:
             view[metric_id] = value
     return view
 
-def _run_family(run: dict[str, Any]) -> str:
+def run_family(run: dict[str, Any]) -> str:
     """The run's training family: its settings, else the base model's, else the contract's first family."""
     settings = run.get("settings")
     family = settings.get("family") if isinstance(settings, dict) else None
@@ -363,7 +363,7 @@ class TrainingService:
             "modelPath": run.get("modelPath"),
             "error": run.get("error"),
             "finalMetrics": run.get("finalMetrics"),
-            "family": _run_family(run),
+            "family": run_family(run),
             "epochs": [_epoch_view(p) for p in metrics if isinstance(p, dict)],
         }
         documents = await self._read_result_documents(run_id, run)

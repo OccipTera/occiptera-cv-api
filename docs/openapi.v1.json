@@ -2698,6 +2698,18 @@
             "title": "Datasetname",
             "type": "string"
           },
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The training family of the run's model (its settings, else the base model's); null when it cannot be read",
+            "title": "Family"
+          },
           "finalMetrics": {
             "anyOf": [
               {

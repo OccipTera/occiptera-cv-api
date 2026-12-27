@@ -33,6 +33,7 @@ from occiplab_api.dependencies import (
 from occiplab_api.dispatch.service import RunConflict, RunLimitReached, RunNotFound
 from occiplab_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from occiplab_api.model_visibility import is_published
+from occiplab_api.services.training_service import run_family
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ class LibraryModel(CamelModel):
     finished_at: str | None = None
     final_metrics: dict[str, Any] | None = None
     size_bytes: int | None = None
+    family: str | None = Field(default=None, description="The training family of the run's model (its settings, else the base model's); null when it cannot be read")
     tools: list[str] = Field(default_factory=list, description="Tools this model can be used with: evaluate (trained on a machine, in a family that can be scored)")
 
 
@@ -325,6 +327,14 @@ async def _can_evaluate(request: Request, run: dict[str, Any], limit: asyncio.Se
         return False
 
 
+def _family_of(run: dict[str, Any]) -> str | None:
+    try:
+        return run_family(run)
+    except Exception:  # noqa: BLE001 - the family is a label; never fail the list over it
+        logger.warning("Could not read the family of run %s", run.get("runId"), exc_info=True)
+        return None
+
+
 def _model_row(
     run: dict[str, Any], found: dict[str, Any], final_metrics: Any, size_bytes: int | None = None, tools: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -333,7 +343,7 @@ def _model_row(
         "runId": run["runId"], "jobId": str(run["jobId"]), "datasetId": dataset["datasetId"], "datasetName": dataset["name"],
         "versionId": version["versionId"], "versionName": version["name"], "versionNumber": version["number"],
         "modelId": run.get("modelId"), "startedAt": run.get("startedAt"), "finishedAt": run.get("finishedAt"),
-        "finalMetrics": final_metrics, "sizeBytes": size_bytes, "tools": tools or [],
+        "finalMetrics": final_metrics, "sizeBytes": size_bytes, "family": _family_of(run), "tools": tools or [],
     }
 
 
