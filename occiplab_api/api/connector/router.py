@@ -57,6 +57,7 @@ _STOP_MESSAGES = {
     "oom": "The run stopped on the machine (it ran out of memory).",
     "timeout": "The run stopped on the machine (it reached its time limit).",
     "cancelled": "The run was cancelled on the machine.",
+    "disk_limit": "The run stopped on the machine (it used more disk space than its limit).",
 }
 _RETRYABLE_STOPS = {"crashed", "oom"}
 
