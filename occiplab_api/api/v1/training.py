@@ -103,6 +103,7 @@ class TrainingRunSummary(CamelModel):
     error: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
+    published: bool = True
     placement: Placement | None = None
     waiting: Waiting | None = None
 
@@ -417,6 +418,22 @@ async def get_training_run(
     elif include:
         raise HTTPException(status_code=400, detail="Unknown include value. Allowed: metrics.")
     return detail
+
+
+@router.post("/api/v1/training-runs/{run_id}/publish", response_model=TrainingRunDetail,
+             dependencies=[Depends(require_run_access)],
+             operation_id="trainingRuns_publish", summary="Publish a finished training run's model")
+async def publish_training_run(run_id: str, request: Request, user: User = Depends(get_current_user)):
+    """Makes the model of a COMPLETED run appear in the Models library and available to export and
+    evaluate. Publishing again is a no-op. Any other status is a 409."""
+    await _run_owner_check(run_id, user, request)
+    try:
+        await get_training_service(request).publish_run(run_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Training run not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Only a completed training run can be published.") from exc
+    return await _summary(request, run_id, user)
 
 
 @router.post("/api/v1/training-runs/{run_id}/cancel", status_code=202, response_model=TrainingRunSummary,

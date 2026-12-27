@@ -39,6 +39,7 @@ from occiplab_api.audit import audit
 from occiplab_api.compute.placement import MACHINE, Placement
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.dispatch.service import RunConflict, RunLimitReached, RunNotFound
+from occiplab_api.model_visibility import is_published
 from occiplab_api.services.model_package import PackageStorageError, _text
 
 logger = logging.getLogger(__name__)
@@ -132,7 +133,7 @@ class EvaluationService:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Run %s could not be read (%s)", run_id, type(exc).__name__)
             raise PackageStorageError from None
-        if row is None or str(row.get("status", "")).upper() != "COMPLETED":
+        if row is None or str(row.get("status", "")).upper() != "COMPLETED" or not is_published(row):
             return None
         if not self._model_path_ok(run_id, row.get("modelPath")):
             return None
@@ -257,7 +258,7 @@ class EvaluationService:
         items: list[dict[str, Any]] = []
         for run in await training.list_runs(job_ids=owned_jobs):
             found = index.get(run.get("versionId") or "")
-            if found is None or run["status"] != "COMPLETED" or not self._model_path_ok(run["runId"], run.get("modelPath")):
+            if found is None or run["status"] != "COMPLETED" or not is_published(run) or not self._model_path_ok(run["runId"], run.get("modelPath")):
                 continue
             items.append(await self._candidate(run, found, version, version_names, ready_pools, version_reason))
         items.sort(key=lambda c: c["finishedAt"] or "", reverse=True)

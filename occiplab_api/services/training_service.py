@@ -36,6 +36,7 @@ from occiplab_api.compute.placement import Placement
 from occiplab_api.config.container import Container
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.errors import TRAINING_FAILED
+from occiplab_api.model_visibility import is_published
 from occiplab_api.storage import entities
 
 logger = logging.getLogger(__name__)
@@ -333,6 +334,7 @@ class TrainingService:
                 "error": run.get("error"),
                 "startedAt": run.get("startedAt"),
                 "finishedAt": run.get("finishedAt"),
+                "published": is_published(run),
             }
             for run_id, run in self._runs.items()
             if isinstance(run, dict)
@@ -627,6 +629,7 @@ class TrainingService:
     ) -> None:
         await self._update_run(
             run_id, status="COMPLETED", percent=100.0, modelPath=model_path, finalMetrics=metrics,
+            published=False,
         )
         await self._record_training_link(job_id, run_id, completed=True)
         await self._persist_run(run_id)
@@ -640,6 +643,20 @@ class TrainingService:
             error=None,
         )
         await self._publish_end(run_id, "COMPLETED")
+
+    async def publish_run(self, run_id: str) -> dict[str, Any]:
+        """Make a finished run's model visible. Idempotent. ``KeyError``: unknown run; ``ValueError``: not COMPLETED."""
+        await self._ensure_loaded()
+        run = self._runs.get(run_id)
+        if not isinstance(run, dict):
+            raise KeyError(run_id)
+        if str(run.get("status", "")).upper() != "COMPLETED":
+            raise ValueError("Only a completed run can be published.")
+        if is_published(run):
+            return dict(run)
+        run["published"] = True
+        await self._persist_run(run_id)
+        return dict(run)
 
     async def _finalize_failed(self, run_id: str, safe_error: str) -> None:
         await self._update_run(run_id, status="FAILED", percent=0.0, error=safe_error)

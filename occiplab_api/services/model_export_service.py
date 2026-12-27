@@ -42,6 +42,7 @@ from occiplab_api.audit import audit
 from occiplab_api.compute.placement import MACHINE, Placement, PlacementNotAllowed
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.dispatch.service import RunConflict, RunLimitReached, RunNotFound
+from occiplab_api.model_visibility import is_published
 from occiplab_api.services.model_package import PackageStorageError, _image_size, _text
 
 logger = logging.getLogger(__name__)
@@ -88,7 +89,7 @@ class ModelExportService:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Run %s could not be read (%s)", run_id, type(exc).__name__)
             raise PackageStorageError from None
-        if row is None or str(row.get("status", "")).upper() != "COMPLETED":
+        if row is None or str(row.get("status", "")).upper() != "COMPLETED" or not is_published(row):
             return None
         if row.get("modelPath") != f"blob://{self._container_name}/{keys.training_key(run_id, WEIGHTS_BLOB)}":
             return None
