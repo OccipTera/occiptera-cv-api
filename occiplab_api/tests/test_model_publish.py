@@ -154,3 +154,34 @@ def test_a_machine_trained_run_gets_the_flag_too(ev_env):
     run = SimpleNamespace(attempt_id=run_id, job_id=JOB, result={"modelPath": "blob://x/best.pt", "metrics_final": {}}, error=None)
     asyncio.run(_training(c)._on_run_completed(run))
     assert _training(c)._runs[run_id]["status"] == "COMPLETED" and _training(c)._runs[run_id]["published"] is False
+
+def test_a_replayed_completion_keeps_a_published_run_published(ev_env):
+    client, c, *_ = ev_env
+    run_id = "train-" + "f" * 32
+    asyncio.run(_training(c)._update_run(run_id, status="TRAINING", annotationJobId=JOB))
+    asyncio.run(_training(c)._finalize_completed(run_id, JOB, None, {}))
+    assert client.post(f"/api/v1/training-runs/{run_id}/publish").status_code == 200
+    asyncio.run(_training(c)._finalize_completed(run_id, JOB, None, {}))
+    assert _training(c)._runs[run_id]["published"] is True
+
+
+def test_publishing_is_audited_once_and_a_failed_store_rolls_back(ev_env, monkeypatch, caplog):
+    import logging
+
+    client, c, *_ = ev_env
+    _unpublish(c)
+    with caplog.at_level(logging.INFO):
+        client.post(f"/api/v1/training-runs/{RUN}/publish")
+        client.post(f"/api/v1/training-runs/{RUN}/publish")
+    assert len([r for r in caplog.records if getattr(r, "audit_event", "") == "model.published"]) == 1
+    _unpublish(c)
+
+    async def boom(run_id):
+        raise RuntimeError("storage down")
+
+    monkeypatch.setattr(_training(c), "_persist_run", boom)
+    try:
+        asyncio.run(_training(c).publish_run(RUN))
+    except RuntimeError:
+        pass
+    assert _training(c)._runs[RUN]["published"] is False

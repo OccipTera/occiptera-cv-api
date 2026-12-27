@@ -32,6 +32,7 @@ from occiplab_api.api.schemas import (
     placement_view,
     waiting_view,
 )
+from occiplab_api.audit import audit
 from occiplab_api.auth.access import require_job_access, require_run_access
 from occiplab_api.auth.ownership import (
     ensure_job_owner,
@@ -422,17 +423,22 @@ async def get_training_run(
 
 @router.post("/api/v1/training-runs/{run_id}/publish", response_model=TrainingRunDetail,
              dependencies=[Depends(require_run_access)],
-             operation_id="trainingRuns_publish", summary="Publish a finished training run's model")
+             operation_id="trainingRuns_publish", summary="Publish a finished training run's model (a visibility rule only: the owner's weights and package downloads are not gated by it)")
 async def publish_training_run(run_id: str, request: Request, user: User = Depends(get_current_user)):
     """Makes the model of a COMPLETED run appear in the Models library and available to export and
-    evaluate. Publishing again is a no-op. Any other status is a 409."""
+    evaluate. Publishing again is a no-op. Any other status is a 409.
+
+    Publishing is a visibility rule only: it does not gate the owner's own downloads of the weights or the package,
+    which stay available before and after."""
     await _run_owner_check(run_id, user, request)
     try:
-        await get_training_service(request).publish_run(run_id)
+        changed = await get_training_service(request).publish_run(run_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Training run not found.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail="Only a completed training run can be published.") from exc
+    if changed:
+        audit("model.published", user=user.user_id, run=run_id)
     return await _summary(request, run_id, user)
 
 

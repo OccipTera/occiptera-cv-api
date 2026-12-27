@@ -11443,7 +11443,7 @@
     },
     "/api/v1/training-runs/{run_id}/publish": {
       "post": {
-        "description": "Makes the model of a COMPLETED run appear in the Models library and available to export and\nevaluate. Publishing again is a no-op. Any other status is a 409.",
+        "description": "Makes the model of a COMPLETED run appear in the Models library and available to export and\nevaluate. Publishing again is a no-op. Any other status is a 409.\n\nPublishing is a visibility rule only: it does not gate the owner's own downloads of the weights or the package,\nwhich stay available before and after.",
         "operationId": "trainingRuns_publish",
         "parameters": [
           {
@@ -11478,7 +11478,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Publish a finished training run's model",
+        "summary": "Publish a finished training run's model (a visibility rule only: the owner's weights and package downloads are not gated by it)",
         "tags": [
           "Training runs"
         ]
