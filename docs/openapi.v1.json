@@ -5323,6 +5323,11 @@
               }
             ]
           },
+          "published": {
+            "default": true,
+            "title": "Published",
+            "type": "boolean"
+          },
           "runId": {
             "title": "Runid",
             "type": "string"
@@ -5447,6 +5452,11 @@
                 "type": "null"
               }
             ]
+          },
+          "published": {
+            "default": true,
+            "title": "Published",
+            "type": "boolean"
           },
           "runId": {
             "title": "Runid",
@@ -11426,6 +11436,49 @@
           }
         },
         "summary": "Download model.json or a licence file of a run's package",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/publish": {
+      "post": {
+        "description": "Makes the model of a COMPLETED run appear in the Models library and available to export and\nevaluate. Publishing again is a no-op. Any other status is a 409.\n\nPublishing is a visibility rule only: it does not gate the owner's own downloads of the weights or the package,\nwhich stay available before and after.",
+        "operationId": "trainingRuns_publish",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainingRunDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish a finished training run's model (a visibility rule only: the owner's weights and package downloads are not gated by it)",
         "tags": [
           "Training runs"
         ]

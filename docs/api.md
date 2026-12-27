@@ -195,6 +195,7 @@
 | GET | `/api/v1/training-runs/{run_id}/exports/{export_id}/download` | Download a completed export | `trainingRuns_exportDownload` |
 | GET | `/api/v1/training-runs/{run_id}/package` | The model package of a completed run | `trainingRuns_package` |
 | GET | `/api/v1/training-runs/{run_id}/package/files/{name}` | Download model.json or a licence file of a run's package | `trainingRuns_packageFile` |
+| POST | `/api/v1/training-runs/{run_id}/publish` | Publish a finished training run's model (a visibility rule only: the owner's weights and package downloads are not gated by it) | `trainingRuns_publish` |
 
 ## Video uploads
 

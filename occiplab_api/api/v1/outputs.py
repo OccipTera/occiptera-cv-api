@@ -32,6 +32,7 @@ from occiplab_api.dependencies import (
 )
 from occiplab_api.dispatch.service import RunConflict, RunLimitReached, RunNotFound
 from occiplab_api.idempotency import IdempotencyStore, fingerprint, validate_key
+from occiplab_api.model_visibility import is_published
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +105,7 @@ async def _outputs(request: Request, job_id: str, version_id: str | None) -> lis
     for run in await get_training_service(request).list_runs(job_ids={job_id}):
         if not run.get("versionId") or (version_id and run["versionId"] != version_id):
             continue
-        done = run["status"] == "COMPLETED" and bool(run.get("modelPath"))
+        done = run["status"] == "COMPLETED" and bool(run.get("modelPath")) and is_published(run)
         found.append({
             "outputId": run["runId"], "tool": "train", "kind": "training", "jobId": job_id, "versionId": run["versionId"],
             "settings": {"modelId": run.get("modelId"), **(run.get("settings") or {})},
@@ -281,7 +282,7 @@ async def library_models(request: Request, user: User = Depends(get_current_user
     qualifying: list[tuple[dict[str, Any], dict[str, Any], Any]] = []
     for run in await get_training_service(request).list_runs():
         found = index.get(run.get("versionId") or "")
-        if found is None or run["status"] != "COMPLETED" or not run.get("modelPath"):
+        if found is None or run["status"] != "COMPLETED" or not run.get("modelPath") or not is_published(run):
             continue
         metrics = await get_training_service(request).get_run_metrics(run["runId"])
         qualifying.append((run, found, (metrics or {}).get("finalMetrics")))

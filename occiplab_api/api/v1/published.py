@@ -30,6 +30,7 @@ from occiplab_api.dependencies import (
     get_version_service,
 )
 from occiplab_api.idempotency import IdempotencyStore, fingerprint, validate_key
+from occiplab_api.model_visibility import is_published
 from occiplab_api.readiness import with_readiness
 from occiplab_api.services.evaluation_service import EvaluationNotFound
 from occiplab_api.services.health_service import HealthRefused
@@ -595,7 +596,7 @@ async def get_model(run_id: str, request: Request, user: User = Depends(get_curr
     training = get_training_service(request)
     run = next((r for r in await training.list_runs() if r["runId"] == run_id), None)
     found = (await outputs_api.version_index(request, user)).get(run["versionId"] or "") if run else None
-    if run is None or found is None:
+    if run is None or found is None or not is_published(run):
         raise HTTPException(status_code=404, detail="Training run not found.")
     metrics = await training.get_run_metrics(run_id) or {}
     base = outputs_api._model_row(run, found, metrics.get("finalMetrics"))

@@ -36,6 +36,7 @@ from occiplab_api.compute.placement import Placement
 from occiplab_api.config.container import Container
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.errors import TRAINING_FAILED
+from occiplab_api.model_visibility import is_published
 from occiplab_api.storage import entities
 
 logger = logging.getLogger(__name__)
@@ -333,6 +334,7 @@ class TrainingService:
                 "error": run.get("error"),
                 "startedAt": run.get("startedAt"),
                 "finishedAt": run.get("finishedAt"),
+                "published": is_published(run),
             }
             for run_id, run in self._runs.items()
             if isinstance(run, dict)
@@ -625,8 +627,12 @@ class TrainingService:
     async def _finalize_completed(
         self, run_id: str, job_id: str, model_path: str | None, metrics: Any
     ) -> None:
+        # A replayed completion (the repair pass, the run listener) must not hide a model its owner already published.
+        existing = self._runs.get(run_id)
+        keep = isinstance(existing, dict) and existing.get("published") is True
         await self._update_run(
             run_id, status="COMPLETED", percent=100.0, modelPath=model_path, finalMetrics=metrics,
+            published=keep,
         )
         await self._record_training_link(job_id, run_id, completed=True)
         await self._persist_run(run_id)
@@ -640,6 +646,27 @@ class TrainingService:
             error=None,
         )
         await self._publish_end(run_id, "COMPLETED")
+
+    async def publish_run(self, run_id: str) -> bool:
+        """Make a finished run's model visible; True when it changed, False when it already was. Idempotent.
+
+        ``KeyError``: unknown run; ``ValueError``: not COMPLETED. The row is stored first: if that fails the in-memory flag is put back.
+        """
+        await self._ensure_loaded()
+        run = self._runs.get(run_id)
+        if not isinstance(run, dict):
+            raise KeyError(run_id)
+        if str(run.get("status", "")).upper() != "COMPLETED":
+            raise ValueError("Only a completed run can be published.")
+        if is_published(run):
+            return False
+        run["published"] = True
+        try:
+            await self._persist_run(run_id)
+        except Exception:
+            run["published"] = False
+            raise
+        return True
 
     async def _finalize_failed(self, run_id: str, safe_error: str) -> None:
         await self._update_run(run_id, status="FAILED", percent=0.0, error=safe_error)
