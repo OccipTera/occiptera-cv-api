@@ -9,8 +9,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from cvf_core.blob import keys
 from occiplab_api.auth.service import USER_ID_BASE
+from occiplab_api.services.model_export_service import NO_MODEL
 from occiplab_api.tests.test_model_evaluation import (  # noqa: F401  (ev_env and env are fixtures)
     RUN,
     _base,
@@ -20,7 +20,6 @@ from occiplab_api.tests.test_model_evaluation import (  # noqa: F401  (ev_env an
     env,
     ev_env,
 )
-from occiplab_api.services.model_export_service import NO_MODEL
 from occiplab_api.tests.test_model_export import _seed_job
 from occiplab_api.tests.test_versions_api import JOB
 
