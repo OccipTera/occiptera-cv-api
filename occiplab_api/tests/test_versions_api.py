@@ -501,3 +501,21 @@ def test_a_publish_shows_in_the_activity_center_as_running_then_done(env, monkey
     assert [e for e in client.get("/api/v1/me/activity").json()["items"] if e["kind"] == "publish"] == []
     told = {n["source"]["versionId"]: n["type"] for n in client.get("/api/v1/me/notifications").json()["items"]}
     assert told == {first["versionId"]: "publish.completed", second["versionId"]: "publish.completed"}
+
+
+def test_the_models_library_carries_the_family_of_each_model(env):
+    client, container = env
+    import asyncio
+
+    version = _ready_version(client)
+    done = dict(status="COMPLETED", annotationJobId=JOB, versionId=version["versionId"], modelPath="blob://x/best.pt",
+                startedAt="2026-11-19T10:00:00+00:00", finishedAt="2026-11-19T10:30:00+00:00")
+    asyncio.run(container.services["training"]._update_run("train-7", modelId="yolov8n", settings={"family": "yolo-seg"}, **done))
+    asyncio.run(container.services["training"]._update_run("train-8", modelId="yolov8n", **done))
+    asyncio.run(container.services["training"]._update_run("train-9", modelId="no-such-model", **done))
+    by_run = {m["runId"]: m for m in client.get("/api/v1/models").json()}
+    from occiplab_api.services.training_service import run_family
+
+    assert by_run["train-7"]["family"] == "yolo-seg"
+    assert by_run["train-8"]["family"] == run_family({"modelId": "yolov8n"}) != "yolo-seg"
+    assert by_run["train-9"]["family"] == run_family({"modelId": "no-such-model"})
