@@ -282,7 +282,7 @@ class TrainingService:
             # percent per attempt. Publishing the raw stage-local figure here
             # would put the two on different scales and make it drop the
             # worker's lower-looking events together with their time left.
-            percent = overall_percent(RunState.RUNNING, "training", percent)
+            percent = overall_percent(RunState.RUNNING, str((extra or {}).get("stage") or "training"), percent)
         data: dict[str, Any] = {"percent": percent, "stage": "training", "runId": run_id}
         if status:
             data["trainingStatus"] = str(status)
@@ -702,7 +702,7 @@ class TrainingService:
         if isinstance(metrics, list):
             patch_values["metrics"] = metrics
         await self._update_run(run.attempt_id, persist=False, **patch_values)
-        await self.publish_log(run.attempt_id, "", progress_only=True)
+        await self.publish_log(run.attempt_id, "", progress_only=True, stage=run.stage)
 
     async def _on_run_completed(self, run) -> None:
         if isinstance(run.result.get("metrics"), list):

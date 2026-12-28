@@ -57,3 +57,16 @@ def test_worker_eta_keeps_updating_while_heartbeats_rise():
         assert float(snapshot["percent"]) == 73.0
 
     asyncio.run(go())
+
+
+def test_heartbeat_uses_the_runs_own_stage_for_the_overall_percent():
+    async def go():
+        publisher = EventPublisher(InMemoryStreams())
+        service = _service(publisher)
+        stage = "downloading"
+        await service._publish_realtime(
+            ATTEMPT, service._runs[ATTEMPT], "", "info", False, True, 50.0, "PREPARING", {"stage": stage})
+        snapshot = (await publisher.progress_snapshots([JOB]))[JOB]
+        assert float(snapshot["percent"]) == overall_percent(RunState.RUNNING, stage, 50.0)
+
+    asyncio.run(go())
