@@ -37,6 +37,7 @@ from occiplab_api.config.container import Container
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.errors import TRAINING_FAILED
 from occiplab_api.model_visibility import is_published
+from occiplab_api.progress import overall_percent
 from occiplab_api.storage import entities
 
 logger = logging.getLogger(__name__)
@@ -275,6 +276,13 @@ class TrainingService:
         name = "training.progress" if progress_only else (
             ("training.failed" if level == "error" else "training.completed") if done else "training.output"
         )
+        if progress_only:
+            # The worker's own events carry the overall percent (the internal
+            # events route converts them), and the publisher keeps one rising
+            # percent per attempt. Publishing the raw stage-local figure here
+            # would put the two on different scales and make it drop the
+            # worker's lower-looking events together with their time left.
+            percent = overall_percent(RunState.RUNNING, str((extra or {}).get("stage") or "training"), percent)
         data: dict[str, Any] = {"percent": percent, "stage": "training", "runId": run_id}
         if status:
             data["trainingStatus"] = str(status)
@@ -694,7 +702,7 @@ class TrainingService:
         if isinstance(metrics, list):
             patch_values["metrics"] = metrics
         await self._update_run(run.attempt_id, persist=False, **patch_values)
-        await self.publish_log(run.attempt_id, "", progress_only=True)
+        await self.publish_log(run.attempt_id, "", progress_only=True, stage=run.stage)
 
     async def _on_run_completed(self, run) -> None:
         if isinstance(run.result.get("metrics"), list):
