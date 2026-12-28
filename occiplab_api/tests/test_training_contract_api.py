@@ -38,6 +38,14 @@ def test_the_contract_route_serves_the_whole_contract(versions_env):
     assert segment["layout"] == "yolo-polygons"
 
 
+def test_the_training_models_listing_carries_the_display_names(versions_env):
+    client, _ = versions_env
+    items = {item["id"]: item for item in client.get("/api/v1/catalog/training-models").json()}
+    assert items["timm-convnext-tiny"]["name"] == "ConvNeXt-Tiny (timm)"
+    for model in load_catalog().training_models:
+        assert items[model.id]["name"] == model.name
+
+
 def test_the_training_models_listing_carries_the_family(versions_env):
     client, _ = versions_env
     items = client.get("/api/v1/catalog/training-models").json()

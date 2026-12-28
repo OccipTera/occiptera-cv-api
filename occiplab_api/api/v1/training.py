@@ -572,7 +572,7 @@ async def training_models(user: User = Depends(get_current_user)):
     for m in load_catalog().training_models:
         licence = effective_licence(m.id)
         items.append({
-            "id": m.id, "name": m.id, "family": m.family, "tier": effective_tier(m.id),
+            "id": m.id, "name": m.name, "family": m.family, "tier": effective_tier(m.id),
             "licence": licence_json(licence) if licence is not None else None,
         })
     return items
