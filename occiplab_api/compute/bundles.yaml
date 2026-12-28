@@ -4,6 +4,6 @@ bundles:
     manifestSha256: "a8266c5974facdee9a19a37cf1410f3de15bca1740d483573c4ed790ec9cd235"
     platforms: ["win-x64"]
   training:
-    version: "0.12.2"
-    manifestSha256: "37c9f68679e8af85577a2da0a80d354a5b38ff54a0bb7f39e9a0921f1aa2f8e4"
+    version: "0.12.3"
+    manifestSha256: "1bbf254a71eaadd8d1c5ea4767e95ecf3d35d72278f011c3042111736f75fc1d"
     platforms: ["win-x64"]
