@@ -41,6 +41,8 @@ Connection, auth and storage variables are documented in `backend/.env.example`.
 | `HEALTH_MAX_ACTIVE_PER_USER` | int | `2` | ≥ 0 and ≤ 1000 | Most dataset-health checks one user can have queued or running at once. 0 means no limit. |
 | `HEALTH_MAX_FAILED_PER_VERSION` | int | `3` | ≥ 1 and ≤ 100 | Failed dataset-health attempts after which a version is not checked again until the cause is fixed. |
 | `HEALTH_MAX_SECONDS` | int | `1200` | ≥ 60 and ≤ 7200 | Wall-clock limit of one dataset-health check (decoding the video is most of it). |
+| `HEALTH_MAX_STAGED_FILES` | int | `50000` | ≥ 100 and ≤ 1e+06 | Most files one dataset-health check stages from a dataset version; a larger version is refused before anything is downloaded. |
+| `HEALTH_MAX_STAGED_BYTES` | int | `536870912` | ≥ 1.04858e+06 and ≤ 1.71799e+10 | Most bytes one dataset-health check stages from a dataset version; a larger version is refused before anything is downloaded. |
 | `PUBLISH_COPY_WORKERS` | int | `16` | ≥ 1 and ≤ 64 | Storage requests a dataset-version build runs side by side (one per frame: read, write and copy its masks). The build waits on storage, not the CPU, so more is faster until the storage account throttles. |
 | `STAGING_TRANSFER_CONCURRENCY` | int | `16` | ≥ 1 and ≤ 64 | Blob transfers the staging area (stage_prefix, publish_directory) runs side by side. The transfers wait on storage, not the CPU, so more is faster until the storage account throttles. |
 | `STAGING_DATASET_MAX_BYTES` | int | `2147483648` | ≥ 0 and ≤ 1.09951e+12 | Most bytes the API stages for one dataset; a larger dataset is refused before anything is downloaded. It limits what the API stages locally, not what the workers read. 0 means no limit. |
