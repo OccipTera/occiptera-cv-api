@@ -1042,6 +1042,8 @@ class TrackingService:
                     pass
 
         await self._jobs.delete_job(job_id)
+        # A try-out of this video that started while the job was being deleted: the job is gone now, so a start that looks later undoes itself.
+        orphaned.extend(await self._remove_predictions_on_video(job_id))
         return orphaned
 
 

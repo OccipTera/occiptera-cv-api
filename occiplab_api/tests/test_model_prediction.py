@@ -984,36 +984,219 @@ def test_a_read_that_finds_another_video_is_404(pr_env):
         assert client.get(f"{_base()}/{prediction_id}{path}").status_code == 404, path
 
 
-def test_a_model_deleted_in_the_middle_of_a_start_leaves_no_record_and_no_queued_run(pr_env, monkeypatch):
-    from occiplab_api.services import prediction_service
+def _change(c, what):
+    """Make the model or the source video change, through the real services, as a delete racing a start would."""
+    if what == "model gone":
+        c.services["training"]._runs.pop(RUN, None)
+        c.run_repo._rows.pop((JOB, RUN), None)
+    elif what == "job gone":
+        asyncio.run(c.services["job"].delete_job(JOB))
+    elif what == "video changed":
+        job = c.services["job"].get_live(JOB)
+        job.video_file = "other.mp4"
+        asyncio.run(c.services["job"].persist(job))
+    elif what == "video replaced in place":
+        c.blob_client.upload_bytes(b"a different video", c.settings.blob.video_container, keys.video_key(JOB, "clip.mp4"))
 
+
+CHANGES = ["model gone", "job gone", "video changed", "video replaced in place"]
+
+
+@pytest.mark.parametrize("what", CHANGES)
+def test_a_change_between_the_record_and_the_queueing_leaves_no_record_and_no_queued_run(pr_env, monkeypatch, what):
     client, c, line, _ = pr_env
-    calls = []
+    original = store.write_marker
 
-    async def gone(self, run_id, source):
-        calls.append(1)
-        return False
+    def marker_then_change(*args, **kwargs):
+        original(*args, **kwargs)
+        _change(c, what)
 
-    monkeypatch.setattr(prediction_service.PredictionService, "_intact", gone)
+    monkeypatch.setattr(store, "write_marker", marker_then_change)
     assert _video(client).status_code == 404
-    assert _image(client).status_code == 404
-    assert calls and not line.rows and _blobs(c) == []
+    assert not line.rows and _blobs(c) == []
 
 
-def test_a_delete_after_the_run_is_queued_stops_the_run_and_leaves_nothing(pr_env, monkeypatch):
-    from occiplab_api.services import prediction_service
+@pytest.mark.parametrize("what", CHANGES)
+def test_a_change_after_the_run_is_queued_stops_the_run_and_leaves_nothing(pr_env, monkeypatch, what):
+    from occiplab_api.dispatch.service import RunService
 
     client, c, line, _ = pr_env
-    answers = iter([True, False])
+    original = RunService.start_run
 
-    async def second_look_fails(self, run_id, source):
-        return next(answers)
+    async def queue_then_change(self, *args, **kwargs):
+        run = await original(self, *args, **kwargs)
+        await asyncio.to_thread(_change, c, what)
+        return run
 
-    monkeypatch.setattr(prediction_service.PredictionService, "_intact", second_look_fails)
-    res = _video(client)
-    assert res.status_code == 404 and _blobs(c) == []
+    monkeypatch.setattr(RunService, "start_run", queue_then_change)
+    assert _video(client).status_code == 404
+    assert _blobs(c) == []
     (prediction_id,) = line.rows
     assert _dispatch(c, prediction_id).state is RunState.CANCELLED
+
+
+def test_a_model_change_between_the_record_and_the_queueing_also_undoes_an_image_start(pr_env, monkeypatch):
+    client, c, line, _ = pr_env
+    original = store.write_image
+
+    def image_then_change(*args, **kwargs):
+        original(*args, **kwargs)
+        _change(c, "model gone")
+
+    monkeypatch.setattr(store, "write_image", image_then_change)
+    assert _image(client).status_code == 404
+    assert not line.rows and _blobs(c) == []
+
+
+def test_an_error_reading_the_model_or_the_job_after_the_record_undoes_the_start(pr_env, monkeypatch):
+    client, c, line, _ = pr_env
+
+    async def broken(*args, **kwargs):
+        raise OSError("table down")
+
+    original = store.write_marker
+
+    def marker_then_break(*args, **kwargs):
+        original(*args, **kwargs)
+        monkeypatch.setattr(c.services["job"], "get_job", broken)
+
+    monkeypatch.setattr(store, "write_marker", marker_then_break)
+    assert _video(client).status_code == 404
+    assert not line.rows and _blobs(c) == []
+
+
+def test_a_video_replaced_under_the_same_name_reads_as_another_video(pr_env):
+    client, c, line, _ = pr_env
+    prediction_id = _done_video(client, c)
+    assert client.get(f"{_base()}/{prediction_id}").status_code == 200
+    c.blob_client.upload_bytes(b"a different video", c.settings.blob.video_container, keys.video_key(JOB, "clip.mp4"))
+    assert client.get(f"{_base()}/{prediction_id}").status_code == 404
+
+
+def test_a_replacement_is_refused_when_the_results_on_the_old_video_cannot_be_removed(pr_env, monkeypatch):
+    from occiplab_api.services import prediction_service
+    from occiplab_api.storage import entities
+
+    monkeypatch.setattr(prediction_service, "CANCEL_WAIT_SECONDS", 0.0)
+    client, c, line, _ = pr_env
+    done = _done_video(client, c)
+    c.blob_client.upload_bytes(b"newer", c.settings.blob.video_container, keys.video_key(JOB, "new.mp4"))
+    c.video_repo.upsert(entities.video_to_entity("new.mp4", size_bytes=5, width=64, height=48, fps=10.0, frame_count=3,
+                                                 uploaded_at="2026-11-14T00:00:00+00:00", job_ids=[JOB], job_id=JOB))
+    monkeypatch.setattr(store, "delete_prefix", lambda *a, **k: (_ for _ in ()).throw(OSError("storage down")))
+    runs = c.services["runs"]
+    asyncio.run(runs.start_run(JOB, JobKind.MEDIA_PROBE, USER_ID_BASE, {}, attempt_id="probe-new"))
+
+    async def finish():
+        await runs.claim(JOB, "probe-new", "w", 1)
+        await runs.heartbeat(JOB, "probe-new", "w")
+        await runs.complete(JOB, "probe-new", "w", {"video_id": "new.mp4"})
+
+    asyncio.run(finish())
+    assert c.services["job"].get_live(JOB).video_file == "clip.mp4"  # the job kept its video
+    assert any(done in n for n in _blobs(c))
+
+
+def test_a_model_deleted_while_a_start_was_between_its_record_and_the_sweep_leaves_no_record(pr_env):
+    client, c, line, _ = pr_env
+    # the late record: written after the first sweep listed, before the model row went
+    original = c.services["training"]._training_repo.delete_run
+
+    def delete_run_then_late_record(run_id):
+        original(run_id)
+        store.write_record(c.blob_client, c.settings.blob.training_container, {
+            "predictionId": "pr_" + "9" * 16, "jobId": JOB, "modelRunId": RUN, "userId": USER_ID_BASE, "source": "image",
+            "task": "detect", "classes": CLASSES,
+            "model": {"baseModel": "yolo26n", "family": "ultralytics.detect", "imageSize": 640, "weightsSha256": "a" * 64},
+            "placement": "machine", "weightsOrigin": "machine", "createdAt": "2026-11-14T00:00:00+00:00",
+        })
+
+    c.services["training"]._training_repo.delete_run = delete_run_then_late_record
+    asyncio.run(c.services["training"].delete_runs_for_job(JOB))
+    assert _blobs(c) == []
+
+
+# -- bounded work ----------------------------------------------------------------------------------------------------
+
+
+def test_only_one_image_body_per_user_and_a_few_in_the_process_are_read_at_once(pr_env):
+    client, c, line, _ = pr_env
+    from occiplab_api.services.prediction_service import MAX_BODIES_TOTAL, service_for
+
+    service = service_for(c)
+
+    async def go():
+        async with service.reading_image(1):
+            with pytest.raises(Exception) as caught:
+                async with service.reading_image(1):
+                    pass
+            assert caught.value.status_code == 429
+            for user in range(2, MAX_BODIES_TOTAL + 1):
+                await service.reading_image(user).__aenter__()
+            with pytest.raises(Exception) as caught:
+                async with service.reading_image(99):
+                    pass
+            assert caught.value.status_code == 429
+        assert service._bodies_total == MAX_BODIES_TOTAL - 1
+
+    asyncio.run(go())
+    service._bodies.clear()
+    service._bodies_total = 0
+
+
+def test_a_slot_is_released_when_the_read_fails_and_many_concurrent_uploads_leave_none_held(pr_env):
+    client, c, line, _ = pr_env
+    from occiplab_api.services.prediction_service import service_for
+
+    with ThreadPoolExecutor(8) as pool:
+        results = list(pool.map(lambda _: _image(client).status_code, range(8)))
+    assert results.count(202) == 1 and set(results) <= {202, 409, 429}
+    service = service_for(c)
+    assert service._bodies == {} and service._bodies_total == 0
+    assert client.post(f"{_base()}/image", content=b"GIF89a" + b"x" * 40).status_code in (409, 415)
+    assert service._bodies == {} and service._bodies_total == 0
+
+
+def test_a_cancelled_request_does_not_free_the_parse_limit_while_its_parse_runs(pr_env, monkeypatch):
+    client, c, line, _ = pr_env
+    from occiplab_api.services import prediction_service
+    from occiplab_api.services.prediction_service import service_for
+
+    prediction_id = _done_image(client, c)
+    service = service_for(c)
+    real = prediction_service.parse_prediction_document
+    started, release = threading.Event(), threading.Event()
+    inside, peak, lock = [0], [0], threading.Lock()
+
+    def slow(raw, expected):
+        with lock:
+            inside[0] += 1
+            peak[0] = max(peak[0], inside[0])
+        started.set()
+        release.wait(5)
+        try:
+            return real(raw, expected)
+        finally:
+            with lock:
+                inside[0] -= 1
+
+    monkeypatch.setattr(prediction_service, "parse_prediction_document", slow)
+    record = store.read_record(c.blob_client, c.settings.blob.training_container, JOB, prediction_id)
+
+    async def go():
+        first = asyncio.create_task(service._built(record, lambda d: True))
+        await asyncio.to_thread(started.wait, 5)
+        first.cancel()  # the request is gone; its thread is still parsing
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        second = asyncio.create_task(service._built(record, lambda d: True))
+        await asyncio.sleep(0.2)
+        assert not second.done() and peak[0] == 1  # the second waits for the first thread, not for the cancelled request
+        release.set()
+        assert await second is True
+
+    asyncio.run(go())
+    assert peak[0] == 1
 
 
 def test_a_start_that_fails_to_queue_takes_its_files_back(pr_env, monkeypatch):

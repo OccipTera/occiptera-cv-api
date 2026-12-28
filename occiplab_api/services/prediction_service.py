@@ -19,9 +19,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from functools import partial
 from typing import Any, TypeVar
@@ -64,6 +66,7 @@ NOT_AN_IMAGE = "The picture must be a JPEG or a PNG."
 IMAGE_TOO_BIG = "The picture is larger than 10 MB."
 ALREADY_RUNNING = "A model is already running."
 ALREADY_RUNNING_HERE = "A model is already running on this model's job."
+TOO_MANY_UPLOADS = "Too many pictures are being uploaded. Try again shortly."
 TOO_FAST = "You started several runs in a minute. Try again shortly."
 TOO_MANY_READS = "You read results several times in a minute. Try again shortly."
 TOO_MANY_RESULTS = "This model has too many results. Delete some and try again."
@@ -73,6 +76,9 @@ WEIGHTS_MISMATCH = "The weights no longer match the checksum recorded at the end
 BUSY = machine_runs.BUSY
 # One user starts at most this many runs a minute (the sliding window is per process).
 START_PER_MINUTE = 6
+# Image bodies read at once: one per user, and this many in the whole process (a body is up to 10 MiB held in memory).
+MAX_BODIES_PER_USER = 1
+MAX_BODIES_TOTAL = 4
 # One user reads at most this many documents, pictures and downloads a minute.
 READ_PER_MINUTE = 30
 # How long a deletion waits for an active run to stop before it forces the stop.
@@ -101,7 +107,11 @@ class PredictionService:
         self._listed: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         self._noted: dict[tuple[str, int, str], float] = {}
         # One document is read, parsed and turned into a file at a time in this process: the document is written by a user's machine.
-        self._parse = asyncio.Semaphore(1)
+        # The limit is taken inside the worker thread, so a request that is cancelled while its parse runs does not free it early.
+        self._parse = threading.BoundedSemaphore(1)
+        # Image bodies being read now: per user and in the process (taken after the checks, released when the read ends).
+        self._bodies: dict[int, int] = {}
+        self._bodies_total = 0
 
     # -- what the server holds -----------------------------------------------------------------------------------
 
@@ -255,13 +265,32 @@ class PredictionService:
         return {"jobId": job.job_id, "file": file, "container": container, "key": key, "etag": props.get("etag")}
 
     def _rate_check(self, user_id: int) -> None:
-        """Refuse (429) when the user has used this minute's starts. Charges nothing: a start refused later costs no slot."""
+        """Refuse (429) when the user has used this minute's starts. Charges nothing; the slot is charged (``_rate_charge``) once the weights
+        are checked, just before the run is queued, so a start refused later by the queue (a conflict, a limit) has still used its slot.
+        The active-run check and these windows are per process, like the evaluation service's."""
         now = time.monotonic()
         hits = self._starts.setdefault(user_id, deque())
         while hits and now - hits[0] >= 60.0:
             hits.popleft()
         if len(hits) >= START_PER_MINUTE:
             raise HTTPException(status_code=429, detail=TOO_FAST)
+
+    @asynccontextmanager
+    async def reading_image(self, user_id: int):
+        """Hold one of a user's image-body slots while a body is being read: 1 per user and MAX_BODIES_TOTAL in the process, else 429."""
+        if self._bodies.get(user_id, 0) >= MAX_BODIES_PER_USER or self._bodies_total >= MAX_BODIES_TOTAL:
+            raise HTTPException(status_code=429, detail=TOO_MANY_UPLOADS)
+        self._bodies[user_id] = self._bodies.get(user_id, 0) + 1
+        self._bodies_total += 1
+        try:
+            yield
+        finally:
+            self._bodies_total -= 1
+            left = self._bodies.get(user_id, 1) - 1
+            if left > 0:
+                self._bodies[user_id] = left
+            else:
+                self._bodies.pop(user_id, None)
 
     def _rate_charge(self, user_id: int) -> None:
         self._starts.setdefault(user_id, deque()).append(time.monotonic())
@@ -292,16 +321,27 @@ class PredictionService:
             raise HTTPException(status_code=409, detail=TOO_MANY_RESULTS)
 
     async def _intact(self, run_id: str, source: dict[str, Any] | None) -> bool:
-        """True while the model run is still a trained, published model and the source job still has the pinned video."""
+        """True while the model run is still a trained, published model and the source job still has the pinned video.
+
+        Any error reading either answers False, so a start that cannot be shown to be sound is always undone.
+        """
         try:
             if await machine_runs.model_row(self._c, run_id) is None:
                 return False
-        except Exception:  # noqa: BLE001 - not readable now: the start cannot be shown to be sound, so it is undone
+            if source is None:
+                return True
+            job = await self._c.services["job"].get_job(source["jobId"])
+            if job is None or (getattr(job, "video_file", "") or "") != source["file"]:
+                return False
+            return await self._video_etag_is(source["key"], source.get("etag"))
+        except Exception:  # noqa: BLE001
+            logger.warning("A start could not be checked again", exc_info=True)
             return False
-        if source is None:
-            return True
-        job = await self._c.services["job"].get_job(source["jobId"])
-        return job is not None and (getattr(job, "video_file", "") or "") == source["file"]
+
+    async def _video_etag_is(self, key: str, etag: Any) -> bool:
+        """True when the video blob is still the pinned version (no pinned ETag: only that it exists)."""
+        props = await asyncio.to_thread(self._blob().get_properties, self._c.settings.blob.video_container, key)
+        return props is not None and (not etag or props.get("etag") == etag)
 
     async def _start_locked(
         self, user_id: int, job_id: str, run_id: str, facts: dict[str, Any], placement: Placement, weights_sha: str,
@@ -446,6 +486,12 @@ class PredictionService:
             source = await self._source_job(record)
             if source is None or (getattr(source, "video_file", "") or "") != record["videoFile"]:
                 raise PredictionNotFound
+            try:
+                same = await self._video_etag_is(keys.video_key(record["sourceJobId"], record["videoFile"]), record.get("videoEtag"))
+            except Exception:  # noqa: BLE001
+                same = False
+            if not same:
+                raise PredictionNotFound
         return record
 
     async def _view(self, record: dict[str, Any]) -> dict[str, Any]:
@@ -516,7 +562,7 @@ class PredictionService:
             raise HTTPException(status_code=409, detail=NOT_DONE)
 
     async def _built(self, record: dict[str, Any], build: Callable[[dict[str, Any]], T]) -> T | None:
-        """Read, parse against the record and build, all inside the one process-wide semaphore; None when the document is anything else.
+        """Read, parse against the record and build, all inside the one process-wide limit (taken in the thread); None when the document is anything else.
 
         The read is bounded (MAX_DOCUMENT_BYTES + 1), core refuses a document over its size or bracket count before ``json.loads``, and
         the build runs in a thread so the loop stays free. A builder that refuses the document (ValueError) is the same None.
@@ -524,24 +570,24 @@ class PredictionService:
         blob = self._c.blob_client
         if blob is None:
             return None
-        async with self._parse:
-            try:
-                raw = await asyncio.to_thread(store.read_document, blob, self._container_name, record["jobId"], record["predictionId"])
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("Prediction %s: document not read (%s)", record["predictionId"], type(exc).__name__)
-                return None
-            if raw is None or len(raw) > store.MAX_DOCUMENT_BYTES:
-                return None
-            expected = self._expected(record)
+        container, job_id, prediction_id, expected = self._container_name, record["jobId"], record["predictionId"], self._expected(record)
 
-            def work() -> T | None:
+        def work() -> T | None:
+            with self._parse:
+                try:
+                    raw = store.read_document(blob, container, job_id, prediction_id)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Prediction %s: document not read (%s)", prediction_id, type(exc).__name__)
+                    return None
+                if raw is None or len(raw) > store.MAX_DOCUMENT_BYTES:
+                    return None
                 document = parse_prediction_document(raw, expected)
                 return None if document is None else build(document)
 
-            try:
-                return await asyncio.to_thread(work)
-            except (ValueError, RecursionError):
-                return None
+        try:
+            return await asyncio.to_thread(work)
+        except (ValueError, RecursionError):
+            return None
 
     @staticmethod
     def _serialise(document: dict[str, Any]) -> bytes:

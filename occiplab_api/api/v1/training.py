@@ -867,7 +867,8 @@ async def start_image_prediction(
 
     async def begin() -> str:
         await service.precheck(run_id, user)
-        data = await _read_image(request)
+        async with service.reading_image(int(user.user_id)):
+            data = await _read_image(request)
         if model_predictions.picture_kind(data) is None:
             raise HTTPException(status_code=415, detail=NOT_AN_IMAGE)
         view, _ = await service.start(run_id, job_id, user, source="image", image=data)

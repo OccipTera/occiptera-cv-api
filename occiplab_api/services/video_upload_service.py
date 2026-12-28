@@ -389,6 +389,19 @@ class VideoUploadService:
             return
 
         old_video = keys.normalize_video_id(job.video_file)
+        if old_video and old_video != video_id:
+            # Results of trying a model on the video being replaced go first, as the delete does: when they cannot be removed the
+            # replacement is refused and the job keeps its video.
+            try:
+                from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+                leftover = await prediction_service_for(self._c).remove_for_source(job_id)
+            except Exception:  # noqa: BLE001
+                leftover = [job_id]
+            if leftover:
+                logger.warning("Predictions on the video of job %s could not be removed; the replacement is refused", job_id)
+                await self._reject(row, "upload.predictions_not_removed")
+                return
         job.video_file = video_id
         await job_service.persist(job)
         if old_video and old_video != video_id and re.fullmatch(r"[A-Za-z0-9._-]{1,255}", old_video):

@@ -224,4 +224,11 @@ async def delete_video(
     except BlobStorageError as exc:
         raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
     await request.app.state.container.services["job"].upsert_job(job_id, video_file="")
+    # A start that pinned the video just before it was cleared wrote its marker after the first sweep: look again now the job has none.
+    try:
+        again = await prediction_service_for(container).remove_for_source(job_id)
+    except Exception:  # noqa: BLE001
+        again = [job_id]
+    if again:
+        logger.warning("Predictions on the deleted video of job %s could not be removed", job_id)
     return Response(status_code=204)
