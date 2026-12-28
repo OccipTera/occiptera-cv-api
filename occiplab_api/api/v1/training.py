@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
+from starlette.requests import ClientDisconnect
 from pydantic import Field, StrictFloat, StrictInt, StrictStr, field_validator
 
 from cvf_core.blob import keys
@@ -54,12 +55,20 @@ from occiplab_api.dependencies import (
     get_current_user,
     get_model_export_service,
     get_package_service,
+    get_prediction_service,
     get_training_service,
 )
 from occiplab_api.idempotency import IdempotencyStore, fingerprint, validate_key
 from occiplab_api.services.entitlements import allows
 from occiplab_api.services.model_export_service import ExportNotFound
+from occiplab_api import model_predictions
 from occiplab_api.services.model_package import PackageStorageError
+from occiplab_api.services.prediction_service import (
+    DOWNLOAD_FORMATS,
+    IMAGE_TOO_BIG,
+    NOT_AN_IMAGE,
+    PredictionNotFound,
+)
 
 router = APIRouter(tags=["Training runs"])
 
@@ -693,3 +702,257 @@ async def download_model_export(
     if not redirect:
         return JSONResponse({"url": link}, headers=headers)
     return RedirectResponse(link, status_code=302, headers=headers)
+
+
+# -- trying a model (#267) ---------------------------------------------------------------------------------------------
+
+
+class StartPrediction(StrictRequest):
+    """The one thing the caller chooses: which of their jobs' videos to run the model on. Everything else comes from the server."""
+
+    job_id: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$",
+                        description="A job of yours that has a video")
+
+
+class Prediction(CamelModel):
+    """One try-out of a model. Everything here is mapped by the API, never copied from a worker's text; it never carries the result."""
+
+    prediction_id: str
+    model_run_id: str
+    state: str = Field(description="QUEUED, RUNNING, COMPLETED, FAILED or CANCELLED")
+    percent: float
+    stage: str | None = Field(default=None, description="preparing, downloading, cutting, predicting or uploading")
+    source: str = Field(description="image or video")
+    task: str = Field(description="detect or segment")
+    created_at: str
+    finished_at: str | None = None
+    error: str | None = Field(default=None, description="One of a fixed set of reasons, for a failed or stopped run")
+    source_job_id: str | None = Field(default=None, description="The job whose video the model was run on (video runs)")
+    source_name: str | None = Field(default=None, description="That job's name, when it can still be read")
+
+
+class PredictionList(CamelModel):
+    runnable: bool = Field(description="Whether the model can be tried now")
+    reason: Literal["licence", "family", "weights", "not-yet", "no-machine"] | None = None
+    message: str | None = Field(default=None, description="The reason in words, for the page to show under the button")
+    items: list[Prediction] = Field(description="The model's results, newest first (at most 50)")
+
+
+class PredictionPicture(CamelModel):
+    url: str = Field(description="A five-minute link to the picture the model was run on, re-encoded by the worker")
+
+
+_PREDICTION_DOCUMENT: dict[int | str, dict[str, Any]] = {
+    200: {"description": "The result document (type prediction, version 1): every predicted frame with its detections.",
+          "content": {"application/json": {"schema": {"type": "object"}}}},
+}
+
+
+_PREDICTION_DOWNLOAD: dict[int | str, dict[str, Any]] = {
+    200: {"description": "A COCO JSON file or a YOLO labels zip.",
+          "content": {"application/json": {"schema": {"type": "object"}},
+                      "application/zip": {"schema": {"type": "string", "format": "binary"}}}},
+}
+
+
+async def _read_image(request: Request) -> bytes:
+    """The request's body, read only now (after ownership, the model, the rate and the busy checks) and never above the limit.
+
+    A declared length over the limit is refused before a byte is read; a body with no length is counted as it arrives and stopped the
+    moment it passes the limit. The caller decides the type from the first bytes; nothing here decodes the picture.
+    """
+    limit = model_predictions.MAX_IMAGE_BYTES
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        raise HTTPException(status_code=413, detail=IMAGE_TOO_BIG)
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > limit:
+                raise HTTPException(status_code=413, detail=IMAGE_TOO_BIG)
+            chunks.append(chunk)
+    except ClientDisconnect:
+        raise HTTPException(status_code=400, detail="The upload was interrupted.") from None
+    return b"".join(chunks)
+
+
+async def _start_prediction(
+    request: Request, response: Response, run_id: str, job_id: str, user: User, idempotency_key: str | None, fingerprint_body: dict[str, Any],
+    begin,
+):
+    """The shared start: an ``Idempotency-Key`` makes a retry answer with the prediction it started. ``begin`` returns the new id."""
+    service = get_prediction_service(request)
+    key = validate_key(idempotency_key)
+    blob = request.app.state.container.blob_client
+    store = IdempotencyStore(blob, get_tunables().job_requests_container) if (key and blob) else None
+    fp = fingerprint({"runId": run_id, **fingerprint_body})
+    try:
+        if store is None:
+            prediction_id = await begin()
+        else:
+            assert key is not None
+            async with store.lock(user.user_id, key):
+                prediction_id = await store.lookup(user.user_id, key, fp) or await begin()
+                await store.remember(user.user_id, key, fp, prediction_id)
+        view = await service.get(run_id, job_id, prediction_id)
+    except PackageStorageError as exc:
+        raise HTTPException(status_code=503, detail="Training runs are unavailable") from exc
+    except PredictionNotFound as exc:
+        raise HTTPException(status_code=404, detail="Prediction not found.") from exc
+    response.headers["Location"] = f"/api/v1/training-runs/{run_id}/predictions/{prediction_id}"
+    response.headers["Cache-Control"] = "no-store"
+    return view
+
+
+@router.get("/api/v1/training-runs/{run_id}/predictions", response_model=PredictionList,
+            operation_id="trainingRuns_listPredictions", summary="Whether a model can be tried, and its earlier results")
+async def list_predictions(
+    run_id: str, request: Request, response: Response,
+    job_id: str = Depends(require_run_access), user: User = Depends(get_current_user),
+):
+    """``runnable`` says whether the model can be run now; when not, ``reason`` is one of licence, family, weights, not-yet and no-machine
+    and ``message`` says it in words. ``items`` are the model's results, newest first, without their documents."""
+    try:
+        listed = await get_prediction_service(request).listing(run_id, job_id, user)
+    except PackageStorageError as exc:
+        raise HTTPException(status_code=503, detail="Training runs are unavailable") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return listed
+
+
+@router.post("/api/v1/training-runs/{run_id}/predictions", status_code=202, response_model=Prediction,
+             operation_id="trainingRuns_startPrediction", summary="Run a model on the video of one of your jobs",
+             responses={404: {"description": "The model or the job is not yours."},
+                        409: {"description": "The model cannot be tried (the reason is in the message), a run is already active, or the job has no video."},
+                        429: {"description": "Too many starts in a minute."}})
+async def start_prediction(
+    run_id: str, body: StartPrediction, request: Request, response: Response,
+    job_id: str = Depends(require_run_access), user: User = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Queues the model on the machine it was trained on, to run on the job's video. With an ``Idempotency-Key`` a retry returns the
+    prediction it started."""
+    source_job = await ensure_job_owner(user, body.job_id, request)  # the second resource: the video's job
+    service = get_prediction_service(request)
+
+    async def begin() -> str:
+        view, _ = await service.start(run_id, job_id, user, source="video", source_job=source_job)
+        return str(view["predictionId"])
+
+    return await _start_prediction(request, response, run_id, job_id, user, idempotency_key, {"jobId": source_job.job_id}, begin)
+
+
+@router.post("/api/v1/training-runs/{run_id}/predictions/image", status_code=202, response_model=Prediction,
+             operation_id="trainingRuns_startImagePrediction", summary="Run a model on an image",
+             openapi_extra={"requestBody": {"required": True, "content": {
+                 "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+                 "image/png": {"schema": {"type": "string", "format": "binary"}},
+             }}},
+             responses={404: {"description": "The model is not yours."}, 413: {"description": "The picture is over 10 MB."},
+                        415: {"description": "The bytes are not a JPEG or a PNG."},
+                        409: {"description": "The model cannot be tried, or a run is already active."},
+                        429: {"description": "Too many starts in a minute."}})
+async def start_image_prediction(
+    run_id: str, request: Request, response: Response,
+    job_id: str = Depends(require_run_access), user: User = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """Queues the model on the machine it was trained on, to run on the picture sent as the request body (a JPEG or a PNG, at most 10 MB).
+
+    The type is decided by the first bytes, whatever ``Content-Type`` says; the picture is never decoded here and is deleted when the run
+    ends. The route has no file name. The checks that need no body come first, so a refused start reads no upload."""
+    service = get_prediction_service(request)
+
+    async def begin() -> str:
+        await service.precheck(run_id, user)
+        data = await _read_image(request)
+        if model_predictions.picture_kind(data) is None:
+            raise HTTPException(status_code=415, detail=NOT_AN_IMAGE)
+        view, _ = await service.start(run_id, job_id, user, source="image", image=data)
+        return str(view["predictionId"])
+
+    return await _start_prediction(request, response, run_id, job_id, user, idempotency_key, {"source": "image"}, begin)
+
+
+@router.get("/api/v1/training-runs/{run_id}/predictions/{prediction_id}", response_model=Prediction,
+            operation_id="trainingRuns_prediction", summary="One try-out of a model: its state (the poll)")
+async def get_prediction(
+    run_id: str, prediction_id: str, request: Request, response: Response,
+    job_id: str = Depends(require_run_access), user: User = Depends(get_current_user),
+):
+    """State, percent, stage, source and the reason of a failed run. It never reads the result, so it is cheap to poll."""
+    try:
+        view = await get_prediction_service(request).get(run_id, job_id, prediction_id)
+    except PredictionNotFound as exc:
+        raise HTTPException(status_code=404, detail="Prediction not found.") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return view
+
+
+@router.get("/api/v1/training-runs/{run_id}/predictions/{prediction_id}/document", responses=_PREDICTION_DOCUMENT,
+            operation_id="trainingRuns_predictionDocument", summary="The result of a completed try-out")
+async def prediction_document(
+    run_id: str, prediction_id: str, request: Request,
+    job_id: str = Depends(require_run_access), user: User = Depends(get_current_user),
+):
+    """The parsed result: every predicted frame with boxes (and outlines for a segmentation model) in 0..1 of the frame. 409 until the
+    run is completed. Shares one per-user window with the picture and the downloads (30 a minute, then 429)."""
+    try:
+        raw = await get_prediction_service(request).document_bytes(run_id, job_id, prediction_id, int(user.user_id))
+    except PredictionNotFound as exc:
+        raise HTTPException(status_code=404, detail="Prediction not found.") from exc
+    return Response(content=raw, media_type="application/json", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/api/v1/training-runs/{run_id}/predictions/{prediction_id}/picture", response_model=PredictionPicture,
+            operation_id="trainingRuns_predictionPicture", summary="A short-lived link to the picture of an image run")
+async def prediction_picture(
+    run_id: str, prediction_id: str, request: Request, response: Response,
+    job_id: str = Depends(require_run_access), user: User = Depends(get_current_user),
+):
+    """Only a completed image run has a picture; anything else is a 404. The link lasts five minutes and the picture is the clean
+    JPEG the worker wrote, at most 2 MiB."""
+    try:
+        url = await get_prediction_service(request).picture_link(run_id, job_id, prediction_id, int(user.user_id))
+    except PredictionNotFound as exc:
+        raise HTTPException(status_code=404, detail="Prediction not found.") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return {"url": url}
+
+
+@router.get("/api/v1/training-runs/{run_id}/predictions/{prediction_id}/download",
+            responses=_PREDICTION_DOWNLOAD,
+            operation_id="trainingRuns_predictionDownload", summary="The detections at or above a confidence, as COCO JSON or YOLO labels")
+async def prediction_download(
+    run_id: str, prediction_id: str, request: Request,
+    format: Literal["coco", "yolo"] = Query(description="coco: one JSON file; yolo: a zip of label files"),  # noqa: A002
+    confidence: float = Query(default=0.25, ge=0.05, le=1.0, description="Only detections at or above this confidence"),
+    job_id: str = Depends(require_run_access), user: User = Depends(get_current_user),
+):
+    """A file built from the stored result with the same threshold the page draws, so it holds exactly what is on screen."""
+    assert format in DOWNLOAD_FORMATS
+    try:
+        data, name, media_type = await get_prediction_service(request).download(
+            run_id, job_id, prediction_id, int(user.user_id), format, confidence,
+        )
+    except PredictionNotFound as exc:
+        raise HTTPException(status_code=404, detail="Prediction not found.") from exc
+    return Response(content=data, media_type=media_type, headers={
+        "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+    })
+
+
+@router.delete("/api/v1/training-runs/{run_id}/predictions/{prediction_id}", status_code=204,
+               operation_id="trainingRuns_deletePrediction", summary="Stop a try-out if it is running, and remove it and its result")
+async def delete_prediction(
+    run_id: str, prediction_id: str, request: Request,
+    job_id: str = Depends(require_run_access), user: User = Depends(get_current_user),
+) -> Response:
+    """Stops the run when it is active, then removes the record, the picture, the results and the video marker."""
+    try:
+        await get_prediction_service(request).delete(run_id, job_id, prediction_id, int(user.user_id))
+    except PredictionNotFound as exc:
+        raise HTTPException(status_code=404, detail="Prediction not found.") from exc
+    return Response(status_code=204)

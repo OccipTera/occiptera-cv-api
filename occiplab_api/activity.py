@@ -15,7 +15,7 @@ from typing import Any
 
 from cvf_core.domain.state_machine import TERMINAL, RunState
 from cvf_core.queue.messages import JobKind
-from occiplab_api import model_evaluations, model_exports
+from occiplab_api import model_evaluations, model_exports, model_predictions
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.progress import overall_percent
 
@@ -27,6 +27,7 @@ KIND_NAMES: dict[JobKind, str] = {
     JobKind.DATASET_EXPORT: "export",
     JobKind.MODEL_EXPORT: "model-export",
     JobKind.MODEL_EVALUATE: "evaluation",
+    JobKind.MODEL_PREDICT: "prediction",
 }
 
 
@@ -43,10 +44,14 @@ def run_view(run: RunRecord, queue_position: int | None = None) -> dict[str, Any
         state, error = model_exports.run_outcome(run)
     elif run.kind is JobKind.MODEL_EVALUATE:
         state, error = model_evaluations.run_outcome(run)
+    elif run.kind is JobKind.MODEL_PREDICT:
+        state, error = model_predictions.run_outcome(run)
     stage = run.stage or None
     if run.kind is JobKind.MODEL_EXPORT and stage not in model_exports.STAGES:
         stage = None
     if run.kind is JobKind.MODEL_EVALUATE and stage not in model_evaluations.STAGES:
+        stage = None
+    if run.kind is JobKind.MODEL_PREDICT and stage not in model_predictions.STAGES:
         stage = None
     return {
         "jobId": run.job_id,

@@ -761,6 +761,14 @@ class TrainingService:
                 except Exception:  # noqa: BLE001 - reported, never blocks the delete
                     logger.warning("Failed to remove the exports of run %s", run_id, exc_info=True)
                     orphaned.append(f"{container}/model-exports/{run_id}/")
+                # The model's try-outs (their results, uploaded pictures and video markers) go with it.
+                try:
+                    from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+                    orphaned.extend(await prediction_service_for(self._c).remove_for_model(run_id, job_id))
+                except Exception:  # noqa: BLE001 - reported, never blocks the delete
+                    logger.warning("Failed to remove the predictions of run %s", run_id, exc_info=True)
+                    orphaned.append(f"{container}/predictions/{job_id}/")
                 try:
                     await asyncio.to_thread(
                         self._c.blob_client.delete_prefix, container, keys.training_prefix(run_id)

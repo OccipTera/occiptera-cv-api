@@ -3554,6 +3554,17 @@
             ],
             "title": "Jobid"
           },
+          "predictionId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Predictionid"
+          },
           "runId": {
             "anyOf": [
               {
@@ -3883,6 +3894,112 @@
         "title": "Placement",
         "type": "object"
       },
+      "Prediction": {
+        "description": "One try-out of a model. Everything here is mapped by the API, never copied from a worker's text; it never carries the result.",
+        "properties": {
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One of a fixed set of reasons, for a failed or stopped run",
+            "title": "Error"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "modelRunId": {
+            "title": "Modelrunid",
+            "type": "string"
+          },
+          "percent": {
+            "title": "Percent",
+            "type": "number"
+          },
+          "predictionId": {
+            "title": "Predictionid",
+            "type": "string"
+          },
+          "source": {
+            "description": "image or video",
+            "title": "Source",
+            "type": "string"
+          },
+          "sourceJobId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The job whose video the model was run on (video runs)",
+            "title": "Sourcejobid"
+          },
+          "sourceName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "That job's name, when it can still be read",
+            "title": "Sourcename"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "preparing, downloading, cutting, predicting or uploading",
+            "title": "Stage"
+          },
+          "state": {
+            "description": "QUEUED, RUNNING, COMPLETED, FAILED or CANCELLED",
+            "title": "State",
+            "type": "string"
+          },
+          "task": {
+            "description": "detect or segment",
+            "title": "Task",
+            "type": "string"
+          }
+        },
+        "required": [
+          "predictionId",
+          "modelRunId",
+          "state",
+          "percent",
+          "source",
+          "task",
+          "createdAt"
+        ],
+        "title": "Prediction",
+        "type": "object"
+      },
       "PredictionImage": {
         "properties": {
           "index": {
@@ -3915,6 +4032,73 @@
           "items"
         ],
         "title": "PredictionImages",
+        "type": "object"
+      },
+      "PredictionList": {
+        "properties": {
+          "items": {
+            "description": "The model's results, newest first (at most 50)",
+            "items": {
+              "$ref": "#/components/schemas/Prediction"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The reason in words, for the page to show under the button",
+            "title": "Message"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "licence",
+                  "family",
+                  "weights",
+                  "not-yet",
+                  "no-machine"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "runnable": {
+            "description": "Whether the model can be tried now",
+            "title": "Runnable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "runnable",
+          "items"
+        ],
+        "title": "PredictionList",
+        "type": "object"
+      },
+      "PredictionPicture": {
+        "properties": {
+          "url": {
+            "description": "A five-minute link to the picture the model was run on, re-encoded by the worker",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "PredictionPicture",
         "type": "object"
       },
       "Preferences": {
@@ -4591,6 +4775,25 @@
           "format"
         ],
         "title": "StartModelExport",
+        "type": "object"
+      },
+      "StartPrediction": {
+        "additionalProperties": false,
+        "description": "The one thing the caller chooses: which of their jobs' videos to run the model on. Everything else comes from the server.",
+        "properties": {
+          "jobId": {
+            "description": "A job of yours that has a video",
+            "maxLength": 100,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+            "title": "Jobid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jobId"
+        ],
+        "title": "StartPrediction",
         "type": "object"
       },
       "StartReanchor": {
@@ -11448,6 +11651,502 @@
           }
         },
         "summary": "Download model.json or a licence file of a run's package",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/predictions": {
+      "get": {
+        "description": "``runnable`` says whether the model can be run now; when not, ``reason`` is one of licence, family, weights, not-yet and no-machine\nand ``message`` says it in words. ``items`` are the model's results, newest first, without their documents.",
+        "operationId": "trainingRuns_listPredictions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PredictionList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Whether a model can be tried, and its earlier results",
+        "tags": [
+          "Training runs"
+        ]
+      },
+      "post": {
+        "description": "Queues the model on the machine it was trained on, to run on the job's video. With an ``Idempotency-Key`` a retry returns the\nprediction it started.",
+        "operationId": "trainingRuns_startPrediction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartPrediction"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Prediction"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "The model or the job is not yours."
+          },
+          "409": {
+            "description": "The model cannot be tried (the reason is in the message), a run is already active, or the job has no video."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many starts in a minute."
+          }
+        },
+        "summary": "Run a model on the video of one of your jobs",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/predictions/image": {
+      "post": {
+        "description": "Queues the model on the machine it was trained on, to run on the picture sent as the request body (a JPEG or a PNG, at most 10 MB).\n\nThe type is decided by the first bytes, whatever ``Content-Type`` says; the picture is never decoded here and is deleted when the run\nends. The route has no file name. The checks that need no body come first, so a refused start reads no upload.",
+        "operationId": "trainingRuns_startImagePrediction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            },
+            "image/png": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Prediction"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "The model is not yours."
+          },
+          "409": {
+            "description": "The model cannot be tried, or a run is already active."
+          },
+          "413": {
+            "description": "The picture is over 10 MB."
+          },
+          "415": {
+            "description": "The bytes are not a JPEG or a PNG."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many starts in a minute."
+          }
+        },
+        "summary": "Run a model on an image",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/predictions/{prediction_id}": {
+      "delete": {
+        "description": "Stops the run when it is active, then removes the record, the picture, the results and the video marker.",
+        "operationId": "trainingRuns_deletePrediction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "prediction_id",
+            "required": true,
+            "schema": {
+              "title": "Prediction Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop a try-out if it is running, and remove it and its result",
+        "tags": [
+          "Training runs"
+        ]
+      },
+      "get": {
+        "description": "State, percent, stage, source and the reason of a failed run. It never reads the result, so it is cheap to poll.",
+        "operationId": "trainingRuns_prediction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "prediction_id",
+            "required": true,
+            "schema": {
+              "title": "Prediction Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Prediction"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One try-out of a model: its state (the poll)",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/predictions/{prediction_id}/document": {
+      "get": {
+        "description": "The parsed result: every predicted frame with boxes (and outlines for a segmentation model) in 0..1 of the frame. 409 until the\nrun is completed. Shares one per-user window with the picture and the downloads (30 a minute, then 429).",
+        "operationId": "trainingRuns_predictionDocument",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "prediction_id",
+            "required": true,
+            "schema": {
+              "title": "Prediction Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The result document (type prediction, version 1): every predicted frame with its detections."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The result of a completed try-out",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/predictions/{prediction_id}/download": {
+      "get": {
+        "description": "A file built from the stored result with the same threshold the page draws, so it holds exactly what is on screen.",
+        "operationId": "trainingRuns_predictionDownload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "prediction_id",
+            "required": true,
+            "schema": {
+              "title": "Prediction Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "coco: one JSON file; yolo: a zip of label files",
+            "in": "query",
+            "name": "format",
+            "required": true,
+            "schema": {
+              "description": "coco: one JSON file; yolo: a zip of label files",
+              "enum": [
+                "coco",
+                "yolo"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only detections at or above this confidence",
+            "in": "query",
+            "name": "confidence",
+            "required": false,
+            "schema": {
+              "default": 0.25,
+              "description": "Only detections at or above this confidence",
+              "maximum": 1.0,
+              "minimum": 0.05,
+              "title": "Confidence",
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "application/zip": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A COCO JSON file or a YOLO labels zip."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The detections at or above a confidence, as COCO JSON or YOLO labels",
+        "tags": [
+          "Training runs"
+        ]
+      }
+    },
+    "/api/v1/training-runs/{run_id}/predictions/{prediction_id}/picture": {
+      "get": {
+        "description": "Only a completed image run has a picture; anything else is a 404. The link lasts five minutes and the picture is the clean\nJPEG the worker wrote, at most 2 MiB.",
+        "operationId": "trainingRuns_predictionPicture",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "prediction_id",
+            "required": true,
+            "schema": {
+              "title": "Prediction Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PredictionPicture"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A short-lived link to the picture of an image run",
         "tags": [
           "Training runs"
         ]

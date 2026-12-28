@@ -396,6 +396,13 @@ class VideoUploadService:
             # for a video that is no longer the job's. Cooperative (force=False): the worker confirms at
             # its next checkpoint, and a queued copy never starts. The new video's copy is decided below.
             await PlaybackService(self._c).cancel_active(job_id, keep_video_id=video_id)
+            # Results of trying a model on the replaced video are no longer of this job's video: stop and remove them.
+            try:
+                from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+                await prediction_service_for(self._c).remove_for_source(job_id)
+            except Exception:  # noqa: BLE001 - cleanup only; a read of such a result finds another video and answers 404
+                logger.warning("Could not remove the predictions on the replaced video of job %s", job_id, exc_info=True)
             try:
                 await asyncio.to_thread(
                     self._blob.move, self._video_container,

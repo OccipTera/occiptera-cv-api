@@ -56,6 +56,7 @@ class RunNotFound(LookupError):
 # that follows an upload does not).
 USER_LIMITED_KINDS = (
     JobKind.TRACKING_RUN, JobKind.REANCHOR_RUN, JobKind.TRAINING_RUN, JobKind.MODEL_EXPORT, JobKind.MODEL_EVALUATE,
+    JobKind.MODEL_PREDICT,
 )
 USER_LIMITED_VALUES = frozenset(k.value for k in USER_LIMITED_KINDS)
 
@@ -276,9 +277,9 @@ class RunService:
         The change is ETag-guarded: if a connector claimed the run meanwhile this raises RunConflict.
         """
         before = await self.get(job_id, attempt_id)
-        if before.kind in (JobKind.MODEL_EXPORT, JobKind.MODEL_EVALUATE):
-            # Weights a machine wrote are never loaded by cloud code, so these stay on the machine (an evaluation has no cloud
-            # placement at all yet).
+        if before.kind in (JobKind.MODEL_EXPORT, JobKind.MODEL_EVALUATE, JobKind.MODEL_PREDICT):
+            # Weights a machine wrote are never loaded by cloud code, so these stay on the machine (an evaluation or a try-out has
+            # no cloud placement at all yet).
             raise RunConflict("This kind of run cannot move to the cloud.")
         if not before.on_machine:
             raise RunConflict("The run is already set to run in the cloud.")
