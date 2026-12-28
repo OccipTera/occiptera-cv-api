@@ -10,7 +10,7 @@ tracking_models:
   - {id: a, name: A, description: first, checkpoint: a.pt, config: a.yaml, default: true}
   - {id: b, name: B, checkpoint: b.pt, config: b.yaml}
 training_models:
-  - {id: y1, name: Y1}
+  - {id: y1, name: Y1, weights: {file: y1.pt, url: 'https://x.test/y1.pt', sha256: 'dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd'}}
 """
 
 
@@ -35,8 +35,8 @@ def test_an_unknown_or_missing_tracking_model_falls_back_to_the_default():
         (lambda t: t.replace("default: true", "default: false"), "exactly one tracking model"),
         (lambda t: t.replace("{id: b,", "{id: a,"), "duplicate id"),
         (lambda t: t.replace("checkpoint: b.pt, ", ""), "'checkpoint'"),
-        (lambda t: t.replace("{id: y1, name: Y1}", "{id: 'Bad Id', name: Y1}"), "lowercase letters"),
-        (lambda t: t.replace("training_models:\n  - {id: y1, name: Y1}", "training_models: []"), "non-empty list"),
+        (lambda t: t.replace("{id: y1,", "{id: 'Bad Id',"), "lowercase letters"),
+        (lambda t: t[: t.index("training_models:")] + "training_models: []\n", "non-empty list"),
     ],
 )
 def test_mistakes_in_the_file_are_reported_with_where_they_are(mutate, needle):
