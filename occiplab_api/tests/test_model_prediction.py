@@ -442,8 +442,9 @@ def test_the_image_route_is_not_exempt_from_the_body_limit_and_takes_no_name_or_
 
     guard = [m for m in app.user_middleware if m.cls.__name__ == "BodySizeLimitMiddleware"]
     assert guard and all(not m.kwargs["exempt"](f"{_base()}/image") for m in guard)
-    from occiplab_api.api.v1.training import start_image_prediction
     import inspect
+
+    from occiplab_api.api.v1.training import start_image_prediction
 
     assert set(inspect.signature(start_image_prediction).parameters) == {"run_id", "request", "response", "job_id", "user", "idempotency_key"}
     client, c, line, _ = pr_env

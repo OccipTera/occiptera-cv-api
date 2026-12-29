@@ -35,7 +35,11 @@ from cvf_core.blob.client import BlobStorageError
 from cvf_core.domain.class_labels import safe_class_label
 from cvf_core.domain.licences import effective_tier
 from cvf_core.domain.model_package import WEIGHTS_BLOB
-from cvf_core.domain.prediction_document import PREDICTION_TASKS, ExpectedPrediction, parse_prediction_document
+from cvf_core.domain.prediction_document import (
+    PREDICTION_TASKS,
+    ExpectedPrediction,
+    parse_prediction_document,
+)
 from cvf_core.domain.prediction_files import coco_json, yolo_zip
 from cvf_core.domain.state_machine import RunState
 from cvf_core.domain.training_contract import load_training_contract
