@@ -12,8 +12,8 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
-from starlette.requests import ClientDisconnect
 from pydantic import Field, StrictFloat, StrictInt, StrictStr, field_validator
+from starlette.requests import ClientDisconnect
 
 from cvf_core.blob import keys
 from cvf_core.blob.client import BlobStorageError
@@ -25,6 +25,7 @@ from cvf_core.domain.training_contract import load_training_contract, resolve_pa
 from cvf_core.domain.training_results import MAX_PREDICTION_BYTES
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
+from occiplab_api import model_predictions
 from occiplab_api.api.schemas import (
     CamelModel,
     Placement,
@@ -59,11 +60,10 @@ from occiplab_api.dependencies import (
     get_training_service,
 )
 from occiplab_api.idempotency import IdempotencyStore, fingerprint, validate_key
+from occiplab_api.services import prediction_service
 from occiplab_api.services.entitlements import allows
 from occiplab_api.services.model_export_service import ExportNotFound
-from occiplab_api import model_predictions
 from occiplab_api.services.model_package import PackageStorageError
-from occiplab_api.services import prediction_service
 from occiplab_api.services.prediction_service import (
     DOWNLOAD_FORMATS,
     IMAGE_TOO_BIG,
