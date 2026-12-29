@@ -63,6 +63,7 @@ from occiplab_api.services.entitlements import allows
 from occiplab_api.services.model_export_service import ExportNotFound
 from occiplab_api import model_predictions
 from occiplab_api.services.model_package import PackageStorageError
+from occiplab_api.services import prediction_service
 from occiplab_api.services.prediction_service import (
     DOWNLOAD_FORMATS,
     IMAGE_TOO_BIG,
@@ -850,7 +851,7 @@ async def start_prediction(
                  "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
                  "image/png": {"schema": {"type": "string", "format": "binary"}},
              }}},
-             responses={404: {"description": "The model is not yours."}, 413: {"description": "The picture is over 10 MB."},
+             responses={404: {"description": "The model is not yours."}, 408: {"description": "The picture did not arrive within 30 seconds."}, 413: {"description": "The picture is over 10 MB."},
                         415: {"description": "The bytes are not a JPEG or a PNG."},
                         409: {"description": "The model cannot be tried, or a run is already active."},
                         429: {"description": "Too many starts in a minute."}})
@@ -868,7 +869,11 @@ async def start_image_prediction(
     async def begin() -> str:
         await service.precheck(run_id, user)
         async with service.reading_image(int(user.user_id)):
-            data = await _read_image(request)
+            try:
+                async with asyncio.timeout(prediction_service.IMAGE_READ_SECONDS):
+                    data = await _read_image(request)
+            except TimeoutError:
+                raise HTTPException(status_code=408, detail="The picture took too long to arrive.") from None
         if model_predictions.picture_kind(data) is None:
             raise HTTPException(status_code=415, detail=NOT_AN_IMAGE)
         view, _ = await service.start(run_id, job_id, user, source="image", image=data)

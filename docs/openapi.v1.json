@@ -11837,6 +11837,9 @@
           "404": {
             "description": "The model is not yours."
           },
+          "408": {
+            "description": "The picture did not arrive within 30 seconds."
+          },
           "409": {
             "description": "The model cannot be tried, or a run is already active."
           },

@@ -1273,3 +1273,58 @@ def test_the_activity_shows_a_prediction_with_closed_reasons_only():
                     placement_type="machine", pool_id="p", error="Traceback: C:\\secret", stage="mystery")
     view = run_view(run)
     assert view["kind"] == "prediction" and view["error"] == "The model could not be run." and view["stage"] is None
+
+
+def test_many_concurrent_reads_do_not_exhaust_the_shared_thread_pool(pr_env, monkeypatch):
+    client, c, line, _ = pr_env
+    from occiplab_api.services import prediction_service
+    from occiplab_api.services.prediction_service import service_for
+
+    prediction_id = _done_image(client, c)
+    service = service_for(c)
+    real = prediction_service.parse_prediction_document
+
+    def slow(raw, expected):
+        time.sleep(0.02)
+        return real(raw, expected)
+
+    monkeypatch.setattr(prediction_service, "parse_prediction_document", slow)
+    record = store.read_record(c.blob_client, c.settings.blob.training_container, JOB, prediction_id)
+
+    async def go():
+        waiting = [asyncio.create_task(service._built(record, lambda d: True)) for _ in range(150)]
+        await asyncio.sleep(0.1)
+        started = time.monotonic()
+        assert await asyncio.wait_for(asyncio.to_thread(lambda: 1), 2) == 1  # the default pool is still free for other I/O
+        assert time.monotonic() - started < 1.0
+        assert not all(t.done() for t in waiting)
+        for task in waiting:
+            task.cancel()
+        await asyncio.gather(*waiting, return_exceptions=True)
+
+    asyncio.run(go())
+
+
+def test_an_image_that_does_not_arrive_in_time_is_408_and_frees_its_slot(pr_env, monkeypatch):
+    client, c, line, _ = pr_env
+    from occiplab_api.services import prediction_service
+    from occiplab_api.services.prediction_service import service_for
+
+    monkeypatch.setattr(prediction_service, "IMAGE_READ_SECONDS", 0.3)
+
+    from occiplab_api.api.v1 import training
+
+    real = training._read_image
+
+    async def stalled(request):  # the test client hands over a whole body at once, so a stalled upload is made here
+        await asyncio.sleep(5)
+        return await real(request)
+
+    monkeypatch.setattr(training, "_read_image", stalled)
+    res = client.post(f"{_base()}/image", content=JPEG)
+    assert res.status_code == 408
+    monkeypatch.setattr(training, "_read_image", real)
+    service = service_for(c)
+    assert service._bodies == {} and service._bodies_total == 0
+    assert not line.rows and _blobs(c) == []
+    assert _image(client).status_code == 202  # the user can upload again at once

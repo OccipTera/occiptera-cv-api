@@ -19,10 +19,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from functools import partial
@@ -85,6 +85,8 @@ READ_PER_MINUTE = 30
 CANCEL_WAIT_SECONDS = machine_runs.CANCEL_WAIT_SECONDS
 CANCEL_POLL_SECONDS = machine_runs.CANCEL_POLL_SECONDS
 PICTURE_LINK_SECONDS = 300
+# An image body that has not arrived in this long is dropped (408) and its slot freed.
+IMAGE_READ_SECONDS = 30.0
 # An open of one prediction by one user is audited once per window, whatever the number of polls or clicks.
 OPENED_AUDIT_WINDOW = 300.0
 DOWNLOAD_FORMATS = ("coco", "yolo")
@@ -107,8 +109,9 @@ class PredictionService:
         self._listed: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         self._noted: dict[tuple[str, int, str], float] = {}
         # One document is read, parsed and turned into a file at a time in this process: the document is written by a user's machine.
-        # The limit is taken inside the worker thread, so a request that is cancelled while its parse runs does not free it early.
-        self._parse = threading.BoundedSemaphore(1)
+        # One dedicated worker thread does every read, parse and build, so they run one at a time, a request cancelled while its parse runs
+        # does not free the turn early, and waiting readers hold no thread of the shared I/O pool.
+        self._parse_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prediction-parse")
         # Image bodies being read now: per user and in the process (taken after the checks, released when the read ends).
         self._bodies: dict[int, int] = {}
         self._bodies_total = 0
@@ -386,22 +389,22 @@ class PredictionService:
             await self._discard(job_id, prediction_id, source_job_id)
 
         try:
-            await asyncio.to_thread(store.write_record, blob, container, record)
-        except ValueError:
-            raise HTTPException(status_code=409, detail=TOO_BIG) from None
-        try:
+            try:
+                await asyncio.to_thread(store.write_record, blob, container, record)
+            except ValueError:
+                raise HTTPException(status_code=409, detail=TOO_BIG) from None
             if video is not None:
                 await asyncio.to_thread(store.write_marker, blob, container, video["jobId"], job_id, prediction_id)
             elif image is not None:
                 await asyncio.to_thread(store.write_image, blob, container, job_id, prediction_id, image)
+            # A delete that listed this model's records or this video's markers before they were written would never have seen them,
+            # so the start looks again, and takes its own files back when the model or the video changed.
+            if not await self._intact(run_id, video):
+                raise HTTPException(status_code=404, detail="Prediction not found.")
         except BaseException:
+            # Any refusal, error or cancelled request after the first write takes every file back, and the undo is not itself cancelled.
             await asyncio.shield(undo())
             raise
-        # A delete that listed this model's records or this video's markers before they were written would never have seen them, so the
-        # start looks again, and takes its own files back when the model or the video changed.
-        if not await self._intact(run_id, video):
-            await undo()
-            raise HTTPException(status_code=404, detail="Prediction not found.")
 
         try:
             await runs.start_run(job_id, JobKind.MODEL_PREDICT, user_id, payload, attempt_id=prediction_id, placement=placement)
@@ -573,19 +576,18 @@ class PredictionService:
         container, job_id, prediction_id, expected = self._container_name, record["jobId"], record["predictionId"], self._expected(record)
 
         def work() -> T | None:
-            with self._parse:
-                try:
-                    raw = store.read_document(blob, container, job_id, prediction_id)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("Prediction %s: document not read (%s)", prediction_id, type(exc).__name__)
-                    return None
-                if raw is None or len(raw) > store.MAX_DOCUMENT_BYTES:
-                    return None
-                document = parse_prediction_document(raw, expected)
-                return None if document is None else build(document)
+            try:
+                raw = store.read_document(blob, container, job_id, prediction_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Prediction %s: document not read (%s)", prediction_id, type(exc).__name__)
+                return None
+            if raw is None or len(raw) > store.MAX_DOCUMENT_BYTES:
+                return None
+            document = parse_prediction_document(raw, expected)
+            return None if document is None else build(document)
 
         try:
-            return await asyncio.to_thread(work)
+            return await asyncio.get_running_loop().run_in_executor(self._parse_pool, work)
         except (ValueError, RecursionError):
             return None
 
