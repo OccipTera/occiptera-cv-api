@@ -387,6 +387,7 @@ async def targets(
 _WORDED_WORKLOADS = {
     JobKind.MODEL_EXPORT: ("Model export", "a Windows machine with the connector"),
     JobKind.MODEL_EVALUATE: ("Model evaluation", "a Windows machine with the connector and an NVIDIA GPU with 2 GB (compute 7.5 or newer)"),
+    JobKind.MODEL_PREDICT: ("Try a model", "a Windows machine with the connector and an NVIDIA GPU with 2 GB (compute 7.5 or newer)"),
 }
 
 

@@ -942,6 +942,16 @@ class TrackingService:
         await asyncio.to_thread(repo.delete_job, job.job_id)
         return orphaned
 
+    async def _remove_predictions_on_video(self, job_id: str) -> list[str]:
+        """Stop and remove every try-out run on this job's video (a failure is logged and returned, never raised)."""
+        try:
+            from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+            return await prediction_service_for(self._c).remove_for_source(job_id)
+        except Exception:  # noqa: BLE001 - reported, never blocks the delete
+            logger.warning("Failed to remove the predictions on the video of job %s", job_id, exc_info=True)
+            return [f"{self._c.settings.blob.training_container}/prediction-sources/{job_id}/"]
+
     async def delete_job(self, job_id: str, keep_published: bool = True) -> list[str]:
         """Permanently delete a tracking job and its data, keeping what was published from it unless told not to.
 
@@ -969,6 +979,8 @@ class TrackingService:
         # cancel it before the job's blobs are removed. Forced, like the tracking runs above: the job
         # is going away, so the run must be terminal now, not wait for a worker that may be gone.
         await PlaybackService(self._c).cancel_active(job_id, force=True)
+        # Results of trying a model on this job's video are made from it: they go before it does (stopped first, found by their markers).
+        predictions_orphaned = await self._remove_predictions_on_video(job_id)
 
         versions = self._c.services.get("versions")
         kept: set[str] = set()
@@ -1004,8 +1016,18 @@ class TrackingService:
                 orphaned.extend(await versions.delete_by_job(job_id) or [])
         if not kept and self._c.services.get("datasets") is not None:
             await self._c.services["datasets"].forget_job(job_id)
+        orphaned.extend(predictions_orphaned)
         if training is not None:
             orphaned.extend(await training.delete_runs_for_job(job_id, keep_versions=kept))
+        if not kept:
+            # Nothing of the job is kept: whatever is left of the try-outs of its models (a half-written start) goes too.
+            try:
+                from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+                orphaned.extend(await prediction_service_for(self._c).remove_for_job(job_id))
+            except Exception:  # noqa: BLE001 - reported, never blocks the delete
+                logger.warning("Failed to remove the predictions of job %s", job_id, exc_info=True)
+                orphaned.append(f"{settings.blob.training_container}/predictions/{job_id}/")
         orphaned.extend(await self._delete_log_archives(job))
         if self._c.staging is not None:
             self._c.staging.unstage_dataset(job_id)
@@ -1020,6 +1042,8 @@ class TrackingService:
                     pass
 
         await self._jobs.delete_job(job_id)
+        # A try-out of this video that started while the job was being deleted: the job is gone now, so a start that looks later undoes itself.
+        orphaned.extend(await self._remove_predictions_on_video(job_id))
         return orphaned
 
 

@@ -195,6 +195,14 @@
 | GET | `/api/v1/training-runs/{run_id}/exports/{export_id}/download` | Download a completed export | `trainingRuns_exportDownload` |
 | GET | `/api/v1/training-runs/{run_id}/package` | The model package of a completed run | `trainingRuns_package` |
 | GET | `/api/v1/training-runs/{run_id}/package/files/{name}` | Download model.json or a licence file of a run's package | `trainingRuns_packageFile` |
+| GET | `/api/v1/training-runs/{run_id}/predictions` | Whether a model can be tried, and its earlier results | `trainingRuns_listPredictions` |
+| POST | `/api/v1/training-runs/{run_id}/predictions` | Run a model on the video of one of your jobs | `trainingRuns_startPrediction` |
+| POST | `/api/v1/training-runs/{run_id}/predictions/image` | Run a model on an image | `trainingRuns_startImagePrediction` |
+| GET | `/api/v1/training-runs/{run_id}/predictions/{prediction_id}` | One try-out of a model: its state (the poll) | `trainingRuns_prediction` |
+| DELETE | `/api/v1/training-runs/{run_id}/predictions/{prediction_id}` | Stop a try-out if it is running, and remove it and its result | `trainingRuns_deletePrediction` |
+| GET | `/api/v1/training-runs/{run_id}/predictions/{prediction_id}/document` | The result of a completed try-out | `trainingRuns_predictionDocument` |
+| GET | `/api/v1/training-runs/{run_id}/predictions/{prediction_id}/download` | The detections at or above a confidence, as COCO JSON or YOLO labels | `trainingRuns_predictionDownload` |
+| GET | `/api/v1/training-runs/{run_id}/predictions/{prediction_id}/picture` | A short-lived link to the picture of an image run | `trainingRuns_predictionPicture` |
 | POST | `/api/v1/training-runs/{run_id}/publish` | Publish a finished training run's model (a visibility rule only: the owner's weights and package downloads are not gated by it) | `trainingRuns_publish` |
 
 ## Video uploads

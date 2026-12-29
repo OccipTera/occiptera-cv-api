@@ -141,8 +141,10 @@ async def _run_infos(request: Request, connector: ConnectorRecord, body: Heartbe
     return infos
 
 
-async def _evaluation_owner_ok(request: Request, runs: RunService, job_id: str, attempt_id: str) -> bool | None:
-    """At claim: the run's user still owns the model run its request names (the artifact scope cannot see that).
+async def _evaluation_owner_ok(
+    request: Request, runs: RunService, job_id: str, attempt_id: str, kind: JobKind = JobKind.MODEL_EVALUATE,
+) -> bool | None:
+    """At claim: the run's user still owns the model run its request names (the artifact scope cannot see that); a try-out also needs its record.
 
     True: owner. False: not the owner (stop the run). None: could not be checked (leave the run queued for the next poll).
     """
@@ -155,6 +157,10 @@ async def _evaluation_owner_ok(request: Request, runs: RunService, job_id: str, 
     except Exception:  # noqa: BLE001 - could not read the run row
         logger.warning("Evaluation %s: run row not read at claim", attempt_id, exc_info=True)
         return None
+    if kind is JobKind.MODEL_PREDICT:
+        from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+        return await prediction_service_for(request.app.state.container).claim_allowed(run)
     return await service_for(request.app.state.container).claim_allowed(run)
 
 
@@ -392,7 +398,10 @@ def build_router() -> APIRouter:
                     bundle_key = await store.key_for(descriptor.runtime) or ""
                 except BundleUnavailable:
                     continue
-            owner_ok = await _evaluation_owner_ok(request, runs, job_id, attempt_id) if kind is JobKind.MODEL_EVALUATE else True
+            owner_ok = (
+                await _evaluation_owner_ok(request, runs, job_id, attempt_id, kind)
+                if kind in (JobKind.MODEL_EVALUATE, JobKind.MODEL_PREDICT) else True
+            )
             if owner_ok is None:
                 continue  # could not check: the row stays queued and is looked at again at the next poll
             if not owner_ok:

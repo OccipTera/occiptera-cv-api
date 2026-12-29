@@ -13,7 +13,9 @@ once per hour), ``auth.suspended`` (a suspended account tried to use the API),
 ids and a reason code only, never a credential, token or link. Model exports add ``model_export.started``, ``.completed``,
 ``.failed`` and ``.downloaded``: the user, run and export ids, the format, the placement and the outcome. Model evaluations add
 ``model_evaluation.started``, ``.completed``, ``.failed``, ``.cancelled`` and ``.review_opened``: the user, model run, evaluation
-and version ids, the split, the placement and the outcome.
+and version ids, the split, the placement and the outcome. Trying a model adds ``model_prediction.started``, ``.completed``, ``.failed``,
+``.cancelled``, ``.opened``, ``.downloaded`` and ``.deleted``: the user, model run and prediction ids, the source (image or video), the
+download format, the placement and the outcome; never a file name, a link or a picture's content.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ AUDIT_EVENTS = frozenset({
     "model_export.started", "model_export.completed", "model_export.failed", "model_export.downloaded",
     "model_evaluation.started", "model_evaluation.completed", "model_evaluation.failed", "model_evaluation.cancelled",
     "model_evaluation.opened", "model_evaluation.review_opened", "model.published",
+    "model_prediction.started", "model_prediction.completed", "model_prediction.failed", "model_prediction.cancelled",
+    "model_prediction.opened", "model_prediction.downloaded", "model_prediction.deleted",
 })
 
 

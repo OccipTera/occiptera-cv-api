@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from pydantic import Field
+from pydantic import Field, model_serializer
 
 from cvf_core.domain.models import User
 from occiplab_api.api.schemas import CamelModel, StrictRequest
@@ -25,6 +25,16 @@ class NotificationSource(CamelModel):
     version_id: str | None = None
     run_id: str | None = None
     evaluation_id: str | None = None
+    prediction_id: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _leave_out_an_empty_prediction(self, handler):  # type: ignore[no-untyped-def]
+        """``predictionId`` (a try-out of a model, #267) is sent only when there is one, so every other notification reads as before."""
+        data = handler(self)
+        for key in ("predictionId", "prediction_id"):
+            if key in data and data[key] is None:
+                del data[key]
+        return data
 
 
 class Notification(CamelModel):

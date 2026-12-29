@@ -89,9 +89,14 @@ MODEL_EXPORT_MIN_TRAINING_BUNDLE = "0.7.1"
 # latest published training bundle until the release that carries the handler is published (fail closed); it must equal the tag
 # of that release.
 MODEL_EVALUATE_MIN_TRAINING_BUNDLE = "0.11.0"
+# Trying a model (#267) first works in the training bundle after 0.12.3, the one that carries its handler and the segmentation outlines
+# of the predict runner. Until that bundle is published a machine is not offered the kind (fail closed); it must equal the tag of the
+# release that carries the handler.
+MODEL_PREDICT_MIN_TRAINING_BUNDLE = "0.13.0"
 KIND_MIN_BUNDLE: dict[JobKind, tuple[str, str]] = {
     JobKind.MODEL_EXPORT: ("training", MODEL_EXPORT_MIN_TRAINING_BUNDLE),
     JobKind.MODEL_EVALUATE: ("training", MODEL_EVALUATE_MIN_TRAINING_BUNDLE),
+    JobKind.MODEL_PREDICT: ("training", MODEL_PREDICT_MIN_TRAINING_BUNDLE),
 }
 
 
@@ -120,6 +125,6 @@ def min_vram_mb(kind: JobKind | str) -> int:
 
 
 __all__ = [
-    "Bundle", "BUNDLES_PATH", "KIND_MIN_BUNDLE", "MODEL_EVALUATE_MIN_TRAINING_BUNDLE", "MODEL_EXPORT_MIN_TRAINING_BUNDLE", "bundle_for", "bundle_supports", "descriptor", "image_for",
+    "Bundle", "BUNDLES_PATH", "KIND_MIN_BUNDLE", "MODEL_EVALUATE_MIN_TRAINING_BUNDLE", "MODEL_EXPORT_MIN_TRAINING_BUNDLE", "MODEL_PREDICT_MIN_TRAINING_BUNDLE", "bundle_for", "bundle_supports", "descriptor", "image_for",
     "min_vram_mb", "offloadable", "runtime_for", "WorkloadDescriptor",
 ]

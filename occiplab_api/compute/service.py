@@ -372,7 +372,7 @@ class ComputeService:
 
     @staticmethod
     def _machine_may_run(connector: ConnectorRecord, kind: str) -> bool:
-        if kind not in (JobKind.MODEL_EXPORT.value, JobKind.MODEL_EVALUATE.value):
+        if kind not in (JobKind.MODEL_EXPORT.value, JobKind.MODEL_EVALUATE.value, JobKind.MODEL_PREDICT.value):
             return True
         return connector.os.strip().lower().startswith("win") and workloads_view.bundle_supports(JobKind(kind))
 

@@ -97,6 +97,14 @@ def get_evaluation_service(request: Request):
     return service_for(container, get_package_service(request))
 
 
+def get_prediction_service(request: Request):
+    """The try-a-model service, made on first use and kept on the container (it shares the package service's hash)."""
+    from occiplab_api.services.prediction_service import service_for
+
+    container = request.app.state.container
+    return service_for(container, get_package_service(request))
+
+
 def get_dataset_service(request: Request):
     return request.app.state.container.services["dataset"]
 
@@ -123,6 +131,7 @@ __all__ = [
     "get_package_service",
     "get_model_export_service",
     "get_evaluation_service",
+    "get_prediction_service",
     "get_dataset_service",
     "get_video_service",
     "get_user_service",

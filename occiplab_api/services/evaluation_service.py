@@ -36,11 +36,12 @@ from cvf_core.domain.training_contract import load_training_contract
 from cvf_core.queue.messages import JobKind
 from occiplab_api import model_evaluations as store
 from occiplab_api.audit import audit
-from occiplab_api.compute.placement import MACHINE, Placement
+from occiplab_api.compute.placement import Placement
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.dispatch.service import RunConflict, RunLimitReached, RunNotFound
 from occiplab_api.model_visibility import is_published
-from occiplab_api.services.model_package import PackageStorageError, _text
+from occiplab_api.services import machine_model_runs as machine_runs
+from occiplab_api.services.model_package import _text
 
 logger = logging.getLogger(__name__)
 
@@ -124,81 +125,29 @@ class EvaluationService:
 
     def _model_path_ok(self, run_id: str, model_path: Any) -> bool:
         """True when the run's model path is the one this API would have recorded (the one check for start and the listing)."""
-        return model_path == f"blob://{self._container_name}/{keys.training_key(run_id, WEIGHTS_BLOB)}"
+        return machine_runs.model_path_ok(self._c, run_id, model_path)
 
     async def _model_row(self, run_id: str) -> dict[str, Any] | None:
         """The training run row when it is COMPLETED with the model path this API would have recorded, else None."""
-        try:
-            row = await self._c.services["training"].run_row(run_id)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Run %s could not be read (%s)", run_id, type(exc).__name__)
-            raise PackageStorageError from None
-        if row is None or str(row.get("status", "")).upper() != "COMPLETED" or not is_published(row):
-            return None
-        if not self._model_path_ok(run_id, row.get("modelPath")):
-            return None
-        return row
+        return await machine_runs.model_row(self._c, run_id)
 
     async def _training_dispatch(self, job_id_raw: Any, run_id: str, *, strict: bool) -> RunRecord | None:
-        """The training run's dispatch row: where it was placed.
-
-        ``strict`` (a start) fails closed: no dispatch service, no job id, a missing row or an unreadable one is a refusal, never
-        a guess of "cloud". Without it (a listing) a row that cannot be read answers None.
-        """
-        runs = self._c.services.get("runs")
-        job_id = _text(job_id_raw)
-        if runs is None or not job_id:
-            if strict:
-                raise HTTPException(status_code=409 if runs is not None else 503, detail=NOT_YET)
-            return None
-        try:
-            return await runs.get(job_id, run_id)
-        except RunNotFound:
-            if strict:
-                raise HTTPException(status_code=409, detail=NOT_YET) from None
-            return None
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("Run %s: dispatch row not read (%s)", run_id, type(exc).__name__)
-            if strict:
-                raise HTTPException(status_code=503, detail=BUSY) from None
-            return None
+        """The training run's dispatch row: where it was placed (the shared rule, with this service's words)."""
+        return await machine_runs.training_dispatch(self._c, job_id_raw, run_id, strict=strict, not_yet=NOT_YET)
 
     @staticmethod
     def _origin(trained: RunRecord | None) -> str:
-        """``machine`` for a row that positively says so, ``cloud`` for any other row (a blank one reads as cloud), else ``unknown``."""
-        if trained is None:
-            return "unknown"
-        return "machine" if trained.on_machine and trained.pool_id else "cloud"
+        return machine_runs.origin(trained)
 
     async def _ready_pools(self, user_id: int) -> set[str]:
-        """The pools where one of the user's machines can take the kind (one machine listing; empty when it cannot be read)."""
-        compute = self._c.services.get("compute")
-        if compute is None:
-            return set()
-        try:
-            machines = [m for m in await compute.list_machines(user_id) if not m.revoked]
-        except Exception:  # noqa: BLE001
-            logger.warning("Machines could not be listed", exc_info=True)
-            return set()
-        return {
-            m.pool_id for m in machines if m.pool_id and JobKind.MODEL_EVALUATE.value in compute.allowed_kinds_for(m)
-        }
-
-    async def _machine_ready(self, pool_id: str, user_id: int) -> bool:
-        return bool(pool_id) and pool_id in await self._ready_pools(user_id)
+        """The pools where one of the user's machines can take an evaluation."""
+        return await machine_runs.ready_pools(self._c, user_id, JobKind.MODEL_EVALUATE)
 
     async def _place(self, trained: RunRecord | None, user_id: int) -> Placement:
-        """Where an evaluation of this training run runs. The only place that decides.
-
-        Phase 1: the pool the model was trained in, provided one of the user's Windows machines there can take the kind. A run
-        trained in the cloud, or with no positive record, is refused. Running in the cloud later is a change to this method.
-        """
-        if self._origin(trained) != "machine":
-            raise HTTPException(status_code=409, detail=NOT_YET)
-        assert trained is not None
-        if not await self._machine_ready(trained.pool_id, user_id):
-            raise HTTPException(status_code=409, detail=NO_MACHINE)
-        return Placement(MACHINE, trained.pool_id)
+        """Where an evaluation of this training run runs: the shared rule (``machine_model_runs.place``), nowhere else."""
+        return await machine_runs.place(
+            self._c, trained, user_id, JobKind.MODEL_EVALUATE, not_yet=NOT_YET, no_machine=NO_MACHINE,
+        )
 
     async def _version_names(self, job_id: str, version_id: str) -> list[str]:
         from cvf_core.domain.model_package import model_class_names
@@ -552,19 +501,7 @@ class EvaluationService:
 
     async def _expire(self, run: RunRecord) -> bool:
         """Stop an evaluation that has waited in the line longer than QUEUED_EXPIRY; True when it was stopped."""
-        runs = self._c.services.get("runs")
-        if runs is None or run.state is not RunState.QUEUED or run.queued_at is None:
-            return False
-        if datetime.now(timezone.utc) - run.queued_at <= store.QUEUED_EXPIRY:
-            return False
-        try:
-            updated = await runs.request_cancel(run.job_id, run.attempt_id, force=False)
-        except (RunNotFound, RunConflict, InvalidTransition):
-            return False
-        except Exception:  # noqa: BLE001
-            logger.warning("Could not expire evaluation %s", run.attempt_id, exc_info=True)
-            return False
-        return updated.state is RunState.CANCELLED
+        return await machine_runs.expire(self._c, run, store.QUEUED_EXPIRY)
 
     # -- reading -------------------------------------------------------------------------------------------------
 
@@ -828,21 +765,7 @@ class EvaluationService:
         The ``training`` container has no owner check of its own in the broker, so this is the second look at the one thing
         the artifact scope cannot see.
         """
-        from cvf_core.domain.models import User
-        from occiplab_api.auth.ownership import user_owns_job_id
-
-        try:
-            request = await self._runs().read_request(run)
-            model_run_id = request.get("model_run_id") if isinstance(request, dict) else None
-            if not isinstance(model_run_id, str) or keys.TRAINING_RUN_ID.fullmatch(model_run_id) is None:
-                return False
-            job_id = await self._c.services["training"].get_run_job_id(model_run_id)
-            if not job_id:
-                return False
-            return await user_owns_job_id(self._c, User(user_id=run.user_id, display_name="", email=""), job_id)
-        except Exception:  # noqa: BLE001 - could not check: not an answer
-            logger.warning("Evaluation %s: claim check failed", run.attempt_id, exc_info=True)
-            return None
+        return await machine_runs.claim_allowed(self._c, run)
 
     # -- the end of a run ------------------------------------------------------------------------------------------
 
@@ -941,36 +864,9 @@ class EvaluationService:
 
     async def _stop(self, runs: Any, job_id: str, evaluation_ids: list[str]) -> None:
         """Ask each active evaluation to stop, wait up to CANCEL_WAIT_SECONDS for all, then force the rest."""
-        pending: list[str] = []
-        for evaluation_id in evaluation_ids:
-            try:
-                run = await runs.get(job_id, evaluation_id)
-                if run.state not in TERMINAL:
-                    await runs.request_cancel(job_id, evaluation_id, force=False)
-                    pending.append(evaluation_id)
-            except (RunNotFound, RunConflict, InvalidTransition):
-                continue
-            except Exception:  # noqa: BLE001
-                logger.warning("Could not cancel evaluation %s", evaluation_id, exc_info=True)
-        deadline = time.monotonic() + CANCEL_WAIT_SECONDS
-        while pending and time.monotonic() < deadline:
-            still = []
-            for evaluation_id in pending:
-                try:
-                    if (await runs.get(job_id, evaluation_id)).state not in TERMINAL:
-                        still.append(evaluation_id)
-                except RunNotFound:
-                    continue
-            pending = still
-            if pending:
-                await asyncio.sleep(CANCEL_POLL_SECONDS)
-        for evaluation_id in pending:
-            try:
-                await runs.request_cancel(job_id, evaluation_id, force=True)
-            except (RunNotFound, RunConflict, InvalidTransition):
-                continue
-            except Exception:  # noqa: BLE001
-                logger.warning("Could not force-stop evaluation %s", evaluation_id, exc_info=True)
+        await machine_runs.stop(
+            runs, job_id, evaluation_ids, wait_seconds=CANCEL_WAIT_SECONDS, poll_seconds=CANCEL_POLL_SECONDS,
+        )
 
 
 def service_for(container: Any, package: Any = None) -> EvaluationService:

@@ -761,6 +761,14 @@ class TrainingService:
                 except Exception:  # noqa: BLE001 - reported, never blocks the delete
                     logger.warning("Failed to remove the exports of run %s", run_id, exc_info=True)
                     orphaned.append(f"{container}/model-exports/{run_id}/")
+                # The model's try-outs (their results, uploaded pictures and video markers) go with it.
+                try:
+                    from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+                    orphaned.extend(await prediction_service_for(self._c).remove_for_model(run_id, job_id))
+                except Exception:  # noqa: BLE001 - reported, never blocks the delete
+                    logger.warning("Failed to remove the predictions of run %s", run_id, exc_info=True)
+                    orphaned.append(f"{container}/predictions/{job_id}/")
                 try:
                     await asyncio.to_thread(
                         self._c.blob_client.delete_prefix, container, keys.training_prefix(run_id)
@@ -770,6 +778,15 @@ class TrainingService:
                     orphaned.append(f"{container}/{keys.training_prefix(run_id)}")
             await asyncio.to_thread(self._training_repo.delete_run, run_id)
             self._runs.pop(run_id, None)
+            if self._c.blob_client is not None:
+                # A try-out started while the model was being deleted wrote its record before the row went: sweep again, now that
+                # the model is unrunnable, so it leaves no record (a start that looks later finds no model and undoes itself).
+                try:
+                    from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+                    orphaned.extend(await prediction_service_for(self._c).remove_for_model(run_id, job_id))
+                except Exception:  # noqa: BLE001
+                    logger.warning("Failed to remove the late predictions of run %s", run_id, exc_info=True)
         return orphaned
 
     async def _source_video_ref(self, job_id: str, job, version: dict[str, Any] | None = None) -> dict[str, Any]:
