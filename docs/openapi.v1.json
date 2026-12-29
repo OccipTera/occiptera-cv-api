@@ -11966,7 +11966,7 @@
     },
     "/api/v1/training-runs/{run_id}/predictions/{prediction_id}/document": {
       "get": {
-        "description": "The parsed result: every predicted frame with boxes (and outlines for a segmentation model) in 0..1 of the frame. 409 until the\nrun is completed. Shares one per-user window with the picture and the downloads (30 a minute, then 429).",
+        "description": "The parsed result: every predicted frame with boxes (and outlines for a segmentation model) in 0..1 of the frame. 409 until the\nrun is completed. Shares one per-user window with the picture and the downloads (30 a minute, then 429). Sent gzipped when the\nrequest's ``Accept-Encoding`` lists gzip.",
         "operationId": "trainingRuns_predictionDocument",
         "parameters": [
           {
@@ -11997,7 +11997,7 @@
                 }
               }
             },
-            "description": "The result document (type prediction, version 1): every predicted frame with its detections."
+            "description": "The result document (type prediction, version 1): every predicted frame with its detections. Sent with Content-Encoding: gzip when the request accepts it."
           },
           "422": {
             "content": {

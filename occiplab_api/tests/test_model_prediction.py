@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import logging
 import threading
 import time
 import zipfile
@@ -47,6 +48,7 @@ WORKER_REASONS = (
     "The video is no longer available.",
     "The image could not be read.",
     "The model found too many objects to show.",
+    "Preparing the video took too long.",
     "The model could not be run.",
     "This machine cannot confine the run, so it did not start.",
 )
@@ -120,6 +122,26 @@ def _document(prediction_id, source="image", items=None, **changes):
         settings={"minConfidence": 0.05, "iou": 0.7, "maxDetections": 100, "imageSize": 640}, items=items, **extra,
     )
     return {**doc, **changes}
+
+
+def _big_segment_document(prediction_id, frames=7, per_frame=300):
+    """A segment video document of about 2000 detections, each with a polygon: big enough that gzip halves it, under the 8 MiB cap."""
+    exp = ExpectedPrediction(prediction_id, "segment", "video", CLASSES)
+    items = []
+    for i in range(frames):
+        detections = []
+        for j in range(per_frame):
+            x = 0.05 + 0.001 * (j % 100)
+            detections.append({
+                "classId": 0, "confidence": 0.9, "box": [x, 0.1, x + 0.4, 0.5],
+                "polygon": [[x, 0.1], [x + 0.4, 0.1], [x + 0.4, 0.5], [x, 0.5]],
+            })
+        items.append(_item(i * 4, detections))
+    return prediction_document(
+        expected=exp, width=64, height=48,
+        settings={"minConfidence": 0.05, "iou": 0.7, "maxDetections": 300, "imageSize": 640},
+        items=items, total_frames=100, stride=4,
+    )
 
 
 def _put_document(c, prediction_id, doc=None, raw=None, job=JOB, source="image"):
@@ -547,6 +569,12 @@ def test_the_poll_follows_the_run_and_maps_stage_percent_and_the_closed_reasons(
     assert client.get(f"{_base()}/{prediction_id}").json()["stage"] is None
 
 
+def test_the_video_preparation_timeout_reads_as_itself_and_anything_like_it_reads_generic():
+    assert store.failure_reason("Preparing the video took too long.") == "Preparing the video took too long."
+    assert store.failure_reason("Preparing the video took too long. extra") == store.GENERIC
+    assert store.failure_reason(None) == store.GENERIC and store.failure_reason(7) == store.GENERIC
+
+
 @pytest.mark.parametrize("sent,shown", [*[(r, r) for r in WORKER_REASONS], ("Traceback: C:\\secret\\file.py line 3", "The model could not be run."),
                                          ("", "The model could not be run.")])
 def test_a_failed_run_shows_only_a_closed_text(pr_env, sent, shown):
@@ -585,6 +613,41 @@ def test_the_document_is_served_as_bytes_that_core_parsed(pr_env):
     doc = res.json()
     assert doc["type"] == "prediction" and doc["predictionId"] == prediction_id and doc["classes"] == CLASSES
     assert len(doc["items"]) == 1 and len(doc["items"][0]["detections"]) == 3
+
+
+def test_the_document_is_gzipped_only_when_the_client_accepts_it(pr_env):
+    client, c, line, _ = pr_env
+    asyncio.run(c.services["training"]._update_run(
+        RUN, settings={"family": "ultralytics.segment", "task": "segment", "parameters": {"imageSize": 640}},
+    ))
+    prediction_id = _start_video(client)
+    _put_document(c, prediction_id, doc=_big_segment_document(prediction_id))
+    _finish(c, prediction_id)
+    url = f"{_base()}/{prediction_id}/document"
+    res = client.get(url, headers={"Accept-Encoding": "gzip"})
+    assert res.status_code == 200 and res.headers["content-type"] == "application/json"
+    assert res.headers["content-encoding"] == "gzip" and "accept-encoding" in res.headers["vary"].lower()
+    assert res.headers["cache-control"] == "no-store" and res.headers["x-content-type-options"] == "nosniff"
+    # the body really is gzip (httpx decoded it to the same JSON as the identity response) and compression at least halves it
+    assert int(res.headers["content-length"]) * 2 < len(res.content)
+    plain = client.get(url, headers={"Accept-Encoding": "identity"})
+    assert plain.status_code == 200 and "content-encoding" not in plain.headers
+    assert "accept-encoding" in plain.headers["vary"].lower()
+    assert plain.content == res.content
+
+
+def test_the_document_read_logs_the_phase_times_and_only_the_prediction_id(pr_env, caplog):
+    client, c, line, _ = pr_env
+    prediction_id = _done_image(client, c)
+    with caplog.at_level(logging.INFO, logger="occiplab_api.services.prediction_service"):
+        res = client.get(f"{_base()}/{prediction_id}/document", headers={"Accept-Encoding": "gzip"})
+    assert res.status_code == 200
+    lines = [r.getMessage() for r in caplog.records if r.name == "occiplab_api.services.prediction_service" and r.levelno >= logging.INFO]
+    assert len(lines) == 1
+    message = lines[0]
+    for key in ("read_ms", "parse_ms", "serialise_ms", "gzip_ms", "raw_bytes", "sent_bytes", prediction_id):
+        assert key in message
+    assert str(USER_ID_BASE) not in message and RUN not in message
 
 
 def test_a_document_is_read_only_for_a_completed_run(pr_env):

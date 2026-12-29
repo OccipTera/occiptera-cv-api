@@ -744,7 +744,8 @@ class PredictionPicture(CamelModel):
 
 
 _PREDICTION_DOCUMENT: dict[int | str, dict[str, Any]] = {
-    200: {"description": "The result document (type prediction, version 1): every predicted frame with its detections.",
+    200: {"description": "The result document (type prediction, version 1): every predicted frame with its detections. "
+                         "Sent with Content-Encoding: gzip when the request accepts it.",
           "content": {"application/json": {"schema": {"type": "object"}}}},
 }
 
@@ -904,12 +905,17 @@ async def prediction_document(
     job_id: str = Depends(require_run_access), user: User = Depends(get_current_user),
 ):
     """The parsed result: every predicted frame with boxes (and outlines for a segmentation model) in 0..1 of the frame. 409 until the
-    run is completed. Shares one per-user window with the picture and the downloads (30 a minute, then 429)."""
+    run is completed. Shares one per-user window with the picture and the downloads (30 a minute, then 429). Sent gzipped when the
+    request's ``Accept-Encoding`` lists gzip."""
+    compress = "gzip" in request.headers.get("accept-encoding", "")
     try:
-        raw = await get_prediction_service(request).document_bytes(run_id, job_id, prediction_id, int(user.user_id))
+        raw = await get_prediction_service(request).document_bytes(run_id, job_id, prediction_id, int(user.user_id), compress=compress)
     except PredictionNotFound as exc:
         raise HTTPException(status_code=404, detail="Prediction not found.") from exc
-    return Response(content=raw, media_type="application/json", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Vary": "Accept-Encoding"}
+    if compress:
+        headers["Content-Encoding"] = "gzip"
+    return Response(content=raw, media_type="application/json", headers=headers)
 
 
 @router.get("/api/v1/training-runs/{run_id}/predictions/{prediction_id}/picture", response_model=PredictionPicture,

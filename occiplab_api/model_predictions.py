@@ -63,6 +63,7 @@ _WORKER_REASONS = (
     "The video is no longer available.",
     "The image could not be read.",
     "The model found too many objects to show.",
+    "Preparing the video took too long.",
     GENERIC,
     "This machine cannot confine the run, so it did not start.",
 )

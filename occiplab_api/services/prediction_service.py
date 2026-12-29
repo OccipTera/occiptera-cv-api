@@ -17,6 +17,7 @@ The trust rules, in one place:
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import logging
 import time
@@ -568,11 +569,12 @@ class PredictionService:
         if view["state"] != "COMPLETED":
             raise HTTPException(status_code=409, detail=NOT_DONE)
 
-    async def _built(self, record: dict[str, Any], build: Callable[[dict[str, Any]], T]) -> T | None:
+    async def _built(self, record: dict[str, Any], build: Callable[[dict[str, Any]], T], timings: dict[str, Any] | None = None) -> T | None:
         """Read, parse against the record and build, all inside the one process-wide limit (taken in the thread); None when the document is anything else.
 
         The read is bounded (MAX_DOCUMENT_BYTES + 1), core refuses a document over its size or bracket count before ``json.loads``, and
-        the build runs in a thread so the loop stays free. A builder that refuses the document (ValueError) is the same None.
+        the build runs in a thread so the loop stays free. A builder that refuses the document (ValueError) is the same None. When ``timings``
+        is given, the worker thread fills it with ``read_ms`` and ``parse_ms``.
         """
         blob = self._c.blob_client
         if blob is None:
@@ -580,14 +582,20 @@ class PredictionService:
         container, job_id, prediction_id, expected = self._container_name, record["jobId"], record["predictionId"], self._expected(record)
 
         def work() -> T | None:
+            started = time.perf_counter()
             try:
                 raw = store.read_document(blob, container, job_id, prediction_id)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Prediction %s: document not read (%s)", prediction_id, type(exc).__name__)
                 return None
+            if timings is not None:
+                timings["read_ms"] = (time.perf_counter() - started) * 1000
             if raw is None or len(raw) > store.MAX_DOCUMENT_BYTES:
                 return None
+            started = time.perf_counter()
             document = parse_prediction_document(raw, expected)
+            if timings is not None:
+                timings["parse_ms"] = (time.perf_counter() - started) * 1000
             return None if document is None else build(document)
 
         try:
@@ -599,15 +607,40 @@ class PredictionService:
     def _serialise(document: dict[str, Any]) -> bytes:
         return json.dumps(document, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
-    async def document_bytes(self, run_id: str, job_id: str, prediction_id: str, user_id: int) -> bytes:
-        """The parsed document of a completed run as bytes, serialised once inside the semaphore (no response model re-walks it)."""
+    async def document_bytes(self, run_id: str, job_id: str, prediction_id: str, user_id: int, compress: bool = False) -> bytes:
+        """The parsed document of a completed run as bytes, serialised once inside the semaphore (no response model re-walks it).
+
+        ``compress`` gzips the serialised bytes in the same parse-pool thread (the route sets ``Content-Encoding`` from it); the phase
+        times of the read are logged as one INFO line naming only the prediction.
+        """
         record = await self._record(run_id, job_id, prediction_id)
         await self._completed(record)
         self._read_window(user_id)
-        raw = await self._built(record, self._serialise)
+        timings: dict[str, Any] = {}
+
+        def build(document: dict[str, Any]) -> bytes:
+            started = time.perf_counter()
+            serialised = self._serialise(document)
+            timings["serialise_ms"] = (time.perf_counter() - started) * 1000
+            timings["raw_bytes"] = len(serialised)
+            if compress:
+                started = time.perf_counter()
+                raw = gzip.compress(serialised, compresslevel=5)
+                timings["gzip_ms"] = (time.perf_counter() - started) * 1000
+            else:
+                raw = serialised
+                timings["gzip_ms"] = 0.0
+            return raw
+
+        raw = await self._built(record, build, timings)
         if raw is None:
             raise HTTPException(status_code=409, detail=store.UNREADABLE)
         self._note_opened({"state": "COMPLETED", "predictionId": prediction_id, "modelRunId": run_id, "source": record["source"]}, user_id)
+        logger.info(
+            "Prediction %s: document read_ms=%.1f parse_ms=%.1f serialise_ms=%.1f gzip_ms=%.1f raw_bytes=%d sent_bytes=%d",
+            prediction_id, timings.get("read_ms", 0.0), timings.get("parse_ms", 0.0), timings.get("serialise_ms", 0.0),
+            timings.get("gzip_ms", 0.0), timings.get("raw_bytes", 0), len(raw),
+        )
         return raw
 
     async def download(
