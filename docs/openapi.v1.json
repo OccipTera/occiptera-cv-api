@@ -595,6 +595,82 @@
         "title": "ClassRow",
         "type": "object"
       },
+      "ComparisonRun": {
+        "description": "One compared run; the epochs and the best epoch have the shapes of ``GET /training-runs/{id}?include=metrics``.",
+        "properties": {
+          "bestEpoch": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestepoch"
+          },
+          "epochs": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Epochs",
+            "type": "array"
+          },
+          "family": {
+            "title": "Family",
+            "type": "string"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "modelId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modelid"
+          },
+          "runId": {
+            "title": "Runid",
+            "type": "string"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "title": "Settings",
+            "type": "object"
+          },
+          "startedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startedat"
+          }
+        },
+        "required": [
+          "runId",
+          "family"
+        ],
+        "title": "ComparisonRun",
+        "type": "object"
+      },
       "CompleteUpload": {
         "additionalProperties": false,
         "properties": {
@@ -5392,6 +5468,43 @@
         "title": "TrackingRun",
         "type": "object"
       },
+      "TrainingComparison": {
+        "properties": {
+          "datasetId": {
+            "title": "Datasetid",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          },
+          "versionId": {
+            "title": "Versionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "datasetId",
+          "versionId",
+          "runs"
+        ],
+        "title": "TrainingComparison",
+        "type": "object"
+      },
       "TrainingDefaults": {
         "additionalProperties": false,
         "properties": {
@@ -7605,6 +7718,71 @@
           }
         },
         "summary": "Everything made from a version, newest first",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/training-comparison": {
+      "get": {
+        "description": "The asked finished runs of this version, oldest first, each with its epoch series and best epoch.",
+        "operationId": "datasets_compareTraining",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The finished training runs to compare, 2 to 5 of them",
+            "in": "query",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "description": "The finished training runs to compare, 2 to 5 of them",
+              "items": {
+                "type": "string"
+              },
+              "title": "Run",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrainingComparison"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "One of the runs does not exist, is not yours or is not of a tier your account holds."
+          },
+          "409": {
+            "description": "The runs were not all trained on this version, are not all finished or do not all do the same task."
+          },
+          "422": {
+            "description": "The run ids are not 2 to 5 distinct, well-formed tokens."
+          }
+        },
+        "summary": "Compare finished training runs of a version",
         "tags": [
           "Datasets"
         ]
