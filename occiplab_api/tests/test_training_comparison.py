@@ -350,7 +350,7 @@ def test_the_opened_audit_is_once_per_selection_and_window(env, training, fake_c
         assert _compare(client, ds, vid, ["train-b", "train-a"]).status_code == 200  # the same selection, another order
         assert len(_audit_lines(caplog, "training_comparison.opened")) == 1
         (line,) = _audit_lines(caplog, "training_comparison.opened")
-        assert line.audit_fields == {"user": USER_ID_BASE, "dataset": ds, "version": vid, "task": "detect", "runs": 2}
+        assert line.audit_fields == {"user": str(USER_ID_BASE), "dataset": ds, "version": vid, "task": "detect", "runs": 2}
         assert _compare(client, ds, vid, ["train-a", "train-b", "train-c"]).status_code == 200
         assert len(_audit_lines(caplog, "training_comparison.opened")) == 2  # another selection is another window key
         clock[0] += comparison.OPENED_AUDIT_WINDOW + 1  # the window has passed
