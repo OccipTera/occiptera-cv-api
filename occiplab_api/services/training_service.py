@@ -405,6 +405,15 @@ class TrainingService:
         # index in 1..6 and a file named for it. The key is built from the index only.
         return [(item["index"], keys.training_prediction_key(run_id, item["index"])) for item in document["items"]]
 
+    async def read_metrics_series(self, run_id: str, run: dict[str, Any]) -> dict[str, Any] | None:
+        """The run's metrics-series document alone, when a COMPLETED run's row lists it and it reads back cleanly."""
+        if str(run.get("status", "")).upper() != "COMPLETED":
+            return None
+        listed = run.get("resultDocuments")
+        if not isinstance(listed, list) or METRICS_SERIES not in listed:
+            return None
+        return await self._read_result_document(self._c.settings.blob.training_container, run_id, METRICS_SERIES)
+
     async def _read_result_documents(self, run_id: str, run: dict[str, Any]) -> dict[str, dict[str, Any]]:
         """The run's stored result documents that read back cleanly, keyed by document type.
 

@@ -167,10 +167,9 @@ class TrainingComparisonService:
     async def _views(self, rows: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
         """One view per run, oldest first; the metrics-series documents are read in parallel, only for the listed rows.
 
-        ``get_run_metrics`` is the run's own public reader: it returns the parsed metrics-series document only when the
-        run's row lists it, and None otherwise (or when it cannot be read), so no document is read for a run that does not list one.
+        ``read_metrics_series`` reads the metrics-series document alone, and only when the run's row lists it.
         """
-        series = await asyncio.gather(*(self._training.get_run_metrics(run_id) for run_id, _row in rows))
+        series = await asyncio.gather(*(self._training.read_metrics_series(run_id, row) for run_id, row in rows))
         views = []
         for (run_id, row), document in zip(rows, series):
             epochs, best_epoch = self._epochs(row, document)
