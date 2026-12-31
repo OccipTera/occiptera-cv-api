@@ -36,6 +36,7 @@ def test_every_event_name_is_documented():
         "model_evaluation.opened", "model_evaluation.review_opened", "model.published",
         "model_prediction.started", "model_prediction.completed", "model_prediction.failed", "model_prediction.cancelled",
         "model_prediction.opened", "model_prediction.downloaded", "model_prediction.deleted",
+        "training_comparison.opened", "training_run.completed",
     } == AUDIT_EVENTS
 
 

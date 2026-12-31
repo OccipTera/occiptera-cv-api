@@ -32,6 +32,7 @@ from cvf_core.domain.training_results import (
 )
 from cvf_core.queue.messages import JobKind
 from occiplab_api.activity import publish_run_end
+from occiplab_api.audit import audit
 from occiplab_api.compute.placement import Placement
 from occiplab_api.config.container import Container
 from occiplab_api.dispatch.runs import RunRecord
@@ -727,7 +728,26 @@ class TrainingService:
             )
         except Exception as exc:  # noqa: BLE001 - licence storage never delays completion
             logger.warning("Licence files not stored for run %s: %s", run.attempt_id, type(exc).__name__)
+        # A replayed completion (the repair pass, the run listener) must not write a second line.
+        was_completed = str(self._runs.get(run.attempt_id, {}).get("status", "")).upper() == "COMPLETED"
         await self._finalize_completed(run.attempt_id, run.job_id, run.result.get("modelPath"), metrics)
+        if not was_completed:
+            await self._audit_run_completed(run.attempt_id)
+
+    async def _audit_run_completed(self, run_id: str) -> None:
+        """One ``training_run.completed`` line for the run's owner; an audit problem never fails the completion."""
+        try:
+            run = self._runs.get(run_id, {})
+            settings = run.get("settings")
+            task = settings.get("task") if isinstance(settings, dict) else None
+            family = run_family(run)
+            if not isinstance(task, str) or not task:
+                contract_family = TRAINING_CONTRACT.family(family)
+                task = contract_family.task if contract_family is not None else None
+            audit("training_run.completed", user=await self._resolve_run_tenant(run_id),
+                  run=run_id, version=run.get("versionId"), task=task, family=family)
+        except Exception as exc:  # noqa: BLE001 - auditing must never fail the completion
+            logger.warning("Could not audit the completion of run %s: %s", run_id, type(exc).__name__)
 
     async def _on_run_failed(self, run) -> None:
         await self._finalize_failed(run.attempt_id, run.error or TRAINING_FAILED)

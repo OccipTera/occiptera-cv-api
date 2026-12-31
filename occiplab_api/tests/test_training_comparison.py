@@ -8,13 +8,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+from types import SimpleNamespace
 
 import pytest
 
 from cvf_core.blob import keys
 from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from cvf_core.domain.training_results import epoch_point, metrics_series_document
+from cvf_core.queue.messages import JobKind
 from occiplab_api.auth.service import USER_ID_BASE
+from occiplab_api.dispatch.runs import RunRecord
+from occiplab_api.services import training_comparison as comparison
 from occiplab_api.storage import entities
 from occiplab_api.tests.test_published_api import _ready
 from occiplab_api.tests.test_versions_api import JOB, env  # noqa: F401  (env is a fixture)
@@ -64,6 +69,10 @@ def _own_run(service, run_id: str, started_at: str = EARLY, **fields) -> None:
     }
     base.update(fields)
     _seed_run(service, run_id, **base)
+
+
+def _audit_lines(caplog, name: str) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if getattr(r, "audit_event", "") == name]
 
 
 def test_the_comparison_answers_the_shape_oldest_first_and_drops_unknown_point_keys(env, training, fake_container):
@@ -321,3 +330,81 @@ def test_no_result_document_is_read_on_any_refusal(env, training, fake_container
     # The spy works: a 200 of a run that lists the document reads it.
     assert _compare(client, ds, vid, ["train-ok", "train-ok2"]).status_code == 200
     assert reads, "the successful comparison read the metrics-series document"
+
+
+def test_the_opened_audit_is_once_per_selection_and_window(env, training, fake_container, caplog, monkeypatch):
+    """The same selection in another order within the window writes one line; another selection writes another;
+    after the window passes, a repeat writes one more."""
+    client, container = env
+    version = _ready(client)
+    ds, vid = version["datasetId"], version["versionId"]
+    _own_run(training, "train-a", versionId=vid)
+    _own_run(training, "train-b", started_at=LATE, versionId=vid)
+    _own_run(training, "train-c", started_at=LATE, versionId=vid)
+
+    clock = [1000.0]
+    monkeypatch.setattr(comparison, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+
+    with caplog.at_level(logging.INFO, logger="occiplab.audit"):
+        assert _compare(client, ds, vid, ["train-a", "train-b"]).status_code == 200
+        assert _compare(client, ds, vid, ["train-b", "train-a"]).status_code == 200  # the same selection, another order
+        assert len(_audit_lines(caplog, "training_comparison.opened")) == 1
+        (line,) = _audit_lines(caplog, "training_comparison.opened")
+        assert line.audit_fields == {"user": USER_ID_BASE, "dataset": ds, "version": vid, "task": "detect", "runs": 2}
+        assert _compare(client, ds, vid, ["train-a", "train-b", "train-c"]).status_code == 200
+        assert len(_audit_lines(caplog, "training_comparison.opened")) == 2  # another selection is another window key
+        clock[0] += comparison.OPENED_AUDIT_WINDOW + 1  # the window has passed
+        assert _compare(client, ds, vid, ["train-a", "train-b"]).status_code == 200
+        assert len(_audit_lines(caplog, "training_comparison.opened")) == 3  # a new window audits again
+
+
+def test_refusals_write_no_comparison_audit(env, training, fake_container, caplog):
+    """422, 404 and 409 refusals write no ``training_comparison.opened`` line (a 404 may carry an access.denied)."""
+    client, container = env
+    version = _ready(client)
+    ds, vid = version["datasetId"], version["versionId"]
+    _own_run(training, "train-a", versionId=vid)
+    _own_run(training, "train-b", started_at=LATE, versionId=vid, status="TRAINING")  # unfinished -> 409
+
+    with caplog.at_level(logging.INFO, logger="occiplab.audit"):
+        assert _compare(client, ds, vid, ["train-a"]).status_code == 422
+        assert _compare(client, ds, vid, ["train-missing", "train-a"]).status_code == 404
+        assert _compare(client, ds, vid, ["train-a", "train-b"]).status_code == 409
+        assert not _audit_lines(caplog, "training_comparison.opened")
+
+
+def test_a_replayed_completion_writes_exactly_one_completed_line(env, training, fake_container, caplog):
+    """A run's completion is audited once: a replayed completion (the repair pass, the run listener) writes no second line."""
+    _own_run(training, "train-a", status="TRAINING")
+    record = RunRecord(job_id=JOB, attempt_id="train-a", kind=JobKind.TRAINING_RUN, user_id=USER_ID_BASE,
+                       result={"metrics_final": {"map5095": 0.4}})
+    with caplog.at_level(logging.INFO, logger="occiplab.audit"):
+        asyncio.run(training._on_run_completed(record))
+        asyncio.run(training._on_run_completed(record))  # a replay writes no second line
+        completed = _audit_lines(caplog, "training_run.completed")
+        assert len(completed) == 1
+        assert completed[0].audit_fields["run"] == "train-a"
+        assert completed[0].audit_fields["user"] == str(USER_ID_BASE)  # the run's owner, as the service resolves it
+        assert completed[0].audit_fields["task"] == "detect"
+        assert completed[0].audit_fields["family"] == "ultralytics.detect"
+
+
+def test_an_exploding_audit_does_not_fail_the_request_or_completion(env, training, fake_container, monkeypatch):
+    """An audit that raises never fails the comparison request nor the run completion."""
+    client, container = env
+    version = _ready(client)
+    ds, vid = version["datasetId"], version["versionId"]
+    _own_run(training, "train-a", versionId=vid)
+    _own_run(training, "train-b", started_at=LATE, versionId=vid)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("audit exploded")
+
+    monkeypatch.setattr(comparison, "audit", boom)
+    assert _compare(client, ds, vid, ["train-a", "train-b"]).status_code == 200
+
+    monkeypatch.setattr("occiplab_api.services.training_service.audit", boom)
+    record = RunRecord(job_id=JOB, attempt_id="train-audit", kind=JobKind.TRAINING_RUN, user_id=USER_ID_BASE,
+                       result={"metrics_final": {"map5095": 0.4}})
+    asyncio.run(training._on_run_completed(record))
+    assert training._runs["train-audit"]["status"] == "COMPLETED"

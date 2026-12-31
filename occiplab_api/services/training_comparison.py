@@ -14,7 +14,9 @@ asked run ids before the next starts, and no result document is read until all o
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
+import time
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -24,14 +26,19 @@ from pydantic.alias_generators import to_camel
 from cvf_core.domain.catalog import load_catalog
 from cvf_core.domain.licences import effective_tier
 from cvf_core.domain.models import User
+from occiplab_api.audit import audit
 from occiplab_api.auth.ownership import ensure_run_owner
 from occiplab_api.services.entitlements import allows
 from occiplab_api.services.training_service import TRAINING_CONTRACT, _epoch_view, run_family
+
+logger = logging.getLogger(__name__)
 
 # A run id is an opaque token; the comparison only needs it to be a safe, bounded one.
 _RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MIN_RUNS = 2
 MAX_RUNS = 5
+# One user's open of one selection is audited once per window, whatever the number of reads (the evaluation service's window).
+OPENED_AUDIT_WINDOW = 300.0
 
 NOT_FOUND = "Training run not found."
 NOT_SAME_VERSION = "Runs can only be compared on the same dataset version."
@@ -71,6 +78,9 @@ class TrainingComparisonService:
     def __init__(self, container: Any) -> None:
         self._c = container
         self._training = container.services["training"]
+        # (user, dataset, version, sorted run ids) -> the last time that selection was audited. The route makes a
+        # fresh service per request, so the window lives on the container and survives across requests.
+        self._noted: dict[tuple, float] = container.services.setdefault("_training_comparison_noted", {})
 
     async def compare(
         self, request: Request, dataset: dict[str, Any], version: dict[str, Any], user: User, run_ids: list[str],
@@ -81,12 +91,38 @@ class TrainingComparisonService:
         self._check_version(rows, version)
         self._check_finished(rows)
         task = self._check_task(rows)
+        self.note_opened(user.user_id, dataset["datasetId"], version["versionId"], task, run_ids)
         return {
             "datasetId": dataset["datasetId"],
             "versionId": version["versionId"],
             "task": task,
             "runs": await self._views(rows),
         }
+
+    # -- the audit of an open ------------------------------------------------
+
+    def _first_in_window(self, key: tuple) -> bool:
+        """True the first time this key is seen within OPENED_AUDIT_WINDOW (the evaluation service's pattern)."""
+        now = time.monotonic()
+        if len(self._noted) > 2048:
+            # Prune in place: the container holds this dict, so rebinding it would orphan the window.
+            for stale in [k for k, t in self._noted.items() if now - t >= OPENED_AUDIT_WINDOW]:
+                del self._noted[stale]
+        seen = self._noted.get(key)
+        if seen is not None and now - seen < OPENED_AUDIT_WINDOW:
+            return False
+        self._noted[key] = now
+        return True
+
+    def note_opened(self, user_id: int, dataset_id: str, version_id: str, task: str | None, run_ids: list[str]) -> None:
+        """One ``training_comparison.opened`` line per user, dataset, version and sorted run ids per window; never raises."""
+        try:
+            if not self._first_in_window((user_id, dataset_id, version_id, tuple(sorted(run_ids)))):
+                return
+            audit("training_comparison.opened", user=user_id, dataset=dataset_id, version=version_id,
+                  task=task, runs=len(run_ids))
+        except Exception as exc:  # noqa: BLE001 - auditing must never break the request
+            logger.warning("Could not audit the comparison open: %s", type(exc).__name__)
 
     # -- the checks, in order ------------------------------------------------
 

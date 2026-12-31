@@ -15,7 +15,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
+from cvf_core.domain.training_results import epoch_point, metrics_series_document
 from occiplab_api.storage import entities
+from occiplab_api.tests.test_published_api import _ready
+from occiplab_api.tests.test_training_comparison import _seed_run, _store_document
+from occiplab_api.tests.test_versions_api import JOB, env  # noqa: F401  (env is a fixture)
 
 # The UI's fixture folder: the monorepo's web/src/test/fixtures, or another checkout pointed at by UI_FIXTURES_DIR.
 FIXTURES = Path(os.environ["UI_FIXTURES_DIR"]) if os.environ.get("UI_FIXTURES_DIR") else (
@@ -329,3 +333,42 @@ def test_training_runs(api, fake_container, monkeypatch):
     _check("training-run-detail.json", detail.json())
     _check("training-models.json", api.get("/api/v1/catalog/training-models").json())
     _check("training-contract.json", api.get("/api/v1/catalog/training-contract").json())
+
+
+def _detect_series(base, step, peak):
+    """A 20-epoch detection series: map5095 climbs to ``peak`` then eases off, the losses fall."""
+    points = []
+    for i in range(1, 21):
+        map5095 = base + step * min(i, peak) - 0.005 * max(0, i - peak)
+        points.append(epoch_point(i, {
+            "trainBoxLoss": round(1.5 - 0.055 * i, 4),
+            "valBoxLoss": round(1.6 - 0.055 * i, 4),
+            "map5095": round(map5095, 4),
+        }))
+    return points
+
+
+def test_training_comparison(env):
+    """The comparison of two finished detection runs of one version: the shape the UI's compare screen reads."""
+    client, container = env
+    version = _ready(client)
+    ds, vid = version["datasetId"], version["versionId"]
+
+    # Two finished detection runs of the published version, each with a full 20-epoch metrics series.
+    for run_id, started, finished in (("train-a", "2026-11-19T10:00:00+00:00", "2026-11-19T11:00:00+00:00"),
+                                      ("train-b", "2026-11-19T12:00:00+00:00", "2026-11-19T13:00:00+00:00")):
+        _seed_run(container.services["training"], run_id, annotationJobId=JOB, versionId=vid,
+                   modelId="yolov8n", settings={"family": "ultralytics.detect", "task": "detect"},
+                   startedAt=started, finishedAt=finished, resultDocuments=["metrics-series"])
+    _store_document(container, "train-a", "metrics-series",
+                    metrics_series_document(_detect_series(0.05, 0.02, 20), {"map5095": 0.45}, best_epoch=20))
+    _store_document(container, "train-b", "metrics-series",
+                    metrics_series_document(_detect_series(0.03, 0.026, 18), {"map5095": 0.498}, best_epoch=18))
+
+    res = client.get(f"/api/v1/datasets/{ds}/versions/{vid}/training-comparison",
+                     params=[("run", "train-a"), ("run", "train-b")])
+    assert res.status_code == 200, res.text
+    body = res.json()
+    body["datasetId"] = "<datasetId>"  # random per run
+    body["versionId"] = "<versionId>"
+    _check("training-comparison.json", body)
