@@ -91,12 +91,13 @@ class TrainingComparisonService:
         self._check_version(rows, version)
         self._check_finished(rows)
         task = self._check_task(rows)
+        runs = await self._views(rows)
         self.note_opened(user.user_id, dataset["datasetId"], version["versionId"], task, run_ids)
         return {
             "datasetId": dataset["datasetId"],
             "versionId": version["versionId"],
             "task": task,
-            "runs": await self._views(rows),
+            "runs": runs,
         }
 
     # -- the audit of an open ------------------------------------------------
@@ -119,7 +120,7 @@ class TrainingComparisonService:
         try:
             if not self._first_in_window((user_id, dataset_id, version_id, tuple(sorted(run_ids)))):
                 return
-            audit("training_comparison.opened", user=user_id, dataset=dataset_id, version=version_id,
+            audit("training_comparison.opened", user=str(user_id), dataset=dataset_id, version=version_id,
                   task=task, runs=len(run_ids))
         except Exception as exc:  # noqa: BLE001 - auditing must never break the request
             logger.warning("Could not audit the comparison open: %s", type(exc).__name__)
