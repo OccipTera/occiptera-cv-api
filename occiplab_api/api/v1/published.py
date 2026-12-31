@@ -35,6 +35,7 @@ from occiplab_api.readiness import with_readiness
 from occiplab_api.services.evaluation_service import EvaluationNotFound
 from occiplab_api.services.health_service import HealthRefused
 from occiplab_api.services.model_package import PackageStorageError
+from occiplab_api.services.training_comparison import TrainingComparison, TrainingComparisonService
 from occiplab_api.services.version_service import VersionInUse
 
 router = APIRouter(tags=["Datasets"])
@@ -588,6 +589,22 @@ async def evaluation_review_opened(
     except EvaluationNotFound as exc:
         raise _evaluation_not_found() from exc
     return Response(status_code=204)
+
+
+@one.get("/versions/{version_id}/training-comparison", response_model=TrainingComparison,
+         operation_id="datasets_compareTraining", summary="Compare finished training runs of a version",
+         responses={404: {"description": "One of the runs does not exist, is not yours or is not of a tier your account holds."},
+                    409: {"description": "The runs were not all trained on this version, are not all finished or do not all do the same task."},
+                    422: {"description": "The run ids are not 2 to 5 distinct, well-formed tokens."}})
+async def compare_training(
+    dataset_id: str, version_id: str, request: Request, response: Response,
+    run: list[str] = Query(..., description="The finished training runs to compare, 2 to 5 of them"),
+    dataset: dict = Depends(require_dataset_access), user: User = Depends(get_current_user),
+):
+    """The asked finished runs of this version, oldest first, each with its epoch series and best epoch."""
+    response.headers["Cache-Control"] = "no-store"
+    version = await _version(request, dataset, version_id)
+    return await TrainingComparisonService(request.app.state.container).compare(request, dataset, version, user, run)
 
 
 @router.get("/api/v1/models/{run_id}", response_model=Model, dependencies=[Depends(require_run_access)],
