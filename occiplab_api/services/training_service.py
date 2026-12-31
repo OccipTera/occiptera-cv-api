@@ -715,6 +715,7 @@ class TrainingService:
         await self.publish_log(run.attempt_id, "", progress_only=True, stage=run.stage)
 
     async def _on_run_completed(self, run) -> None:
+        await self._ensure_loaded()  # a replay after a restart must see the stored status
         if isinstance(run.result.get("metrics"), list):
             await self._update_run(run.attempt_id, persist=False, metrics=run.result["metrics"])
         if isinstance(run.result.get("results"), list):

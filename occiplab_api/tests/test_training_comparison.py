@@ -389,6 +389,18 @@ def test_a_replayed_completion_writes_exactly_one_completed_line(env, training, 
         assert completed[0].audit_fields["family"] == "ultralytics.detect"
 
 
+def test_a_replayed_completion_after_a_restart_writes_no_second_line(env, training, fake_container, caplog):
+    """After an API restart the working set is empty: the stored COMPLETED status must still stop a second line."""
+    _own_run(training, "train-a", status="COMPLETED")
+    training._runs.clear()
+    training._loaded = False
+    record = RunRecord(job_id=JOB, attempt_id="train-a", kind=JobKind.TRAINING_RUN, user_id=USER_ID_BASE,
+                       result={"metrics": [{"epoch": 1}], "metrics_final": {"map5095": 0.4}})
+    with caplog.at_level(logging.INFO, logger="occiplab.audit"):
+        asyncio.run(training._on_run_completed(record))
+        assert _audit_lines(caplog, "training_run.completed") == []
+
+
 def test_an_exploding_audit_does_not_fail_the_request_or_completion(env, training, fake_container, monkeypatch):
     """An audit that raises never fails the comparison request nor the run completion."""
     client, container = env
