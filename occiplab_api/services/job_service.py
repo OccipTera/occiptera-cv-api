@@ -67,6 +67,8 @@ class JobService:
         self._dataset_paths: dict[str, str | None] = {}
         # (job id, video file) pairs already looked at for a name, so a video with no readable name is not read again.
         self._name_checked: set[tuple[str, str]] = set()
+        # The card summary each job row holds (its step and the latest version): job id -> summary. See ``JobSummaryService``.
+        self._summaries: dict[str, dict[str, Any]] = {}
         self._loaded = False
 
     # -- accessors ----------------------------------------------------------
@@ -271,6 +273,36 @@ class JobService:
             job.objects_count = entities.job_objects_count_from_entity(entity)
             self._jobs[job.job_id] = job
             self._dataset_paths[job.job_id] = entities.dataset_path_from_entity(entity)
+            self._remember_summary(job.job_id, entity)
+
+    def _remember_summary(self, job_id: str, entity: dict[str, Any]) -> None:
+        summary = entities.job_summary_from_entity(entity)
+        if summary is None:
+            self._summaries.pop(job_id, None)
+        else:
+            self._summaries[job_id] = summary
+
+    # -- the card summary -----------------------------------------------------
+
+    @staticmethod
+    def summary_basis(job: TrackingJob) -> str:
+        """What a job row's own state contributes to its summary: a change of any of these makes the stored step stale."""
+        return f"{job.status.value}|{int(bool(job.draft))}|{int(bool(job.video_file))}"
+
+    def summary(self, job_id: str) -> dict[str, Any] | None:
+        """The stored card summary of a job, or ``None`` when its row has none yet (no table read)."""
+        return self._summaries.get(job_id)
+
+    async def save_summary(self, job_id: str, summary: dict[str, Any]) -> bool:
+        """Write the summary columns of an existing job row (merge: nothing else on the row changes). ``False`` when the job is gone."""
+        if job_id not in self._jobs and await self._resolve_job(job_id) is None:
+            return False
+        entity = {"PartitionKey": "jobs", "RowKey": str(job_id), **entities.job_summary_to_columns(summary)}
+        if not await asyncio.to_thread(self._job_repo.update_existing, entity):
+            self._summaries.pop(job_id, None)  # deleted while the summary was being worked out: do not bring the row back
+            return False
+        self._summaries[job_id] = entities.job_summary_from_entity(entity) or summary
+        return True
 
     # -- persistence --------------------------------------------------------
 
@@ -285,6 +317,12 @@ class JobService:
         dataset_path = self._dataset_paths.get(job.job_id)
         entity = entities.job_to_entity(job, dataset_path=dataset_path)
         await asyncio.to_thread(self._job_repo.upsert, entity)
+        # A change of the job's own status, draft flag or video moves its step; anything else it depends on refreshes it itself.
+        known = self._summaries.get(job.job_id)
+        if known is None or known.get("summaryBasis") != self.summary_basis(job):
+            summaries = self._c.services.get("job_summary")
+            if summaries is not None:
+                await summaries.refresh(job.job_id)
 
     def mark_interrupted(self) -> int:
         """Mark every non-terminal working-set job FAILED (restart recovery).
@@ -433,6 +471,7 @@ class JobService:
     async def delete_job(self, job_id: str) -> None:
         self._jobs.pop(job_id, None)
         self._dataset_paths.pop(job_id, None)
+        self._summaries.pop(job_id, None)
         await asyncio.to_thread(self._job_repo.delete, job_id)
         # Clean the sibling per-job rows too (best-effort).
         for repo_name in ("reannotation_repo", "review_repo"):
@@ -494,6 +533,7 @@ class JobService:
         job.objects_count = entities.job_objects_count_from_entity(entity)
         self._jobs[job.job_id] = job
         self._dataset_paths[job.job_id] = entities.dataset_path_from_entity(entity)
+        self._remember_summary(job.job_id, entity)
         return job
 
 

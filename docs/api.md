@@ -168,6 +168,12 @@
 | GET | `/api/v1/jobs/{job_id}/review/overrides` | Every edit the reviewer has made, by frame | `review_getOverrides` |
 | PUT | `/api/v1/jobs/{job_id}/review/overrides` | Save the reviewer's box edits | `review_saveOverrides` |
 
+## Runs
+
+| Method | Path | What it does | Operation id |
+|---|---|---|---|
+| GET | `/api/v1/runs` | Every background run of yours, active first, then newest | `runs_list` |
+
 ## Tracking runs
 
 | Method | Path | What it does | Operation id |

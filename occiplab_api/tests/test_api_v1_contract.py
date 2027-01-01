@@ -56,6 +56,18 @@ def _fill(path: str) -> str:
 WRITE_NAMES = ("upsert", "create", "delete", "update", "put", "merge", "upload", "copy", "move", "set_hash", "add")
 
 
+def _only_the_card_summary(label: str, args: tuple) -> bool:
+    """The one write a read may make: the job list and the job page save a job's card summary (step, latest version) on its own row.
+
+    It is additive columns only, made once per job and remade only when the job changes; it never touches what the job holds.
+    """
+    from occiplab_api.storage.entities import SUMMARY_COLUMNS
+
+    if label not in ("job_repo.upsert", "job_repo.update_existing") or not args or not isinstance(args[0], dict):
+        return False
+    return set(args[0]) <= {"PartitionKey", "RowKey", *SUMMARY_COLUMNS}
+
+
 def _spy_on_writes(container):
     """Wrap every write-looking method on the storage objects; return the list of calls."""
     calls: list[str] = []
@@ -69,7 +81,8 @@ def _spy_on_writes(container):
                 continue
 
             def spy(*args, __orig=original, __label=f"{owner_name}.{name}", **kwargs):
-                calls.append(__label)
+                if not _only_the_card_summary(__label, args):
+                    calls.append(__label)
                 return __orig(*args, **kwargs)
 
             try:

@@ -163,6 +163,49 @@ def job_objects_count_from_entity(entity: dict[str, Any]) -> int:
         return 0
 
 
+SUMMARY_COLUMNS = (
+    "step", "flaggedPending", "latestVersionId", "latestVersionNumber", "latestVersionName", "latestDatasetId", "changedSince", "summaryBasis",
+)
+
+
+def job_summary_to_columns(summary: dict[str, Any]) -> dict[str, Any]:
+    """The additive columns of a job row that hold its card summary. An older API ignores them."""
+    return {
+        "step": str(summary["step"]),
+        "flaggedPending": int(summary.get("flaggedPending") or 0),
+        "latestVersionId": str(summary.get("latestVersionId") or ""),
+        "latestVersionNumber": int(summary.get("latestVersionNumber") or 0),
+        "latestVersionName": str(summary.get("latestVersionName") or ""),
+        "latestDatasetId": str(summary.get("latestDatasetId") or ""),
+        "changedSince": bool(summary.get("changedSince")),
+        "summaryBasis": str(summary.get("summaryBasis") or ""),
+    }
+
+
+def job_summary_from_entity(entity: dict[str, Any]) -> dict[str, Any] | None:
+    """The card summary a job row holds, or ``None`` for a row without one (or with a step this API does not know)."""
+    from occiplab_api.workflow import JOB_STEPS
+
+    step = entity.get("step")
+    if step not in JOB_STEPS:
+        return None
+    try:
+        flagged = max(0, int(entity.get("flaggedPending", 0) or 0))
+        number = int(entity.get("latestVersionNumber", 0) or 0)
+    except (TypeError, ValueError):
+        return None
+    return {
+        "step": step,
+        "flaggedPending": flagged,
+        "latestVersionId": str(entity.get("latestVersionId", "") or ""),
+        "latestVersionNumber": number,
+        "latestVersionName": str(entity.get("latestVersionName", "") or ""),
+        "latestDatasetId": str(entity.get("latestDatasetId", "") or ""),
+        "changedSince": bool(entity.get("changedSince", False)),
+        "summaryBasis": str(entity.get("summaryBasis", "") or ""),
+    }
+
+
 def dataset_path_from_entity(entity: dict[str, Any]) -> str | None:
     return entity.get("datasetPath") or None
 
@@ -667,6 +710,9 @@ __all__ = [
     "job_to_entity",
     "job_from_entity",
     "job_objects_count_from_entity",
+    "job_summary_from_entity",
+    "job_summary_to_columns",
+    "SUMMARY_COLUMNS",
     "dataset_path_from_entity",
     "object_to_entity",
     "object_from_entity",

@@ -492,6 +492,27 @@ def test_run_repository_etag_guard_against_real_table(table_factory):
         repo.delete_by_job(job_id)
 
 
+def test_run_repository_lists_one_users_rows_without_the_heavy_columns(table_factory):
+    """The all-runs list asks the table for one user and reads only the columns it shows (#823)."""
+    from cvf_core.queue.messages import JobKind
+    from occiplab_api.dispatch.runs import RunRecord, utcnow
+    from occiplab_api.storage.repositories.run_repository import RunRepository
+
+    repo = RunRepository(table_factory)
+    job_id = f"it-{uuid.uuid4().hex[:8]}"
+    user = 880000 + uuid.uuid4().int % 100000
+    try:
+        for attempt, owner in (("A1", user), ("A2", user + 1)):
+            run = RunRecord(job_id=job_id, attempt_id=attempt, kind=JobKind.TRACKING_RUN, user_id=owner, queued_at=utcnow(),
+                            request_ref="secret/ref", lease_owner="worker-1", result={"x": 1})
+            assert repo.create(run.to_entity())
+        rows = repo.list_for_user(user)
+        assert [r["RowKey"] for r in rows] == ["A1"]
+        assert not {"requestRef", "leaseOwner", "resultJson"} & set(rows[0])
+    finally:
+        repo.delete_by_job(job_id)
+
+
 @pytest.mark.skipif(not _blob_reachable(), reason="Azurite blob endpoint is not reachable on 127.0.0.1:10000")
 def test_pinned_download_against_real_blob_storage(blob_client, tmp_path):
     """If-Match on the real service: a changed blob fails with BlobModifiedError."""

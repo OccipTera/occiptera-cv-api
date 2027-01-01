@@ -23,6 +23,13 @@ ACTIVE_STATES = tuple(
 )
 
 
+# What the all-runs list reads of a row: never the request reference, the lease or the worker's result.
+LIST_COLUMNS = [
+    "kind", "userId", "state", "queuedAt", "startedAt", "finishedAt", "stage", "progress", "currentFrame", "totalFrames",
+    "error", "placementType", "requestedMachineId", "requestedDeviceId", "connectorId",
+]
+
+
 class RunRepository:
     def __init__(self, factory: TableClientFactory) -> None:
         self._factory = factory
@@ -83,6 +90,15 @@ class RunRepository:
         rows = self._factory.execute(lambda: list(self._client.query_entities(flt)))
         return [self._with_etag(r) for r in rows]
 
+    def list_for_user(self, user_id: int) -> list[dict[str, Any]]:
+        """Every run row of one user, across jobs, with only the columns the runs list needs."""
+        rows = self._factory.execute(
+            lambda: list(self._client.query_entities(
+                "userId eq @u", parameters={"u": int(user_id)}, select=LIST_COLUMNS,
+            ))
+        )
+        return [dict(r) for r in rows]
+
     def delete_by_job(self, job_id: str) -> int:
         count = 0
         for row in self.list_for_job(job_id):
@@ -105,4 +121,4 @@ class RunRepository:
         return row
 
 
-__all__ = ["RunRepository", "ACTIVE_STATES"]
+__all__ = ["RunRepository", "ACTIVE_STATES", "LIST_COLUMNS"]

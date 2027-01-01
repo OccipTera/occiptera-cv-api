@@ -127,7 +127,11 @@ async def save_overrides(
     """All-or-nothing: one invalid entry rejects the whole save. Returns how many boxes
     were updated and deleted."""
     try:
-        return await asyncio.to_thread(get_review_service(request).sync_box_overrides, job_id, body.frames)
+        saved = await asyncio.to_thread(get_review_service(request).sync_box_overrides, job_id, body.frames)
+        summaries = request.app.state.container.services.get("job_summary")
+        if summaries is not None:
+            await summaries.refresh(job_id)  # the edits change the draft, so a published job may need publishing again
+        return saved
     except KeyError:
         raise _dataset_missing() from None
     except ValueError as exc:

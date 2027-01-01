@@ -88,3 +88,50 @@ def test_an_evaluation_in_the_activity_names_its_dataset_and_version(client):
     store.write_record(blob, bucket, _evaluation_record("1001", evaluation_id, "ds-1", "v-1"))
     item = test_client.get("/api/v1/me/activity").json()["items"][0]
     assert (item["kind"], item["datasetId"], item["versionId"]) == ("evaluation", "ds-1", "v-1")
+
+
+def _training_activity(container, me, result, settings):
+    run = _run(JobKind.TRAINING_RUN)
+    run.attempt_id, run.user_id, run.result = "train-" + "a" * 32, me, result
+    assert container.run_repo.create(run.to_entity())
+    training = container.services["training"]
+    training._loaded = True
+    training._runs[run.attempt_id] = {"annotationJobId": "1001", "settings": settings, "status": "TRAINING"}
+
+
+@pytest.mark.parametrize("metrics, settings, expected", [
+    ([{"epoch": 1}, {"epoch": 4}], {"epochs": 10}, (4, 10)),
+    ([{"epoch": 4.0}], {"epochs": 10}, (4, 10)),
+    ([{"epoch": "4"}], {"epochs": 10}, (None, 10)),
+    ([{"epoch": 99999999999}], {"epochs": 10}, (None, 10)),
+    ([{"epoch": 11}], {"epochs": 10}, (None, 10)),
+    ([{"epoch": True}], {"epochs": 10}, (None, 10)),
+    ([{"epoch": 0}], {"epochs": 10}, (None, 10)),
+    ([{"epoch": 2.5}], {"epochs": 10}, (None, 10)),
+    ([{"epoch": float("nan")}], {"epochs": 10}, (None, 10)),
+    ([{"epoch": 3}], {"epochs": "many"}, (3, None)),
+    ("not a list", {"epochs": 10}, (None, 10)),
+    ([["epoch"], 5], {"epochs": 10}, (None, 10)),
+])
+def test_a_bad_epoch_is_left_out_and_never_fails_the_list(client, metrics, settings, expected):
+    test_client, container = client
+    me = int(test_client.get("/api/v1/me").json()["userId"])
+    _training_activity(container, me, {"metrics": metrics}, settings)
+    response = test_client.get("/api/v1/me/activity")
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert (item.get("epoch"), item.get("totalEpochs")) == expected
+    assert item["runId"] == "train-" + "a" * 32
+
+
+def test_the_activity_says_where_a_run_works(client):
+    test_client, container = client
+    me = int(test_client.get("/api/v1/me").json()["userId"])
+    cloud, local = _run(JobKind.TRACKING_RUN), _run(JobKind.QUALITY_RUN)
+    cloud.user_id = local.user_id = me
+    local.attempt_id, local.placement_type, local.connector_id = "01HZZZZZZZZZZZZZZZZZZZZZZY", "machine", "conn-1"
+    for record in (cloud, local):
+        assert container.run_repo.create(record.to_entity())
+    items = {i["kind"]: i for i in test_client.get("/api/v1/me/activity").json()["items"]}
+    assert items["tracking"]["placement"] is None and items["tracking"]["epoch"] is None
+    assert items["quality"]["placement"]["type"] == "machine" and items["quality"]["placement"]["machineId"] == "conn-1"

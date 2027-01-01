@@ -14,8 +14,8 @@ from fastapi import APIRouter, Depends, Request, Response
 from pydantic import Field, field_validator
 
 from cvf_core.domain.models import User
-from occiplab_api.activity import run_view
-from occiplab_api.api.schemas import CamelModel, StrictRequest
+from occiplab_api.activity import epoch_progress, run_view
+from occiplab_api.api.schemas import CamelModel, Placement, StrictRequest, placement_view
 from occiplab_api.auth.access import require_job_access
 from occiplab_api.dependencies import get_current_user, get_job_service
 
@@ -213,15 +213,31 @@ class Activity(CamelModel):
     version_name: str | None = None
     # What people call the job this run belongs to.
     job_name: str | None = None
+    # Where the run works (None for the cloud) and, for training, the epoch it is at. All optional: an old client ignores them.
+    placement: Placement | None = None
+    epoch: int | None = None
+    total_epochs: int | None = None
 
 
 class ActivityList(CamelModel):
     items: list[Activity]
 
 
-def _entry(run: Any) -> dict[str, Any] | None:
+def _entry(run: Any, machines: list[Any] | None = None) -> dict[str, Any] | None:
     view = run_view(run)
-    return None if view is None else {**view, "run_id": run.attempt_id}
+    if view is None:
+        return None
+    return {**view, "run_id": run.attempt_id, "placement": placement_view(run, machines)}
+
+
+async def _epochs(container: Any, run: Any) -> dict[str, Any]:
+    """``epoch`` and ``totalEpochs`` of a training run; the total is the API's own figure (the run's settings), the epoch the worker's."""
+    if run is None:
+        return {}
+    row = await container.services["training"].run_row(run.attempt_id)
+    settings = (row or {}).get("settings")
+    epoch, total = epoch_progress(run, settings.get("epochs") if isinstance(settings, dict) else None)
+    return {"epoch": epoch, "total_epochs": total}
 
 
 async def _with_job_name(request: Request, entry: dict[str, Any]) -> dict[str, Any]:
@@ -233,13 +249,15 @@ async def _with_job_name(request: Request, entry: dict[str, Any]) -> dict[str, A
     return {**entry, "job_name": jobs.display_name(job)}
 
 
-async def _with_version(request: Request, entry: dict[str, Any]) -> dict[str, Any]:
+async def _with_version(request: Request, entry: dict[str, Any], run: Any = None) -> dict[str, Any]:
     """Add the job's name, and the dataset and version a training, export or evaluation run works on."""
     entry = await _with_job_name(request, entry)
     if entry["kind"] not in ("training", "export", "evaluation"):
         return entry
     container = request.app.state.container
     job_id, run_id = entry["jobId"], entry["run_id"]
+    if entry["kind"] == "training":
+        entry = {**entry, **await _epochs(container, run)}
     if entry["kind"] == "evaluation":
         # An evaluation's record names its dataset and version itself (the run id is the evaluation id).
         if container.blob_client is None:
@@ -280,7 +298,15 @@ async def my_activity(request: Request, user: User = Depends(get_current_user)) 
     container = request.app.state.container
     runs = container.services.get("runs")
     active = await runs.list_active_runs(user.user_id) if runs is not None else []
-    items = [await _with_version(request, e) for e in (_entry(r) for r in active) if e is not None]
+    machines = []
+    compute = container.services.get("compute")
+    if compute is not None and any(r.on_machine for r in active):
+        machines = await compute.list_machines(user.user_id)
+    items = []
+    for run in active:
+        entry = _entry(run, machines)
+        if entry is not None:
+            items.append(await _with_version(request, entry, run))
     # Publishes are background tasks of this API process (not dispatched runs): the version service tracks the waiting and building ones.
     items += [await _with_job_name(request, e) for e in container.services["versions"].publish_activity(user.user_id)]
     return ActivityList(items=[Activity(**e) for e in items])

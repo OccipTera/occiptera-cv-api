@@ -35,7 +35,15 @@ class FakeJobRepository:
         return [copy.deepcopy(row) for row in self._rows.values()]
 
     def upsert(self, entity: dict[str, Any]) -> None:
-        self._rows[str(entity["RowKey"])] = copy.deepcopy(entity)
+        # Merge, like the real table: columns the entity does not name (the card summary) are kept.
+        self._rows[str(entity["RowKey"])] = {**self._rows.get(str(entity["RowKey"]), {}), **copy.deepcopy(entity)}
+
+    def update_existing(self, entity: dict[str, Any]) -> bool:
+        key = str(entity["RowKey"])
+        if key not in self._rows:
+            return False
+        self._rows[key] = {**self._rows[key], **copy.deepcopy(entity)}
+        return True
 
     def delete(self, job_id: str) -> None:
         self._rows.pop(str(job_id), None)
@@ -142,6 +150,15 @@ class FakeRunRepository:
     def list_active(self) -> list[dict[str, Any]]:
         terminal = {"COMPLETED", "FAILED", "CANCELLED", "DRAFT"}
         return [copy.deepcopy(r) for r in self._rows.values() if r.get("state") not in terminal]
+
+    def list_for_user(self, user_id: int) -> list[dict[str, Any]]:
+        from occiplab_api.storage.repositories.run_repository import LIST_COLUMNS
+
+        keep = {"PartitionKey", "RowKey", *LIST_COLUMNS}
+        return [
+            {k: copy.deepcopy(v) for k, v in r.items() if k in keep}
+            for r in self._rows.values() if int(r.get("userId", 0)) == int(user_id)
+        ]
 
     def delete_by_job(self, job_id: str) -> int:
         keys = [k for k in self._rows if k[0] == str(job_id)]

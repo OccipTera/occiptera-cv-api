@@ -61,9 +61,10 @@ from occiplab_api.naming import clean_name
 from occiplab_api.progress import eta_seconds, overall_percent
 from occiplab_api.services import playback_ticket
 from occiplab_api.services.frame_table_service import FrameTableService, FrameTableState
+from occiplab_api.services.job_summary import workflow_facts
 from occiplab_api.services.playback_service import PlaybackCopyState, PlaybackService
 from occiplab_api.services.tracking_service import ACTIVE_JOB_STATUSES
-from occiplab_api.workflow import WorkflowFacts, derive_workflow
+from occiplab_api.workflow import derive_workflow
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["Jobs"])
 logger = logging.getLogger(__name__)
@@ -187,6 +188,18 @@ def _parse_include(raw: str | None) -> set[str]:
 LIST_STATUSES = frozenset({"all", "draft", "completed", "progress", "failed", "cancelled"})
 
 
+class CardPublished(CamelModel):
+    """The newest version a job published, with the caller's own dataset it went to."""
+
+    dataset_id: str
+    dataset_name: str
+    version_id: str
+    version_number: int
+    version_name: str | None = None
+    # The job's draft differs from this version: it needs publishing again.
+    changed_since: bool = False
+
+
 class JobCard(CamelModel):
     job_id: str
     # What people call the job (made from its video's file name, renamable).
@@ -199,6 +212,11 @@ class JobCard(CamelModel):
     draft: bool = False
     objects_count: int = 0
     review: dict[str, Any] | None = None
+    # Where the job stands, from the same rules as the job page's workflow: needs_video, needs_boxes, ready_to_track, tracking,
+    # to_review, ready_to_publish or published. Missing while the job's summary has not been made yet.
+    step: str | None = None
+    flagged_pending: int | None = None
+    published: CardPublished | None = None
     live: dict[str, Any] | None = None
     # What is running in the background for this job (tracking, training, ...); empty when nothing is.
     activity: list[dict[str, Any]] = Field(default_factory=list)
@@ -214,6 +232,21 @@ class JobList(CamelModel):
 class CreateJob(StrictRequest):
     classes: list[ClassIn] = Field(default_factory=list, max_length=MAX_CLASSES)
     name: str | None = Field(default=None, description="Optional job name, 1 to 80 characters once trimmed.")
+
+
+def _summary_fields(summary: dict[str, Any] | None, datasets: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The card's step and newest version from the job row's summary. The dataset is shown only when it is one of the caller's own."""
+    if summary is None:
+        return {}
+    fields: dict[str, Any] = {"step": summary["step"], "flagged_pending": summary["flaggedPending"]}
+    dataset = datasets.get(summary["latestDatasetId"]) if summary["latestVersionId"] else None
+    if dataset is not None:
+        fields["published"] = {
+            "dataset_id": dataset["datasetId"], "dataset_name": dataset["name"], "version_id": summary["latestVersionId"],
+            "version_number": summary["latestVersionNumber"], "version_name": summary["latestVersionName"] or None,
+            "changed_since": summary["changedSince"],
+        }
+    return fields
 
 
 @router.get(
@@ -257,9 +290,13 @@ async def list_jobs(
     for run in active_runs:
         if run.kind is JobKind.TRACKING_RUN and run.job_id not in tracking_runs:
             tracking_runs[run.job_id] = run
+    summaries = container.services.get("job_summary")
+    if summaries is not None:
+        await summaries.fill(jobs)
+    owned_datasets = {d["datasetId"]: d for d in await container.services["datasets"].list_for_user(user)} if jobs else {}
     items = []
     for job in jobs:
-        card = {**job.to_summary_dict(), "name": job_service.display_name(job)}
+        card = {**job.to_summary_dict(), "name": job_service.display_name(job), **_summary_fields(job_service.summary(job.job_id), owned_datasets)}
         # Not a storage link: the picture is fetched with the user's sign-in from the thumbnail route below.
         card["thumbnail_url"] = f"/api/v1/jobs/{job.job_id}/thumbnail" if job.video_file else None
         if job.job_id in active:
@@ -702,23 +739,18 @@ async def get_job(
 
     async def workflow() -> dict[str, Any]:
         entry = await get_quality_service(request).get_reannotation(job_id)
-        issues = (entry or {}).get("issues") or []
         runs = await get_training_service(request).list_runs(job_ids={job_id})
         objects = await objects_list()
         version_service = request.app.state.container.services["versions"]
         versions = await version_service.list(job_id)
         changed = await version_service.draft_changed_since(job_id) if any(v["state"] == "ready" for v in versions) else False
-        return derive_workflow(WorkflowFacts(
-            has_video=bool(job.video_file),
-            object_states=tuple(o.track_state for o in objects),
-            job_status=job.status.value,
-            is_draft=bool(job.draft),
-            quality_checked=entry is not None,
-            flagged_pending=sum(1 for i in issues if i.get("status", "pending") == "pending"),
-            version_count=sum(1 for v in versions if v["state"] == "ready"),
-            draft_changed_since_version=changed,
-            training_statuses=tuple(str(r.get("status", "")).upper() for r in runs),
-        ))
+        facts = workflow_facts(job, objects, entry, versions, changed, tuple(str(r.get("status", "")).upper() for r in runs))
+        result = derive_workflow(facts)
+        summaries = container.services.get("job_summary")
+        if summaries is not None:
+            # The card's step comes from this same derivation: keep the job row's summary in step with what the page shows.
+            await summaries.remember(job, facts, result, versions, changed)
+        return result
 
     video_rows: dict[str, Any] = {}
 

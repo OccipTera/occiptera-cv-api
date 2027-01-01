@@ -97,3 +97,27 @@ def derive_workflow(f: WorkflowFacts) -> dict[str, Any]:
         "draftChangedSinceVersion": bool(f.draft_changed_since_version),
         "publishBlockers": [{"code": b.code, "message": b.message, "step": b.step} for b in blockers],
     }
+
+
+# The one word a job card shows for where the job stands. Closed: a client can switch on it.
+JOB_STEPS = ("needs_video", "needs_boxes", "ready_to_track", "tracking", "to_review", "ready_to_publish", "published")
+
+_STEP_OF_NEXT = {"annotate": "needs_boxes", "track": "ready_to_track", "review": "to_review", "publish": "ready_to_publish"}
+
+
+def derive_step(workflow: dict[str, Any], has_video: bool) -> str:
+    """The card's ``step``, from the same derivation the job page shows (``derive_workflow``'s answer), so the two cannot disagree.
+
+    No video (still uploading or being checked) is ``needs_video``; a queued, tracking or checking job is ``tracking``. Otherwise it
+    is the step the page says comes next; a failed or stopped job is therefore at the step it has to repeat, and a job changed
+    after publishing is at the step it needs next. Nothing left to do is ``published``.
+    """
+    if not has_video:
+        return "needs_video"
+    steps = workflow["steps"]
+    if steps["track"] == RUNNING:
+        return "tracking"
+    following = workflow["next"]
+    if following is None:
+        return "published" if steps["publish"] == DONE else "needs_boxes"
+    return _STEP_OF_NEXT[following]
