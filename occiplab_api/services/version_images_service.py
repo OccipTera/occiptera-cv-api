@@ -156,7 +156,7 @@ class VersionImagesService:
     def _head_bytes(self, doc: dict[str, Any]) -> bytes:
         head = {
             "schema": SCHEMA, "version": DOCUMENT_VERSION, "jobId": doc.get("jobId"), "versionId": doc.get("versionId"),
-            "classes": doc.get("classes") or {}, "frames": doc["frames"][:HEAD_ROWS],
+            "classes": dict(list((doc.get("classes") or {}).items())[:256]), "frames": doc["frames"][:HEAD_ROWS],
         }
         return json.dumps(head, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
@@ -407,6 +407,7 @@ class VersionImagesService:
             doc = await self.index(job_id, version_id)
             if await asyncio.to_thread(self._load_head_sync, job_id, version_id) is None:
                 await asyncio.to_thread(self._write_head_sync, doc)
+            self._cooldown[version_id] = time.monotonic() + BACKGROUND_COOLDOWN_SECONDS  # a head that still cannot be read is not rebuilt at once
         except Exception as exc:
             self._cooldown[version_id] = time.monotonic() + BACKGROUND_COOLDOWN_SECONDS
             logger.debug("The background index build of version %s did not finish: %s", version_id, exc)
