@@ -31,6 +31,26 @@ MAX_AGE = timedelta(days=30)
 # The same dedupe key within this many newest notifications is the same event.
 DEDUPE_WINDOW = 50
 SOURCE_KEYS = ("jobId", "datasetId", "versionId", "runId", "evaluationId", "predictionId")
+# The preference kind each notification area follows. The kinds are the ``NotificationKind`` list in
+# ``occiplab_api.api.v1.me`` (a test checks the two stay in step); a type whose area is not here has no
+# choice of its own and is always stored. ``reanchor`` is one such area: re-annotation notifications are
+# always stored, whatever the choices.
+_AREA_TO_KIND: dict[str, str] = {
+    "tracking": "tracking",
+    "quality": "quality",
+    "publish": "publish",
+    "training": "training",
+    "model-evaluation": "evaluation",
+    "model-prediction": "prediction",
+    "model-export": "export",
+    "export": "export",
+    "upload": "upload",
+}
+
+
+def _preference_kind(type: str) -> str | None:
+    """The preference kind a notification type follows, or None when there is no choice for it."""
+    return _AREA_TO_KIND.get(type.split(".", 1)[0])
 
 
 def _now() -> datetime:
@@ -70,7 +90,7 @@ class NotificationService:
         self, user_id: int, *, type: str, level: str = "info", title: str, body: str = "",
         source: dict[str, Any] | None = None, dedupe_key: str | None = None,
     ) -> dict[str, Any] | None:
-        """Store a notification for a user and push it to their browser. Returns it, or None when it was already told (same ``dedupe_key``)."""
+        """Store a notification for a user and push it to their browser. Returns it, or None when it was already told (same ``dedupe_key``) or the person turned the bell off for its kind."""
         if not TYPE_PATTERN.match(type):
             raise ValueError(f"A notification type is dotted lower-case words, like publish.completed (got {type!r}).")
         if level not in LEVELS:
@@ -85,10 +105,33 @@ class NotificationService:
             "source": {k: str(v) for k, v in (source or {}).items() if k in SOURCE_KEYS and v},
             "dedupeKey": dedupe_key,
         }
+        if level != "error" and not await self._bell_wanted(user_id, _preference_kind(type)):
+            # The person turned the bell off for this kind: nothing is stored and the bell count does not
+            # change, but open pages still re-read the data the notification is about.
+            await self.push(user_id, {"kind": "notification.muted", "type": type, "source": notification["source"]})
+            return None
         await asyncio.to_thread(self._repo.upsert, entities.notification_to_entity(user_id, notification))
         await self._prune(user_id, [str(notification["id"])] + [str(r["RowKey"]) for r in rows], rows)
         await self.push(user_id, {"kind": "notification", "notification": notification})
         return notification
+
+    async def _bell_wanted(self, user_id: int, kind: str | None) -> bool:
+        """Whether the person wants the bell for this kind: True when there is no kind, no saved choice for it, or the read fails."""
+        if kind is None:
+            return True
+        try:
+            saved = await self._c.services["user"].get_preferences(user_id)
+            choices = saved.get("notifications")
+            if not isinstance(choices, dict):
+                return True
+            choice = choices.get(kind)
+            if not isinstance(choice, dict):
+                return True
+            bell = choice.get("bell")
+            return bell if isinstance(bell, bool) else True
+        except Exception:  # noqa: BLE001 - a failure to read the choices must not lose a notification
+            logger.warning("Could not read the notification choices of user %s", user_id, exc_info=True)
+            return True
 
     async def _prune(self, user_id: int, ids: list[str], rows: list[dict[str, Any]]) -> None:
         """Keep the newest MAX_KEPT, and nothing older than MAX_AGE."""
