@@ -29,7 +29,13 @@ from cvf_core.domain.models import User
 from occiplab_api.audit import audit
 from occiplab_api.auth.ownership import ensure_run_owner
 from occiplab_api.services.entitlements import allows
-from occiplab_api.services.training_service import TRAINING_CONTRACT, _epoch_view, effective_name, run_family, run_number
+from occiplab_api.services.training_service import (
+    TRAINING_CONTRACT,
+    _epoch_view,
+    effective_name,
+    run_family,
+    run_number,
+)
 
 logger = logging.getLogger(__name__)
 

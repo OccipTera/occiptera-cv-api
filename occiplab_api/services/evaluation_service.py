@@ -35,7 +35,6 @@ from cvf_core.domain.state_machine import TERMINAL, InvalidTransition, RunState
 from cvf_core.domain.training_contract import load_training_contract
 from cvf_core.queue.messages import JobKind
 from occiplab_api import model_evaluations as store
-from occiplab_api.services.training_service import effective_name, run_number
 from occiplab_api.audit import audit
 from occiplab_api.compute.placement import Placement
 from occiplab_api.dispatch.runs import RunRecord
@@ -43,6 +42,7 @@ from occiplab_api.dispatch.service import RunConflict, RunLimitReached, RunNotFo
 from occiplab_api.model_visibility import is_published
 from occiplab_api.services import machine_model_runs as machine_runs
 from occiplab_api.services.model_package import _text
+from occiplab_api.services.training_service import effective_name, run_number
 
 logger = logging.getLogger(__name__)
 

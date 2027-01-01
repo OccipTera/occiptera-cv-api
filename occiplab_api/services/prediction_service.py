@@ -51,9 +51,9 @@ from occiplab_api.compute.placement import Placement
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.dispatch.service import RunConflict, RunLimitReached, RunNotFound
 from occiplab_api.services import machine_model_runs as machine_runs
-from occiplab_api.services.training_service import effective_name, run_number
 from occiplab_api.services.entitlements import allows
 from occiplab_api.services.model_package import _text
+from occiplab_api.services.training_service import effective_name, run_number
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")

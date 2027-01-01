@@ -181,8 +181,9 @@ def test_a_run_that_is_started_gets_the_next_number_and_older_runs_first(ev_env)
 def test_evaluation_prediction_comparison_and_runs_carry_the_model_name(ev_env):
     client, c, version, _, _ = ev_env
     client.patch(f"/api/v1/models/{RUN}", json={"name": "Fork"})
-    from occiplab_api.api.v1.all_runs import _Lookups, _model_refs
     from types import SimpleNamespace
+
+    from occiplab_api.api.v1.all_runs import _Lookups, _model_refs
 
     look = _Lookups(SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(container=c))), SimpleNamespace(user_id=_user(c)))
     from occiplab_api.tests.test_versions_api import JOB
