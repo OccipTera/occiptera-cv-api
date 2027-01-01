@@ -473,6 +473,18 @@
             "title": "Family",
             "type": "string"
           },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A short size hint comparing the models of one family; absent when the model has none.",
+            "title": "Hint"
+          },
           "id": {
             "title": "Id",
             "type": "string"

@@ -130,6 +130,7 @@ class CatalogModel(CamelModel):
     family: str
     tier: str
     licence: dict | None = None
+    hint: str | None = Field(default=None, description="A short size hint comparing the models of one family; absent when the model has none.")
 
 
 class PredictionImage(CamelModel):
@@ -577,7 +578,7 @@ async def prediction_links(
 
 
 @router.get("/api/v1/catalog/training-models", response_model=list[CatalogModel],
-            operation_id="catalog_trainingModels", summary="Base models available for training")
+            response_model_exclude_unset=True, operation_id="catalog_trainingModels", summary="Base models available for training")
 async def training_models(user: User = Depends(get_current_user)):
     items = []
     for m in load_catalog().training_models:
@@ -586,6 +587,8 @@ async def training_models(user: User = Depends(get_current_user)):
             "id": m.id, "name": m.name, "family": m.family, "tier": effective_tier(m.id),
             "licence": licence_json(licence) if licence is not None else None,
         })
+        if m.hint:
+            items[-1]["hint"] = m.hint
     return items
 
 
