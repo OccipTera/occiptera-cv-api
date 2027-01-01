@@ -661,7 +661,7 @@ def test_v1_restoring_clears_the_exclusion_and_returns_the_frame_to_pending(env)
 
 def test_v1_restoring_one_object_leaves_the_others_not_visible(env):
     client, container, upload_root, _ = env
-    dataset_dir = _seed_completed_job(container, "job-obj", upload_root, OBJECTS)
+    dataset_dir = _seed_completed_job(container, "job-obj", upload_root, TWO_OBJECTS)
     frame_id = _flag_frame(client, "job-obj", dataset_dir, frame=1)
     for object_id in (1, 2):
         _patch(client, "job-obj", {"action": "mark-not-visible", "frameIds": [frame_id], "objectId": object_id})
@@ -908,3 +908,76 @@ def test_an_old_record_takes_each_finding_status_from_its_frame():
            "warnings": [], "status": "accepted"}
     assert [f["status"] for f in findings_of(old)] == ["accepted", "accepted"]
     assert [f["status"] for f in findings_of({**old, "status": "pending"})] == ["pending", "pending"]
+
+
+def test_ignoring_or_hiding_on_an_unknown_frame_or_object_writes_nothing(env):
+    client, container, upload_root, _ = env
+    dataset_dir = _seed_completed_job(container, "job-g1", upload_root, OBJECTS)
+    frame_id = _flag_frame(client, "job-g1", dataset_dir, frame=1)
+    before = client.get("/api/v1/jobs/job-g1/quality-issues", params={"limit": 200}).json()
+    assert _patch(client, "job-g1", {"action": "ignore", "frameIds": [frame_id, "000777"]}).status_code == 404
+    assert _patch(client, "job-g1", {"action": "mark-not-visible", "frameIds": ["000777"], "objectId": 1}).status_code == 404
+    assert _patch(client, "job-g1", {"action": "mark-not-visible", "frameIds": [frame_id], "objectId": 99}).status_code == 400
+    assert _patch(client, "job-g1", {"action": "mark-not-visible", "frameIds": [frame_id], "objectId": 100001}).status_code == 422
+    assert client.get("/api/v1/jobs/job-g1/quality-issues", params={"limit": 200}).json() == before
+    assert not (dataset_dir / "review" / "exclusions.json").exists()
+
+
+def test_reset_and_clear_run_under_the_job_lock(env):
+    import asyncio
+
+    from occiplab_api.application import job_lock
+    from occiplab_api.services.quality_service import QualityService
+
+    client, container, upload_root, _ = env
+    dataset_dir = _seed_completed_job(container, "job-g2", upload_root, OBJECTS)
+    _flag_frame(client, "job-g2", dataset_dir, frame=1)
+    service = QualityService(container)
+    held: list[bool] = []
+    original = service._reannotation_repo.delete
+
+    def spy(job_id):
+        held.append(job_lock._local[job_id].locked())
+        return original(job_id)
+
+    service._c.reannotation_repo.delete = spy
+    asyncio.run(service.clear_quality("job-g2"))
+    asyncio.run(service.reset_quality_check("job-g2"))
+    assert held == [True, True]
+
+
+def test_a_finished_check_waits_for_a_busy_job_instead_of_failing(env):
+    import asyncio
+    import contextlib
+    import json
+    from types import SimpleNamespace
+
+    from occiplab_api.application.job_lock import JobBusy
+    from occiplab_api.services.quality_service import QualityService
+
+    client, container, upload_root, _ = env
+    _seed_completed_job(container, "job-g3", upload_root, OBJECTS)
+    service = QualityService(container)
+    key = "scratch/job-g3-result.json"
+    result = {"total": 3, "good": 2, "bad": 1, "results": {"1": {"errors": ["obj1: mask is extremely small (3 px)"], "warnings": [], "frame_name": "000001"}}}
+    container.blob_client.upload_bytes(json.dumps(result).encode(), container.settings.blob.dataset_container, key, "application/json")
+    calls = {"n": 0}
+    real = service._job_lock
+
+    def flaky(job_id, wait_seconds=5.0):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            @contextlib.asynccontextmanager
+            async def busy():
+                raise JobBusy(job_id)
+                yield
+            return busy()
+        return real(job_id, wait_seconds)
+
+    service._job_lock = flaky
+    run = SimpleNamespace(job_id="job-g3", attempt_id="run1", result={"resultKey": key}, state=SimpleNamespace(value="COMPLETED"))
+    asyncio.run(service._on_run_completed(run))
+    assert calls["n"] == 2
+    assert not isinstance(service._outcomes["run1"], Exception)
+    entry = asyncio.run(service.get_reannotation("job-g3"))
+    assert entry["runId"] == "run1" and entry["issues"][0]["frameId"] == "000001"

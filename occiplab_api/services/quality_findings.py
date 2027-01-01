@@ -69,7 +69,7 @@ def finding_id(frame_id: str, object_id: int | None, code: str, text: str = "", 
     """
     base = f"{frame_id}.{'f' if object_id is None else object_id}.{code}"
     if code == "other":
-        base += "." + hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
+        base += "." + hashlib.sha1(text.encode("utf-8"), usedforsecurity=False).hexdigest()[:8]
     candidate, n = base, 1
     while taken is not None and candidate in taken:
         n += 1
@@ -149,10 +149,11 @@ def set_frame_status(issue: dict[str, Any], status: str) -> None:
 
 
 def _later(a: str | None, b: str | None) -> bool:
+    """True when ``a`` is later than ``b``; a time that cannot be read counts as later (fail closed: the decision is dropped)."""
     try:
         return datetime.fromisoformat(str(a)) > datetime.fromisoformat(str(b))
     except (TypeError, ValueError):
-        return False
+        return True
 
 
 def carry_over(previous: list[dict[str, Any]], fresh: list[dict[str, Any]], retracked: set[int] | None = None) -> list[dict[str, Any]]:
@@ -197,7 +198,12 @@ def carry_over(previous: list[dict[str, Any]], fresh: list[dict[str, Any]], retr
 
 
 def retracked_objects(objects: list[Any], checked_at: str | None) -> set[int]:
-    """Objects tracked again after the last check (their old findings no longer describe them)."""
-    if not checked_at:
-        return set()
-    return {o.object_id for o in objects if getattr(o, "tracked_at", None) and _later(o.tracked_at, checked_at)}
+    """Objects tracked again after the last check (their old findings no longer describe them).
+
+    Fails closed: when the last check has no readable time (an old record), or an object's tracked time cannot be read, the
+    object counts as tracked again and its old decisions are dropped.
+    """
+    return {
+        o.object_id for o in objects
+        if getattr(o, "tracked_at", None) and (not checked_at or _later(o.tracked_at, checked_at))
+    }

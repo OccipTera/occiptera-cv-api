@@ -120,3 +120,20 @@ def test_an_ignored_frame_stays_ignored_only_when_flagged_for_the_same_findings(
     again = carry_over([old_issue], [_issue("000001", ["obj1: mask is extremely small (9 px)"])], retracked={1})
     assert same[0]["status"] == "ignored"
     assert more[0]["status"] == "pending" and again[0]["status"] == "pending"
+
+
+def test_tracked_times_fail_closed():
+    from types import SimpleNamespace
+
+    from occiplab_api.services.quality_findings import retracked_objects
+
+    objs = [
+        SimpleNamespace(object_id=1, tracked_at="2026-01-01T00:00:00+00:00"),
+        SimpleNamespace(object_id=2, tracked_at="2026-03-01T00:00:00+00:00"),
+        SimpleNamespace(object_id=3, tracked_at="garbage"),
+        SimpleNamespace(object_id=4, tracked_at=None),
+    ]
+    assert retracked_objects(objs, "2026-02-01T00:00:00+00:00") == {2, 3}
+    # An old record with no check time: every object that was tracked is treated as tracked again.
+    assert retracked_objects(objs, None) == {1, 2, 3}
+    assert retracked_objects(objs, "not a time") == {1, 2, 3}

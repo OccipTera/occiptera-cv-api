@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import Any
 
 from cvf_core.blob import keys
-from occiplab_api.application.job_lock import job_write_lock
+from occiplab_api.application.job_lock import JobBusy, job_write_lock
 from occiplab_api.services import quality_findings as findings
 from cvf_core.domain.quality_check import (  # noqa: F401 - re-exported for callers and tests
     _build_objects_meta,
@@ -121,9 +121,9 @@ class QualityService:
             raise RuntimeError("blob client is not configured")
         return self._c.blob_client
 
-    def _job_lock(self, job_id: str):
+    def _job_lock(self, job_id: str, wait_seconds: float = 5.0):
         """The job's write lock: a reviewer's decisions are read, changed and written under it, so two at once both stay."""
-        return job_write_lock(self._c.blob_client, get_tunables().job_requests_container, job_id)
+        return job_write_lock(self._c.blob_client, get_tunables().job_requests_container, job_id, wait_seconds=wait_seconds)
 
     # -- formatting / persistence ------------------------------------------
 
@@ -330,13 +330,20 @@ class QualityService:
             result = json.loads(payload)
             issues = self.format_issues(result)
             summary = self._summary(result)
-            async with self._job_lock(run.job_id):
-                previous = await self.get_reannotation(run.job_id)
-                retracked = findings.retracked_objects(
-                    await self._objects.list(run.job_id), ((previous or {}).get("summary") or {}).get("checkedAt")
-                )
-                issues = carry_over_decisions((previous or {}).get("issues") or [], issues, retracked)
-                await self.persist_reannotation(run.job_id, summary, issues, run_id=run.attempt_id)
+            # A reviewer's decision may hold the lock for a moment: wait for it rather than call a finished check failed.
+            for attempt in range(3):
+                try:
+                    async with self._job_lock(run.job_id, wait_seconds=20.0):
+                        previous = await self.get_reannotation(run.job_id)
+                        retracked = findings.retracked_objects(
+                            await self._objects.list(run.job_id), ((previous or {}).get("summary") or {}).get("checkedAt")
+                        )
+                        issues = carry_over_decisions((previous or {}).get("issues") or [], issues, retracked)
+                        await self.persist_reannotation(run.job_id, summary, issues, run_id=run.attempt_id)
+                    break
+                except JobBusy:
+                    if attempt == 2:
+                        raise
         except Exception:  # noqa: BLE001 - tell the waiting caller, never crash the worker API
             logger.exception("Could not store the quality-check result of %s/%s", run.job_id, run.attempt_id)
             self._outcomes[run.attempt_id] = RuntimeError("failed")
@@ -487,18 +494,16 @@ class QualityService:
             if "object_id" in obj
         ]
 
-    async def apply_issue_action(
-        self, job_id: str, frame_id: str, action: str, object_id: int | None = None
-    ) -> dict[str, str]:
-        """Apply a reviewer action to a single flagged frame.
-
-        Raises ``ValueError`` for invalid input and ``LookupError`` when the
-        issue or dataset cannot be found.
-        """
-        result = await self.apply_issue_actions_bulk(job_id, action, [frame_id], object_id)
-        if not result["applied"]:
-            raise LookupError("Issue not found")
-        return {"frameId": frame_id, "status": action}
+    @staticmethod
+    def _frame_in_dataset(dataset_dir: Path, frame_id: str) -> bool:
+        """True when the dataset holds this frame (its preview, its label file or a mask)."""
+        if not frame_id.isdigit():
+            return False
+        return (
+            (dataset_dir / "previews" / f"{frame_id}.jpg").is_file()
+            or (dataset_dir / "labels" / f"{frame_id}.txt").is_file()
+            or any((dataset_dir / "masks").glob(f"{frame_id}_obj*.png"))
+        )
 
     @staticmethod
     def _frame_status_after(issue: dict[str, Any], action: str) -> str:
@@ -539,7 +544,21 @@ class QualityService:
 
             issues_by_frame = {item["frameId"]: item for item in issues}
 
+            dataset_dir: Path | None = None
             if action in {"not_visible", "ignored"}:
+                # Nothing is written for a frame the dataset does not have or an object the job does not have.
+                dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
+                if action == "not_visible":
+                    if object_id is None:
+                        raise ValueError("objectId is required for the not-visible action.")
+                    if object_id not in await self._known_object_ids(job_id, dataset_dir):
+                        raise ValueError(f"Object {object_id} is not part of this dataset.")
+                unknown = [
+                    f for f in frame_ids
+                    if f not in issues_by_frame and not await asyncio.to_thread(self._frame_in_dataset, dataset_dir, f)
+                ]
+                if unknown:
+                    raise LookupError(f"Frame(s) not found: {', '.join(unknown)}")
                 for frame_id in frame_ids:
                     if frame_id not in issues_by_frame:
                         issue = {
@@ -561,14 +580,11 @@ class QualityService:
                     missing = ", ".join(frame_ids)
                     raise LookupError(f"Issue(s) not found: {missing}")
 
-            if action in {"not_visible", "ignored"} and applied_ids:
-                dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
-                if action == "not_visible" and object_id is None:
-                    raise ValueError("objectId is required for the not-visible action.")
-                self.apply_frame_actions(
-                    dataset_dir, [(frame_id, action, object_id) for frame_id in applied_ids]
+            if dataset_dir is not None and applied_ids:
+                await asyncio.to_thread(
+                    self.apply_frame_actions, dataset_dir, [(frame_id, action, object_id) for frame_id in applied_ids]
                 )
-                self._dataset.publish_dataset(job_id, dataset_dir)
+                await asyncio.to_thread(self._dataset.publish_dataset, job_id, dataset_dir)
 
             for frame_id in applied_ids:
                 issue = issues_by_frame[frame_id]
@@ -606,8 +622,8 @@ class QualityService:
                     actions.append((issue["frameId"], action, target))
                 else:
                     actions.append((issue["frameId"], action, None))
-            self.apply_frame_actions(dataset_dir, list(dict.fromkeys(actions)))
-            self._dataset.publish_dataset(job_id, dataset_dir)
+            await asyncio.to_thread(self.apply_frame_actions, dataset_dir, list(dict.fromkeys(actions)))
+            await asyncio.to_thread(self._dataset.publish_dataset, job_id, dataset_dir)
         if action == "ignored":
             # Ignoring leaves out the whole frame, whichever finding it was asked on.
             for issue, _ in resolved:
@@ -654,8 +670,8 @@ class QualityService:
                         actions.append((issue["frameId"], "restore", None))
                     elif found["status"] == "not_visible" and found["objectId"] is not None:
                         actions.append((issue["frameId"], "restore", found["objectId"]))
-                self.restore_frame_actions(dataset_dir, list(dict.fromkeys(actions)))
-                self._dataset.publish_dataset(job_id, dataset_dir)
+                await asyncio.to_thread(self.restore_frame_actions, dataset_dir, list(dict.fromkeys(actions)))
+                await asyncio.to_thread(self._dataset.publish_dataset, job_id, dataset_dir)
                 by_issue: dict[int, tuple[dict[str, Any], set[str]]] = {}
                 for issue, found in resolved:
                     by_issue.setdefault(id(issue), (issue, set()))[1].add(found["id"])
@@ -676,10 +692,10 @@ class QualityService:
                 raise LookupError(f"Issue(s) not found: {missing}")
 
             dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
-            self.restore_frame_actions(
-                dataset_dir, [(fid, "restore", object_id) for fid in restored_ids]
+            await asyncio.to_thread(
+                self.restore_frame_actions, dataset_dir, [(fid, "restore", object_id) for fid in restored_ids]
             )
-            self._dataset.publish_dataset(job_id, dataset_dir)
+            await asyncio.to_thread(self._dataset.publish_dataset, job_id, dataset_dir)
 
             for fid in restored_ids:
                 findings.set_frame_status(issues_by_frame[fid], "pending")
@@ -688,22 +704,27 @@ class QualityService:
 
     async def clear_quality(self, job_id: str) -> None:
         """Forget the quality check of a job: it is back to "not checked yet" (the state right after tracking, before a check)."""
+        async with self._job_lock(job_id, wait_seconds=30.0):
+            await self._clear_quality_locked(job_id)
+
+    async def _clear_quality_locked(self, job_id: str) -> None:
         await asyncio.to_thread(self._reannotation_repo.delete, job_id)
         await self._c.cache.delete(self.reannotation_cache_key(job_id))
         await self._refresh_summary(job_id)
 
     async def reset_quality_check(self, job_id: str) -> dict[str, Any]:
         """Clear the reviewer's exclusions and the check itself: the job is back to "quality check required"."""
-        dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
+        async with self._job_lock(job_id, wait_seconds=30.0):
+            dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
 
-        # Delete the exclusions file.
-        exclusions_path = dataset_dir / "review" / "exclusions.json"
-        if exclusions_path.is_file():
-            exclusions_path.unlink()
-        self._dataset.publish_dataset(
-            job_id, dataset_dir, delete_paths=("review/exclusions.json",)
-        )
-        await self.clear_quality(job_id)
+            # Delete the exclusions file.
+            exclusions_path = dataset_dir / "review" / "exclusions.json"
+            if exclusions_path.is_file():
+                exclusions_path.unlink()
+            await asyncio.to_thread(
+                self._dataset.publish_dataset, job_id, dataset_dir, delete_paths=("review/exclusions.json",)
+            )
+            await self._clear_quality_locked(job_id)
         return {"jobId": job_id, "reset": True}
 
 

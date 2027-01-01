@@ -87,7 +87,7 @@ class QualityIssueAction(StrictRequest):
     frame_ids: list[FrameId] = Field(default_factory=list, max_length=MAX_FRAMES_PER_ACTION)
     # Decide single findings instead of whole frames (send one of the two). Ids come from the listed findings.
     finding_ids: list[FindingId] | None = Field(default=None, max_length=MAX_FINDINGS_PER_ACTION)
-    object_id: int | None = Field(default=None, ge=0)
+    object_id: int | None = Field(default=None, ge=0, le=100000)
 
 
 class QualityIssueChange(CamelModel):
