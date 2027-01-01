@@ -2340,6 +2340,243 @@
         "title": "Histograms",
         "type": "object"
       },
+      "ImageBox": {
+        "properties": {
+          "box": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Box",
+            "type": "array"
+          },
+          "classId": {
+            "title": "Classid",
+            "type": "integer"
+          },
+          "className": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Classname"
+          },
+          "outline": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outline"
+          }
+        },
+        "required": [
+          "classId",
+          "box"
+        ],
+        "title": "ImageBox",
+        "type": "object"
+      },
+      "ImageClassCount": {
+        "properties": {
+          "classId": {
+            "title": "Classid",
+            "type": "integer"
+          },
+          "images": {
+            "title": "Images",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "classId",
+          "images"
+        ],
+        "title": "ImageClassCount",
+        "type": "object"
+      },
+      "ImageFilters": {
+        "properties": {
+          "classes": {
+            "items": {
+              "$ref": "#/components/schemas/ImageClassCount"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "findings": {
+            "$ref": "#/components/schemas/ImageFindingFilter"
+          },
+          "splits": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Splits",
+            "type": "object"
+          }
+        },
+        "required": [
+          "splits",
+          "classes",
+          "findings"
+        ],
+        "title": "ImageFilters",
+        "type": "object"
+      },
+      "ImageFinding": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "detail"
+        ],
+        "title": "ImageFinding",
+        "type": "object"
+      },
+      "ImageFindingCount": {
+        "properties": {
+          "images": {
+            "title": "Images",
+            "type": "integer"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "images"
+        ],
+        "title": "ImageFindingCount",
+        "type": "object"
+      },
+      "ImageFindingFilter": {
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ImageFindingCount"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "checked",
+          "items"
+        ],
+        "title": "ImageFindingFilter",
+        "type": "object"
+      },
+      "ImageFrameSize": {
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "title": "ImageFrameSize",
+        "type": "object"
+      },
+      "ImagePictures": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "job_deleted",
+                  "video_replaced",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "ImagePictures",
+        "type": "object"
+      },
       "Inputs": {
         "additionalProperties": false,
         "properties": {
@@ -6652,6 +6889,120 @@
         "title": "VersionHealth",
         "type": "object"
       },
+      "VersionImage": {
+        "properties": {
+          "boxes": {
+            "items": {
+              "$ref": "#/components/schemas/ImageBox"
+            },
+            "title": "Boxes",
+            "type": "array"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/ImageFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "frame": {
+            "title": "Frame",
+            "type": "integer"
+          },
+          "jobId": {
+            "title": "Jobid",
+            "type": "string"
+          },
+          "previewUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previewurl"
+          },
+          "split": {
+            "enum": [
+              "train",
+              "val",
+              "both"
+            ],
+            "title": "Split",
+            "type": "string"
+          }
+        },
+        "required": [
+          "frame",
+          "split",
+          "boxes",
+          "findings",
+          "jobId"
+        ],
+        "title": "VersionImage",
+        "type": "object"
+      },
+      "VersionImagePage": {
+        "properties": {
+          "filters": {
+            "$ref": "#/components/schemas/ImageFilters"
+          },
+          "frame": {
+            "$ref": "#/components/schemas/ImageFrameSize"
+          },
+          "indexTruncated": {
+            "default": false,
+            "title": "Indextruncated",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VersionImage"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor"
+          },
+          "pictures": {
+            "$ref": "#/components/schemas/ImagePictures"
+          },
+          "skippedFiles": {
+            "default": 0,
+            "title": "Skippedfiles",
+            "type": "integer"
+          },
+          "skippedLines": {
+            "default": 0,
+            "title": "Skippedlines",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "frame",
+          "pictures",
+          "filters"
+        ],
+        "title": "VersionImagePage",
+        "type": "object"
+      },
       "VersionList": {
         "properties": {
           "draftChangedSince": {
@@ -8181,6 +8532,161 @@
           }
         },
         "summary": "Check a version's data for leakage, duplicates and label problems",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/datasets/{dataset_id}/versions/{version_id}/images": {
+      "get": {
+        "description": "Labels are the version's own files, whatever happened to the job since. A picture is linked only through the signed-in content\nroute, and only while the source job exists, is yours and its video is the one the version was made from; ``pictures`` says why not.",
+        "operationId": "datasets_versionImages",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "split",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "train",
+                    "val"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Split"
+            }
+          },
+          {
+            "in": "query",
+            "name": "classId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100000,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Classid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "finding",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Finding"
+            }
+          },
+          {
+            "description": "Keep every Nth image of the filtered list",
+            "in": "query",
+            "name": "every",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "Keep every Nth image of the filtered list",
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Every",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 9,
+                  "pattern": "^\\d{1,9}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionImagePage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "description": "The files of this version cannot be read just now."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The images of a version with its own labels, filtered and in pages",
         "tags": [
           "Datasets"
         ]

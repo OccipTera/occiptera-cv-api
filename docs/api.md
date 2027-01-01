@@ -78,6 +78,7 @@
 | POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/exports` | Export a version as a zip | `datasets_startExport` |
 | GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/health` | The state of a version's health check and its report | `datasets_versionHealth` |
 | POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/health` | Check a version's data for leakage, duplicates and label problems | `datasets_checkHealth` |
+| GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/images` | The images of a version with its own labels, filtered and in pages | `datasets_versionImages` |
 | GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/outputs` | Everything made from a version, newest first | `datasets_outputs` |
 | GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/training-comparison` | Compare finished training runs of a version | `datasets_compareTraining` |
 | POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/training-runs` | Train a model on a version | `datasets_startTraining` |

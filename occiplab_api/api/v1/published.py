@@ -36,6 +36,7 @@ from occiplab_api.services.evaluation_service import EvaluationNotFound
 from occiplab_api.services.health_service import HealthRefused
 from occiplab_api.services.model_package import PackageStorageError
 from occiplab_api.services.training_comparison import TrainingComparison, TrainingComparisonService
+from occiplab_api.services.version_images_service import ImagesUnavailable, VersionGone
 from occiplab_api.services.version_service import VersionInUse
 
 router = APIRouter(tags=["Datasets"])
@@ -87,6 +88,79 @@ class VersionHealth(CamelModel):
     started_at: str | None = None
     finished_at: str | None = None
     report: HealthDocument | None = None
+
+
+class ImageBox(CamelModel):
+    class_id: int
+    class_name: str | None = None
+    # x, y, width, height in source-video pixels.
+    box: list[float]
+    # The outline's points in source-video pixels, where the version has one.
+    outline: list[list[float]] | None = None
+
+
+class ImageFinding(CamelModel):
+    reason: str
+    detail: str
+
+
+class VersionImage(CamelModel):
+    frame: int
+    split: Literal["train", "val", "both"]
+    boxes: list[ImageBox]
+    findings: list[ImageFinding]
+    job_id: str
+    # A path of the signed-in content route, or null when there is no picture (see ``pictures`` of the page).
+    preview_url: str | None = None
+
+
+class ImagePictures(CamelModel):
+    available: bool
+    reason: Literal["job_deleted", "video_replaced", "unavailable"] | None = None
+    message: str | None = None
+
+
+class ImageClassCount(CamelModel):
+    class_id: int
+    name: str | None = None
+    images: int
+
+
+class ImageFindingCount(CamelModel):
+    reason: str
+    images: int
+
+
+class ImageFindingFilter(CamelModel):
+    checked: bool
+    message: str | None = None
+    items: list[ImageFindingCount]
+    truncated: bool = False
+
+
+class ImageFilters(CamelModel):
+    splits: dict[str, int]
+    classes: list[ImageClassCount]
+    findings: ImageFindingFilter
+
+
+class ImageFrameSize(CamelModel):
+    width: int
+    height: int
+
+
+class VersionImagePage(CamelModel):
+    items: list[VersionImage]
+    # The images that match the filter (after ``every``), and the cursor of the next page.
+    total: int
+    next_cursor: str | None = None
+    frame: ImageFrameSize
+    pictures: ImagePictures
+    # Counts over the whole version, so a filter can show what it would leave.
+    filters: ImageFilters
+    skipped_lines: int = 0
+    skipped_files: int = 0
+    index_truncated: bool = False
 
 
 class Model(CamelModel):
@@ -259,6 +333,36 @@ async def start_version_health(
             await store.lookup(user.user_id, key, fp) or await start()
             await store.remember(user.user_id, key, fp, version_id)
     return await _health_view(request, version)
+
+
+@one.get("/versions/{version_id}/images", response_model=VersionImagePage, operation_id="datasets_versionImages",
+         summary="The images of a version with its own labels, filtered and in pages",
+         responses={409: {"description": "The files of this version cannot be read just now."}})
+async def list_version_images(
+    dataset_id: str, version_id: str, request: Request, response: Response,
+    split: Literal["train", "val"] | None = Query(default=None),
+    class_id: int | None = Query(default=None, alias="classId", ge=0, le=100_000),
+    finding: str | None = Query(default=None, min_length=1, max_length=100),
+    every: int = Query(default=1, ge=1, le=1000, description="Keep every Nth image of the filtered list"),
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=9, pattern=r"^\d{1,9}$"),
+    dataset: dict = Depends(require_dataset_access), user: User = Depends(get_current_user),
+):
+    """Labels are the version's own files, whatever happened to the job since. A picture is linked only through the signed-in content
+    route, and only while the source job exists, is yours and its video is the one the version was made from; ``pictures`` says why not."""
+    version = await _health_version(request, dataset, version_id)
+    if version.get("state") != "ready":
+        raise HTTPException(status_code=409, detail="That version is not ready yet.")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await request.app.state.container.services["version_images"].read(
+            user, version, split=split, class_id=class_id, finding=finding, every=every, limit=limit,
+            offset=int(cursor) if cursor else 0,
+        )
+    except ImagesUnavailable as exc:
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
+    except VersionGone:
+        raise HTTPException(status_code=404, detail="Version not found.") from None
 
 
 @one.get("/versions/{version_id}/outputs", response_model=outputs_api.OutputList, operation_id="datasets_outputs",
