@@ -44,8 +44,6 @@ from pathlib import Path
 from typing import Any
 
 from cvf_core.blob import keys
-from occiplab_api.application.job_lock import JobBusy, job_write_lock
-from occiplab_api.services import quality_findings as findings
 from cvf_core.domain.quality_check import (  # noqa: F401 - re-exported for callers and tests
     _build_objects_meta,
     _check_frame,
@@ -60,8 +58,10 @@ from cvf_core.domain.quality_check import (  # noqa: F401 - re-exported for call
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
 from occiplab_api.activity import publish_run_end
+from occiplab_api.application.job_lock import JobBusy, job_write_lock
 from occiplab_api.config.container import Container
 from occiplab_api.draft_state import TrackState, parse_state
+from occiplab_api.services import quality_findings as findings
 from occiplab_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from occiplab_api.storage import entities
 
