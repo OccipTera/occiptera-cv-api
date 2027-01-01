@@ -39,7 +39,12 @@ from occiplab_api.services.evaluation_service import EvaluationNotFound
 from occiplab_api.services.health_service import HealthRefused
 from occiplab_api.services.model_package import PackageStorageError
 from occiplab_api.services.training_comparison import TrainingComparison, TrainingComparisonService
-from occiplab_api.services.version_images_service import BUILD_RETRY_AFTER_SECONDS, BuildBusy, ImagesUnavailable, VersionGone
+from occiplab_api.services.version_images_service import (
+    BUILD_RETRY_AFTER_SECONDS,
+    BuildBusy,
+    ImagesUnavailable,
+    VersionGone,
+)
 from occiplab_api.services.version_service import VersionInUse
 
 logger = logging.getLogger(__name__)
