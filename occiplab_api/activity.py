@@ -73,6 +73,36 @@ def run_view(run: RunRecord, queue_position: int | None = None) -> dict[str, Any
     }
 
 
+MAX_EPOCHS = 100_000
+
+
+def _whole_number(value: Any) -> int | None:
+    """``value`` as a whole number from 1 to ``MAX_EPOCHS``, else ``None`` (a string, a bool, a fraction, NaN, too large)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")) or value != int(value):
+            return None
+        value = int(value)
+    return value if 1 <= value <= MAX_EPOCHS else None
+
+
+def epoch_progress(run: RunRecord, total_epochs: Any = None) -> tuple[int | None, int | None]:
+    """``(epoch, totalEpochs)`` of a training run, each ``None`` when unknown.
+
+    The epoch is the last point of the worker's ``result["metrics"]``; that is untrusted, so anything that is not a whole number
+    in range is left out, and an epoch beyond the total (the API's own figure) is left out too. Never raises.
+    """
+    total = _whole_number(total_epochs)
+    metrics = run.result.get("metrics") if isinstance(run.result, dict) else None
+    epoch = None
+    if isinstance(metrics, list) and metrics and isinstance(metrics[-1], dict):
+        epoch = _whole_number(metrics[-1].get("epoch"))
+    if epoch is not None and total is not None and epoch > total:
+        epoch = None
+    return epoch, total
+
+
 def activity_entry(run: RunRecord) -> dict[str, Any] | None:
     return run_view(run)
 

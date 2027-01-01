@@ -143,6 +143,15 @@ class FakeRunRepository:
         terminal = {"COMPLETED", "FAILED", "CANCELLED", "DRAFT"}
         return [copy.deepcopy(r) for r in self._rows.values() if r.get("state") not in terminal]
 
+    def list_for_user(self, user_id: int) -> list[dict[str, Any]]:
+        from occiplab_api.storage.repositories.run_repository import LIST_COLUMNS
+
+        keep = {"PartitionKey", "RowKey", *LIST_COLUMNS}
+        return [
+            {k: copy.deepcopy(v) for k, v in r.items() if k in keep}
+            for r in self._rows.values() if int(r.get("userId", 0)) == int(user_id)
+        ]
+
     def delete_by_job(self, job_id: str) -> int:
         keys = [k for k in self._rows if k[0] == str(job_id)]
         for key in keys:

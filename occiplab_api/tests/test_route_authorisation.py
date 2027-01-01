@@ -97,3 +97,10 @@ def test_every_dataset_route_checks_that_the_caller_owns_the_dataset():
         if "{dataset_id}" in r.path and require_dataset_access not in _calls(r.dependant)
     ]
     assert not missing, "dataset routes without require_dataset_access:\n" + "\n".join(missing)
+
+
+def test_the_all_runs_list_is_scoped_to_the_signed_in_user():
+    """``GET /api/v1/runs`` has no job or run id in its path: it asks the table for the caller's rows only, and needs a user."""
+    routes = [r for r in _v1_routes() if r.path == "/api/v1/runs"]
+    assert [sorted(r.methods or []) for r in routes] == [["GET"]]
+    assert get_current_user in _calls(routes[0].dependant)

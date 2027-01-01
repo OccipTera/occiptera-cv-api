@@ -371,6 +371,9 @@ app.include_router(v1_runs_retarget_router)
 from occiplab_api.api.v1.job_runs import router as v1_job_runs_router  # noqa: E402
 
 app.include_router(v1_job_runs_router)
+from occiplab_api.api.v1.all_runs import router as v1_all_runs_router  # noqa: E402
+
+app.include_router(v1_all_runs_router)
 from occiplab_api.api.v1.versions import router as v1_versions_router  # noqa: E402
 
 app.include_router(v1_versions_router)

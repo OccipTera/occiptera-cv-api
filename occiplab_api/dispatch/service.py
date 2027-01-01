@@ -143,6 +143,17 @@ class RunService:
             runs = [r for r in runs if r.user_id == user_id]
         return sorted(runs, key=lambda r: r.attempt_id)
 
+    async def list_for_user(self, user_id: int) -> list[RunRecord]:
+        """Every run of one user (the row's ``userId``), lightweight: no result, request reference or lease. A corrupt row is skipped."""
+        rows = await asyncio.to_thread(self._repo.list_for_user, user_id)
+        found = []
+        for row in rows:
+            try:
+                found.append(RunRecord.from_entity(row))
+            except (KeyError, ValueError, TypeError):
+                continue
+        return found
+
     async def read_request(self, run: RunRecord) -> dict[str, Any]:
         data = await asyncio.to_thread(self._blob.download_bytes, self._container, run.request_ref)
         return json.loads(data)
