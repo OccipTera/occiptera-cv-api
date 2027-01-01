@@ -4269,6 +4269,7 @@
                   ],
                   "type": "string"
                 },
+                "maxItems": 3,
                 "type": "array"
               },
               {

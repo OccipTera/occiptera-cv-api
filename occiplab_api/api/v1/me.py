@@ -102,7 +102,7 @@ class Preferences(StrictRequest):
     side_panel: Literal["open", "collapsed"] | None = None
     # The tools pinned to the side panel: 0 to 3 different ids. An empty list is a
     # real value: it clears the pins (the list sent replaces the saved one).
-    pinned_tools: list[Literal["train", "evaluate", "export", "try", "compare"]] | None = None
+    pinned_tools: list[Literal["train", "evaluate", "export", "try", "compare"]] | None = Field(default=None, max_length=3)
     run_first: Literal["last", "cloud", "machine"] | None = None
     # Per notification kind, whether the bell and the browser are wanted.
     notifications: dict[NotificationKind, NotificationChoice] | None = None
@@ -110,11 +110,7 @@ class Preferences(StrictRequest):
     @field_validator("pinned_tools")
     @classmethod
     def _pinned_tools(cls, value: list[str] | None) -> list[str] | None:
-        if value is None:
-            return value
-        if len(value) > 3:
-            raise ValueError("pinnedTools holds at most 3 ids")
-        if len(set(value)) != len(value):
+        if value is not None and len(set(value)) != len(value):
             raise ValueError("pinnedTools ids must be different")
         return value
 
