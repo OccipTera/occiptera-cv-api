@@ -3672,6 +3672,26 @@
         "title": "Notification",
         "type": "object"
       },
+      "NotificationChoice": {
+        "additionalProperties": false,
+        "description": "One notification kind's delivery: the in-app bell and the browser.",
+        "properties": {
+          "bell": {
+            "title": "Bell",
+            "type": "boolean"
+          },
+          "browser": {
+            "title": "Browser",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bell",
+          "browser"
+        ],
+        "title": "NotificationChoice",
+        "type": "object"
+      },
       "NotificationList": {
         "properties": {
           "items": {
@@ -4318,6 +4338,85 @@
               }
             ],
             "title": "Computetargets"
+          },
+          "notifications": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/NotificationChoice"
+                },
+                "propertyNames": {
+                  "enum": [
+                    "tracking",
+                    "quality",
+                    "publish",
+                    "training",
+                    "evaluation",
+                    "export",
+                    "prediction",
+                    "upload"
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notifications"
+          },
+          "pinnedTools": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "train",
+                    "evaluate",
+                    "export",
+                    "try",
+                    "compare"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinnedtools"
+          },
+          "runFirst": {
+            "anyOf": [
+              {
+                "enum": [
+                  "last",
+                  "cloud",
+                  "machine"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runfirst"
+          },
+          "sidePanel": {
+            "anyOf": [
+              {
+                "enum": [
+                  "open",
+                  "collapsed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sidepanel"
           },
           "terminalDockCollapsed": {
             "anyOf": [

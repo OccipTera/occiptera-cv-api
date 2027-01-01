@@ -28,6 +28,7 @@ from occiplab_api.api.schemas import (
     placement_view,
     waiting_view,
 )
+from occiplab_api.api.v1.me import saved_preferences
 from occiplab_api.application.tracking_runs import StartRefused, start_tracking_run
 from occiplab_api.auth.access import require_job_access
 from occiplab_api.compute.targets import (
@@ -174,7 +175,7 @@ async def start_run(
     fp = fingerprint({"jobId": job_id, **body.model_dump()})
 
     # Where the run goes: the request's target, else the saved choice, else the cloud.
-    saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
+    saved = await saved_preferences(request, user.user_id)
     saved_choice = (saved.get("computeTargets") or {}).get(JobKind.TRACKING_RUN.value)
     try:
         placement = await resolve_placement(

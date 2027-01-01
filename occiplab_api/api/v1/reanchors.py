@@ -16,6 +16,7 @@ from pydantic import Field
 from cvf_core.domain.models import User
 from cvf_core.queue.messages import JobKind
 from occiplab_api.api.schemas import CamelModel, StrictRequest
+from occiplab_api.api.v1.me import saved_preferences
 from occiplab_api.auth.access import require_job_access
 from occiplab_api.compute.targets import (
     ComputeTarget,
@@ -75,7 +76,7 @@ async def start_reanchor(
     service = get_tracking_service(request)
     # Where the run goes: the request's target, else the saved choice for re-anchors
     # (falling back to the tracking choice), else the cloud.
-    saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
+    saved = await saved_preferences(request, user.user_id)
     compute_targets = saved.get("computeTargets") or {}
     saved_choice = compute_targets.get(JobKind.REANCHOR_RUN.value) or compute_targets.get(JobKind.TRACKING_RUN.value)
     try:

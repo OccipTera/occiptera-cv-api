@@ -24,6 +24,7 @@ from cvf_core.domain.models import User
 from cvf_core.queue.messages import JobKind
 from occiplab_api.api.connector.auth import get_compute_service
 from occiplab_api.api.schemas import CamelModel, StrictRequest
+from occiplab_api.api.v1.me import saved_preferences
 from occiplab_api.compute.devices import device_id_of, device_reason, find_device
 from occiplab_api.compute.models import ConnectorRecord
 from occiplab_api.compute.service import MachineNotFoundError
@@ -356,7 +357,7 @@ async def targets(
     if service is None or not container.settings.compute_machines_enabled or not workloads.offloadable(job_kind):
         return TargetsOut(default="cloud", targets=[TargetOut(type="cloud", available=True)])
     minimum = request.app.state.container.settings.connector_min_version
-    saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
+    saved = await saved_preferences(request, user.user_id)
     default = saved.get("computeTargets", {}).get(job_kind.value)
     saved_type, saved_id, saved_device = parse_saved(default)
     default = "cloud" if saved_type == "cloud" else "machine"
