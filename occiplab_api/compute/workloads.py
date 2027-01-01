@@ -93,6 +93,11 @@ MODEL_EVALUATE_MIN_TRAINING_BUNDLE = "0.11.0"
 # of the predict runner. Until that bundle is published a machine is not offered the kind (fail closed); it must equal the tag of the
 # release that carries the handler.
 MODEL_PREDICT_MIN_TRAINING_BUNDLE = "0.13.0"
+# A re-anchor run that starts a new object (one with no results yet) needs the tracking worker that can track it (#849). Older
+# tracking bundles re-anchor only objects already in the dataset, so a machine on them must not be sent such a run. No bundle
+# with the change exists yet: this is the first tag after 0.3.2 (bundle-v0.3.3) and must equal the tag of the release that carries
+# the worker change. While the published tracking bundle is below it, such a run goes to the cloud only (fail closed).
+REANCHOR_NEW_OBJECT_MIN_TRACKING_BUNDLE = "0.3.3"
 KIND_MIN_BUNDLE: dict[JobKind, tuple[str, str]] = {
     JobKind.MODEL_EXPORT: ("training", MODEL_EXPORT_MIN_TRAINING_BUNDLE),
     JobKind.MODEL_EVALUATE: ("training", MODEL_EVALUATE_MIN_TRAINING_BUNDLE),
@@ -111,6 +116,14 @@ def bundle_supports(kind: JobKind | str) -> bool:
     return bundle is not None and not version_below(str(bundle["version"]), needed[1])
 
 
+def bundle_supports_new_object_reanchor() -> bool:
+    """True when the published tracking bundle has the worker change that re-anchors a new object (none published: False)."""
+    from occiplab_api.compute.service import version_below
+
+    bundle = bundle_for("tracking")
+    return bundle is not None and not version_below(str(bundle["version"]), REANCHOR_NEW_OBJECT_MIN_TRACKING_BUNDLE)
+
+
 def runtime_for(kind: JobKind | str) -> str:
     """The runtime role that runs the kind (which bundle or image it goes in)."""
     return descriptor(kind).runtime
@@ -125,6 +138,6 @@ def min_vram_mb(kind: JobKind | str) -> int:
 
 
 __all__ = [
-    "Bundle", "BUNDLES_PATH", "KIND_MIN_BUNDLE", "MODEL_EVALUATE_MIN_TRAINING_BUNDLE", "MODEL_EXPORT_MIN_TRAINING_BUNDLE", "MODEL_PREDICT_MIN_TRAINING_BUNDLE", "bundle_for", "bundle_supports", "descriptor", "image_for",
+    "Bundle", "BUNDLES_PATH", "KIND_MIN_BUNDLE", "MODEL_EVALUATE_MIN_TRAINING_BUNDLE", "MODEL_EXPORT_MIN_TRAINING_BUNDLE", "MODEL_PREDICT_MIN_TRAINING_BUNDLE", "REANCHOR_NEW_OBJECT_MIN_TRACKING_BUNDLE", "bundle_for", "bundle_supports", "bundle_supports_new_object_reanchor", "descriptor", "image_for",
     "min_vram_mb", "offloadable", "runtime_for", "WorkloadDescriptor",
 ]

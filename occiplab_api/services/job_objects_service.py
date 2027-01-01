@@ -16,8 +16,12 @@ from typing import Any, List
 
 from cvf_core.domain.models import BoundingBox, ObjectTrack, TrackingJobStatus
 from occiplab_api.config.container import Container
-from occiplab_api.draft_state import TrackState
+from occiplab_api.draft_state import TrackState, parse_state
 from occiplab_api.storage import entities
+
+# Columns a run holding an object writes: the state and time it had before, given back if the run does not deliver it.
+_PRIOR_STATE = "priorTrackState"
+_PRIOR_AT = "priorTrackedAt"
 
 # While a bulk save runs, the step is refreshed once at its end, not after every object.
 _in_batch: contextvars.ContextVar[bool] = contextvars.ContextVar("objects_batch", default=False)
@@ -78,6 +82,65 @@ class JobObjectsService:
         if changed:
             await self._refresh_summary(job_id)
         return changed
+
+    async def begin_tracking(self, job_id: str, object_ids: List[int]) -> int:
+        """Mark objects as being tracked and remember the state and time each had, so a run that does not finish can give them back."""
+        changed = 0
+        for object_id in object_ids:
+            entity = await asyncio.to_thread(self._object_repo.get, job_id, object_id)
+            if entity is None:
+                continue
+            obj = await self.get(job_id, object_id)  # a row saved before states reads as tracked or new by its job
+            state = parse_state(obj.track_state) if obj is not None else TrackState.NEW
+            if state is not TrackState.TRACKING:
+                entity[_PRIOR_STATE] = state.value
+                entity[_PRIOR_AT] = entity.get("trackedAt") or ""
+            entity["trackState"] = TrackState.TRACKING.value
+            entity["trackedAt"] = None
+            await asyncio.to_thread(self._object_repo.upsert, entity)
+            changed += 1
+        if changed:
+            await self._refresh_summary(job_id)
+        return changed
+
+    async def end_tracking(self, job_id: str, tracked_ids: set[int] | None) -> dict[int, TrackState]:
+        """Settle the objects a run held. ``tracked_ids`` are the ones the run delivered; every other one gets back the state it had.
+
+        ``None`` means the run did not finish: all of them are given back. An object that had results before and was delivered is
+        Tracked again; one that was New is Tracked only if it is in ``tracked_ids`` (the caller checked the dataset).
+        Returns the state each object ended in.
+        """
+        rows = await asyncio.to_thread(self._object_repo.list, job_id)
+        result: dict[int, TrackState] = {}
+        for entity in rows:
+            if parse_state(entity.get("trackState") or "") is not TrackState.TRACKING:
+                continue
+            object_id = int(entity["RowKey"])
+            prior = parse_state(entity.get(_PRIOR_STATE) or TrackState.TRACKED.value)
+            delivered = tracked_ids is not None and object_id in tracked_ids
+            if delivered:
+                state, at = TrackState.TRACKED, datetime.now(timezone.utc).isoformat()
+            else:
+                state, at = prior, (entity.get(_PRIOR_AT) or "")
+            entity["trackState"] = state.value
+            entity["trackedAt"] = at if state is TrackState.TRACKED else None
+            entity.pop(_PRIOR_STATE, None)
+            entity.pop(_PRIOR_AT, None)
+            await asyncio.to_thread(self._object_repo.upsert, entity)
+            result[object_id] = state
+        if result:
+            await self._refresh_summary(job_id)
+        return result
+
+    async def held_ids(self, job_id: str) -> dict[int, TrackState]:
+        """The objects a run holds now (state Tracking) with the state each had before it."""
+        rows = await asyncio.to_thread(self._object_repo.list, job_id)
+        held: dict[int, TrackState] = {}
+        for entity in rows:
+            if parse_state(entity.get("trackState") or "") is TrackState.TRACKING:
+                object_id = int(entity["RowKey"])
+                held[object_id] = parse_state(entity.get(_PRIOR_STATE) or TrackState.TRACKED.value)
+        return held
 
     # -- commands -----------------------------------------------------------
 
