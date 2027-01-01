@@ -16,6 +16,7 @@ from cvf_core.blob import keys
 from cvf_core.domain.dataset_health import HealthDocument
 from cvf_core.domain.models import User
 from cvf_core.settings.tunables import get_tunables
+from occiplab_api.audit import audit
 from occiplab_api.api.schemas import CamelModel, StrictRequest
 from occiplab_api.api.v1 import outputs as outputs_api
 from occiplab_api.api.v1.training import StartTrainingRun, TrainingRunSummary, dispatch_training
@@ -745,9 +746,15 @@ class RenameModel(StrictRequest):
     name: str = Field(max_length=400, description="1 to 80 characters after trimming, no control characters; empty or blank goes back to the default name")
 
 
+def _unsafe_char(c: str) -> bool:
+    """A control character, or one that hides or reorders text (zero-width and bidi marks and overrides)."""
+    n = ord(c)
+    return n < 32 or n == 127 or 0x80 <= n < 0xA0 or 0x200B <= n <= 0x200F or 0x202A <= n <= 0x202E or 0x2066 <= n <= 0x2069
+
+
 def _checked_name(value: str) -> str:
     name = value.strip()
-    if len(name) > 80 or any(ord(c) < 32 or ord(c) == 127 or 0x80 <= ord(c) < 0xA0 for c in value):
+    if len(name) > 80 or any(_unsafe_char(c) for c in name):
         raise HTTPException(status_code=422, detail="name must be 1 to 80 characters with no control characters.")
     return name
 
@@ -763,6 +770,7 @@ async def rename_model(run_id: str, body: RenameModel, request: Request, user: U
         await get_training_service(request).rename_run(run_id, name)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Training run not found.") from exc
+    audit("model.renamed", user=user.user_id, run=run_id, reset=not name)
     return await _model_view(run_id, request, user)
 
 

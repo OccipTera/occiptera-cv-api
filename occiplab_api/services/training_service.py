@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from types import SimpleNamespace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -160,7 +161,11 @@ class TrainingService:
         # per run so the hot publish path never does a table read.
         self._run_tenant: dict[str, str] = {}
         # One lock per person so two requests never fill in that person's numbers at once.
+        # Numbering and renaming assume ONE API process: the lock and the working set live in memory. (The table row is
+        # re-read before a number is given, so a second process can at worst skip a counter value, but it is not supported.)
         self._number_locks: dict[str, asyncio.Lock] = {}
+        # Runs whose job is gone: nobody can be found as their owner except through a dataset that still names the job.
+        self._no_tenant: set[str] = set()
 
     # -- accessors ----------------------------------------------------------
 
@@ -365,14 +370,27 @@ class TrainingService:
     def _number_lock(self, user_id: int | str) -> asyncio.Lock:
         return self._number_locks.setdefault(str(user_id), asyncio.Lock())
 
+    def _may_be_mine(self, run_id: str, run: dict[str, Any], uid: str, extra_job_ids: set[str] | None) -> bool:
+        """Whether an unnumbered run could be this person's, judged from what is already known (no reads)."""
+        if extra_job_ids and run.get("annotationJobId") in extra_job_ids:
+            return True
+        if run_id in self._no_tenant:
+            return False
+        tenant = self._run_tenant.get(run_id)
+        return tenant is None or tenant == uid
+
     async def ensure_numbers(self, user_id: int | str, extra_job_ids: set[str] | None = None) -> None:
         """Number the person's runs that have none yet, oldest first. Safe to repeat and to run twice at once: a number that
         exists is never changed. ``extra_job_ids`` are jobs that are gone but still named by the person's datasets."""
         await self._ensure_loaded()
-        if not any(isinstance(r, dict) and run_number(r) is None for r in self._runs.values()):
+        uid = str(user_id)
+        if not any(
+            isinstance(r, dict) and run_number(r) is None and self._may_be_mine(rid, r, uid, extra_job_ids)
+            for rid, r in self._runs.items()
+        ):
             return
         async with self._number_lock(user_id):
-            await self._fill_numbers(str(user_id), extra_job_ids)
+            await self._fill_numbers(uid, extra_job_ids)
 
     async def _fill_numbers(self, uid: str, extra_job_ids: set[str] | None = None) -> None:
         """The work of :meth:`ensure_numbers`; the caller holds the person's lock."""
@@ -380,8 +398,12 @@ class TrainingService:
         for run_id, run in list(self._runs.items()):
             if not isinstance(run, dict) or run_number(run) is not None:
                 continue
-            job_id = run.get("annotationJobId")
-            owned = bool(extra_job_ids and job_id in extra_job_ids) or await self._resolve_run_tenant(run_id) == uid
+            owned = bool(extra_job_ids and run.get("annotationJobId") in extra_job_ids)
+            if not owned and run_id not in self._no_tenant:
+                tenant = await self._resolve_run_tenant(run_id)
+                if tenant is None:
+                    self._no_tenant.add(run_id)
+                owned = tenant == uid
             if owned:
                 mine.append((str(run.get("startedAt") or ""), run_id))
         for _, run_id in sorted(mine):
@@ -603,7 +625,10 @@ class TrainingService:
             settings["presetChanged"] = preset_changed
         async with self._number_lock(user_id or 0):
             if user_id:
-                await self._fill_numbers(str(user_id))
+                from occiplab_api.auth.ownership import published_source_job_ids
+
+                owner = SimpleNamespace(user_id=user_id)
+                await self._fill_numbers(str(user_id), await published_source_job_ids(self._c, owner))
                 if self._c.counter_repo is not None:
                     number = int(await asyncio.to_thread(self._c.counter_repo.allocate, f"run-number-{user_id}", 1))
             extra: dict[str, Any] = {"runNumber": number} if number is not None else {}

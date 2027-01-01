@@ -132,7 +132,7 @@ def test_an_empty_or_blank_name_goes_back_to_the_default_and_duplicates_are_allo
 
 def test_a_bad_name_is_a_422_and_changes_nothing(ev_env):
     client, c, version, _, _ = ev_env
-    for bad in ("x" * 81, "a\x00b", "line\nbreak", "tab\there", "bell\x07", 5, None):
+    for bad in ("x" * 81, "a\x00b", "line\nbreak", "tab\there", "bell\x07", "a\u200bb", "a\u202eb", "a\u2066b", "a\u200fb", 5, None):
         assert client.patch(f"/api/v1/models/{RUN}", json={"name": bad}).status_code == 422, bad
     assert client.patch(f"/api/v1/models/{RUN}", json={"name": "x" * 80}).status_code == 200
     assert client.patch(f"/api/v1/models/{RUN}", json={"name": "ok", "other": 1}).status_code == 422
@@ -195,3 +195,64 @@ def test_evaluation_prediction_comparison_and_runs_carry_the_model_name(ev_env):
     assert effective_name(row) == "Fork" and run_number(row) == 1
     assert effective_name({"modelId": "yolo26n"}) == "yolo26n"
     assert effective_name({}) == "model"
+
+
+def test_a_trailing_newline_is_trimmed_and_blank_with_newline_resets(ev_env):
+    client, c, version, _, _ = ev_env
+    assert client.patch(f"/api/v1/models/{RUN}", json={"name": "abc\n"}).json()["name"] == "abc"
+    assert client.patch(f"/api/v1/models/{RUN}", json={"name": " \n\t "}).json()["name"] == "yolo26n-1"
+
+
+def test_a_rename_is_audited(ev_env, monkeypatch):
+    client, c, version, _, _ = ev_env
+    seen = []
+    import occiplab_api.api.v1.published as published
+
+    monkeypatch.setattr(published, "audit", lambda event, **kw: seen.append((event, kw)))
+    client.patch(f"/api/v1/models/{RUN}", json={"name": "x"})
+    assert seen == [("model.renamed", {"user": _user(c), "run": RUN, "reset": False})]
+
+
+def test_starting_a_run_first_numbers_runs_of_a_deleted_job_that_a_dataset_keeps(ev_env):
+    client, c, version, _, _ = ev_env
+    from occiplab_api.tests.test_versions_api import JOB
+
+    gone = "train-" + "9" * 32
+    _seed_run(c, version["versionId"], run_id=gone, job_id="job-deleted")
+    asyncio.run(_training(c)._update_run(gone, startedAt="2026-01-01T00:00:00+00:00"))
+    dataset = asyncio.run(c.services["datasets"].get(version["datasetId"]))
+    asyncio.run(c.services["datasets"].save({**dataset, "sourceJobIds": [*dataset["sourceJobIds"], "job-deleted"]}))
+
+    async def start():
+        return await _training(c).start_training(
+            JOB, "yolo26n", "ultralytics.detect", {"epochs": 1, "batchSize": 1, "imageSize": 640}, None, False,
+            version["versionId"],
+        )
+
+    try:
+        new = asyncio.run(start())
+    except Exception:  # noqa: BLE001 - dispatch may be unavailable in the fakes; the row is written before it
+        new = next(r for r in _training(c)._runs if r not in (RUN, gone))
+    assert _training(c)._runs[gone]["runNumber"] == 1
+    assert _training(c)._runs[RUN]["runNumber"] == 2
+    assert _training(c)._runs[new]["runNumber"] == 3
+
+
+def test_runs_nobody_can_number_do_not_defeat_the_fast_path(ev_env):
+    client, c, version, _, _ = ev_env
+    user = _user(c)
+    orphan = "train-" + "8" * 32
+    _seed_run(c, version["versionId"], run_id=orphan, job_id="job-nobody")
+    asyncio.run(_training(c).ensure_numbers(user))
+    assert "runNumber" not in _stored(c, orphan) and _training(c)._runs[RUN]["runNumber"] == 1
+    calls = []
+    original = _training(c)._resolve_run_tenant
+
+    async def counting(run_id):
+        calls.append(run_id)
+        return await original(run_id)
+
+    _training(c)._resolve_run_tenant = counting
+    asyncio.run(_training(c).ensure_numbers(user))
+    asyncio.run(_training(c).ensure_numbers(user))
+    assert calls == []
