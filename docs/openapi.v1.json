@@ -393,6 +393,43 @@
         "title": "BlockerView",
         "type": "object"
       },
+      "BoxIn": {
+        "additionalProperties": false,
+        "properties": {
+          "x1": {
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
+            "title": "X1",
+            "type": "number"
+          },
+          "x2": {
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
+            "title": "X2",
+            "type": "number"
+          },
+          "y1": {
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
+            "title": "Y1",
+            "type": "number"
+          },
+          "y2": {
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
+            "title": "Y2",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x1",
+          "y1",
+          "x2",
+          "y2"
+        ],
+        "title": "BoxIn",
+        "type": "object"
+      },
       "CardPublished": {
         "description": "The newest version a job published, with the caller's own dataset it went to.",
         "properties": {
@@ -4040,7 +4077,7 @@
             "type": "string"
           },
           "initialBbox": {
-            "$ref": "#/components/schemas/occiplab_api__api__v1__jobs__BoxIn"
+            "$ref": "#/components/schemas/BoxIn"
           },
           "objectId": {
             "title": "Objectid",
@@ -5125,7 +5162,7 @@
         "additionalProperties": false,
         "properties": {
           "bbox": {
-            "$ref": "#/components/schemas/occiplab_api__api__v1__jobs__BoxIn"
+            "$ref": "#/components/schemas/BoxIn"
           },
           "frame": {
             "minimum": 0.0,
@@ -5144,7 +5181,7 @@
         "additionalProperties": false,
         "properties": {
           "bbox": {
-            "$ref": "#/components/schemas/occiplab_api__api__v1__reanchors__BoxIn"
+            "$ref": "#/components/schemas/BoxIn"
           },
           "objectId": {
             "maximum": 100000.0,
@@ -7397,72 +7434,6 @@
           "state"
         ],
         "title": "WorkspacePlayback",
-        "type": "object"
-      },
-      "occiplab_api__api__v1__jobs__BoxIn": {
-        "additionalProperties": false,
-        "properties": {
-          "x1": {
-            "title": "X1",
-            "type": "number"
-          },
-          "x2": {
-            "title": "X2",
-            "type": "number"
-          },
-          "y1": {
-            "title": "Y1",
-            "type": "number"
-          },
-          "y2": {
-            "title": "Y2",
-            "type": "number"
-          }
-        },
-        "required": [
-          "x1",
-          "y1",
-          "x2",
-          "y2"
-        ],
-        "title": "BoxIn",
-        "type": "object"
-      },
-      "occiplab_api__api__v1__reanchors__BoxIn": {
-        "additionalProperties": false,
-        "properties": {
-          "x1": {
-            "maximum": 1000000.0,
-            "minimum": -1000000.0,
-            "title": "X1",
-            "type": "number"
-          },
-          "x2": {
-            "maximum": 1000000.0,
-            "minimum": -1000000.0,
-            "title": "X2",
-            "type": "number"
-          },
-          "y1": {
-            "maximum": 1000000.0,
-            "minimum": -1000000.0,
-            "title": "Y1",
-            "type": "number"
-          },
-          "y2": {
-            "maximum": 1000000.0,
-            "minimum": -1000000.0,
-            "title": "Y2",
-            "type": "number"
-          }
-        },
-        "required": [
-          "x1",
-          "y1",
-          "x2",
-          "y2"
-        ],
-        "title": "BoxIn",
         "type": "object"
       }
     }

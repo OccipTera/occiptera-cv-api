@@ -8,7 +8,7 @@ still to do.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
@@ -17,6 +17,7 @@ from cvf_core.domain.models import User
 from cvf_core.queue.messages import JobKind
 from occiplab_api.api.schemas import CamelModel, Placement, StrictRequest
 from occiplab_api.api.v1.me import saved_preferences
+from occiplab_api.api.v1.jobs import BoxIn
 from occiplab_api.auth.access import require_job_access
 from occiplab_api.compute.targets import (
     ComputeTarget,
@@ -28,6 +29,7 @@ from occiplab_api.compute.targets import (
     resolve_placement,
     to_http,
 )
+from occiplab_api.config import MAX_OBJECT_ID
 from occiplab_api.dependencies import get_current_user, get_tracking_service
 from occiplab_api.dispatch.service import RunConflict, RunLimitReached
 from occiplab_api.services.tracking_service import ReanchorRefused
@@ -35,18 +37,6 @@ from occiplab_api.services.tracking_service import ReanchorRefused
 MAX_ITEMS = 50
 
 router = APIRouter(prefix="/api/v1/jobs/{job_id}/reanchors", tags=["Re-anchors"], dependencies=[Depends(require_job_access)])
-
-
-# Bounds on the numbers a re-anchor takes (#850): boxes are finite, in source-video pixels; object ids are whole numbers.
-MAX_OBJECT_ID = 100_000
-BoxValue = Annotated[float, Field(allow_inf_nan=False, ge=-1_000_000, le=1_000_000)]
-
-
-class BoxIn(StrictRequest):
-    x1: BoxValue
-    y1: BoxValue
-    x2: BoxValue
-    y2: BoxValue
 
 
 class ReanchorItem(StrictRequest):

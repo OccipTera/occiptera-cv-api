@@ -22,6 +22,8 @@ from occiplab_api.storage import entities
 # Columns a run holding an object writes: the state and time it had before, given back if the run does not deliver it.
 _PRIOR_STATE = "priorTrackState"
 _PRIOR_AT = "priorTrackedAt"
+# The attempt of the run that holds the object: only that run may give it back.
+_HELD_BY = "heldBy"
 
 # While a bulk save runs, the step is refreshed once at its end, not after every object.
 _in_batch: contextvars.ContextVar[bool] = contextvars.ContextVar("objects_batch", default=False)
@@ -83,8 +85,8 @@ class JobObjectsService:
             await self._refresh_summary(job_id)
         return changed
 
-    async def begin_tracking(self, job_id: str, object_ids: List[int]) -> int:
-        """Mark objects as being tracked and remember the state and time each had, so a run that does not finish can give them back."""
+    async def begin_tracking(self, job_id: str, object_ids: List[int], hold: str) -> int:
+        """Mark objects as being tracked by the run ``hold`` and remember the state and time each had, so that run can give them back."""
         changed = 0
         for object_id in object_ids:
             entity = await asyncio.to_thread(self._object_repo.get, job_id, object_id)
@@ -95,6 +97,7 @@ class JobObjectsService:
             if state is not TrackState.TRACKING:
                 entity[_PRIOR_STATE] = state.value
                 entity[_PRIOR_AT] = entity.get("trackedAt") or ""
+            entity[_HELD_BY] = hold
             entity["trackState"] = TrackState.TRACKING.value
             entity["trackedAt"] = None
             await asyncio.to_thread(self._object_repo.upsert, entity)
@@ -103,8 +106,8 @@ class JobObjectsService:
             await self._refresh_summary(job_id)
         return changed
 
-    async def end_tracking(self, job_id: str, tracked_ids: set[int] | None) -> dict[int, TrackState]:
-        """Settle the objects a run held. ``tracked_ids`` are the ones the run delivered; every other one gets back the state it had.
+    async def end_tracking(self, job_id: str, tracked_ids: set[int] | None, hold: str) -> dict[int, TrackState]:
+        """Settle the objects the run ``hold`` held (objects held by another run are left alone). ``tracked_ids`` are the ones the run delivered; every other one gets back the state it had.
 
         ``None`` means the run did not finish: all of them are given back. An object that had results before and was delivered is
         Tracked again; one that was New is Tracked only if it is in ``tracked_ids`` (the caller checked the dataset).
@@ -113,7 +116,7 @@ class JobObjectsService:
         rows = await asyncio.to_thread(self._object_repo.list, job_id)
         result: dict[int, TrackState] = {}
         for entity in rows:
-            if parse_state(entity.get("trackState") or "") is not TrackState.TRACKING:
+            if parse_state(entity.get("trackState") or "") is not TrackState.TRACKING or entity.get(_HELD_BY) != hold:
                 continue
             object_id = int(entity["RowKey"])
             prior = parse_state(entity.get(_PRIOR_STATE) or TrackState.TRACKED.value)
@@ -126,18 +129,19 @@ class JobObjectsService:
             entity["trackedAt"] = at if state is TrackState.TRACKED else None
             entity.pop(_PRIOR_STATE, None)
             entity.pop(_PRIOR_AT, None)
+            entity.pop(_HELD_BY, None)
             await asyncio.to_thread(self._object_repo.upsert, entity)
             result[object_id] = state
         if result:
             await self._refresh_summary(job_id)
         return result
 
-    async def held_ids(self, job_id: str) -> dict[int, TrackState]:
-        """The objects a run holds now (state Tracking) with the state each had before it."""
+    async def held_ids(self, job_id: str, hold: str) -> dict[int, TrackState]:
+        """The objects the run ``hold`` holds now with the state each had before it."""
         rows = await asyncio.to_thread(self._object_repo.list, job_id)
         held: dict[int, TrackState] = {}
         for entity in rows:
-            if parse_state(entity.get("trackState") or "") is TrackState.TRACKING:
+            if parse_state(entity.get("trackState") or "") is TrackState.TRACKING and entity.get(_HELD_BY) == hold:
                 object_id = int(entity["RowKey"])
                 held[object_id] = parse_state(entity.get(_PRIOR_STATE) or TrackState.TRACKED.value)
         return held

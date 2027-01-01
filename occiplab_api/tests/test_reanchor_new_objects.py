@@ -370,3 +370,96 @@ def test_the_service_refuses_what_the_route_would(env):
         with pytest.raises(ValueError):
             asyncio.run(service.start_reanchors("1001", bad))
     assert _state(c, "1001", 1)[0] is TrackState.TRACKED
+
+
+# -- two runs at once, a failed drop, and decisions after the check ------------------------
+
+
+def test_a_second_start_while_one_runs_is_refused_and_leaves_the_first_alone(env):
+    client, c = env
+    assert client.post("/api/v1/jobs/1001/reanchors", json={"items": [_item(1)]}).status_code == 202
+    held = c.object_repo.get("1001", 1)["heldBy"]
+    second = client.post("/api/v1/jobs/1001/reanchors", json={"items": [_item(2)]})
+    assert second.status_code == 409, second.text
+    assert _state(c, "1001", 1)[0] is TrackState.TRACKING and c.object_repo.get("1001", 1)["heldBy"] == held
+    assert _state(c, "1001", 2)[0] is TrackState.NEW
+    assert "heldBy" not in c.object_repo.get("1001", 2)
+
+
+def test_a_refused_start_gives_back_only_its_own_objects(env, monkeypatch):
+    client, c = env
+    service = c.services["tracking"]
+    # Object 1 is held by some other run; a start for object 2 that is refused must not touch it.
+    asyncio.run(service._objects.begin_tracking("1001", [1], "other-run"))
+
+    async def refuse(*a, **k):
+        raise RuntimeError("no room")
+
+    monkeypatch.setattr(c.services["runs"], "start_run", refuse)
+    with pytest.raises(Exception):  # the held object also makes the start a conflict; either way object 1 is not touched
+        asyncio.run(service.start_reanchors("1001", _items(2)))
+    assert _state(c, "1001", 1)[0] is TrackState.TRACKING
+    assert c.object_repo.get("1001", 1)["heldBy"] == "other-run"
+
+
+def test_a_run_ending_does_not_touch_objects_another_run_holds(env):
+    client, c = env
+    service = c.services["tracking"]
+    assert client.post("/api/v1/jobs/1001/reanchors", json={"items": [_item(1)]}).status_code == 202
+    asyncio.run(service._objects.begin_tracking("1001", [2], "other-run"))
+    _finish(c, finished=False)
+    assert _state(c, "1001", 1)[0] is TrackState.TRACKED
+    assert _state(c, "1001", 2)[0] is TrackState.TRACKING
+
+
+def test_a_failed_drop_does_not_undo_an_accepted_run(env, monkeypatch):
+    client, c = env
+
+    def boom(*a, **k):
+        raise OSError("storage down")
+
+    monkeypatch.setattr(ts.corrections, "apply_drop", boom)
+    res = client.post("/api/v1/jobs/1001/reanchors", json={"items": [_item(1)]})
+    assert res.status_code == 202, res.text
+    assert res.json()["droppedCorrections"] == 0
+    assert _state(c, "1001", 1)[0] is TrackState.TRACKING
+
+
+def test_decisions_on_other_objects_survive_the_check_after_a_finished_re_anchor(env, monkeypatch):
+    from types import SimpleNamespace
+
+    client, c = env
+    quality = c.services["quality"]
+    dataset = c.settings.blob.dataset_container
+    # Object 1 keeps its (older) tracking time, object 2 is re-anchored and tracked now.
+    old = [{
+        "frameId": "000001", "status": "accepted", "warnings": [],
+        "errors": ["obj1: mask is extremely small (10 px)"],
+    }, {
+        "frameId": "000002", "status": "accepted", "warnings": [],
+        "errors": ["obj2: large center jump (0.50)"],
+    }]
+    asyncio.run(quality.persist_reannotation("1001", {"checkedAt": "2026-11-15T00:00:00+00:00", "flaggedFrames": 2}, old, run_id="q0"))
+    row = c.object_repo.get("1001", 2)
+    row["trackState"], row["trackedAt"] = "tracked", "2026-11-14T00:00:00+00:00"
+    c.object_repo.upsert(row)
+    spawned = []
+    monkeypatch.setattr(ts, "spawn", lambda coro, name=None: spawned.append(coro))
+    assert client.post("/api/v1/jobs/1001/reanchors", json={"items": [_item(2)]}).status_code == 202
+    c.blob_client.upload_bytes(json.dumps([{"object_id": 1}, {"object_id": 2}]).encode(), dataset, keys.dataset_key("1001", "objects.json"))
+    c.blob_client.upload_bytes(b"png", dataset, keys.dataset_key("1001", "masks/000001_obj2.png"))
+    _finish(c)
+    assert len(spawned) == 1
+    spawned[0].close()
+    # The check the finished run starts reports the same findings again.
+    result = {"total": 3, "good": 1, "bad": 2, "results": {
+        "1": {"errors": ["obj1: mask is extremely small (9 px)"], "warnings": [], "frame_name": "000001"},
+        "2": {"errors": ["obj2: large center jump (0.60)"], "warnings": [], "frame_name": "000002"},
+    }}
+    key = "scratch/850-result.json"
+    c.blob_client.upload_bytes(json.dumps(result).encode(), dataset, key, "application/json")
+    run = SimpleNamespace(job_id="1001", attempt_id="q1", result={"resultKey": key}, state=SimpleNamespace(value="COMPLETED"))
+    asyncio.run(quality._on_run_completed(run))
+    entry = asyncio.run(quality.get_reannotation("1001"))
+    status = {i["frameId"]: i["status"] for i in entry["issues"]}
+    assert status == {"000001": "accepted", "000002": "pending"}  # the re-anchored object is decided again, the other is kept

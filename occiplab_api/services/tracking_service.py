@@ -28,13 +28,14 @@ from cvf_core.blob import keys as blob_keys
 from cvf_core.blob.client import BlobStorageError
 from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from cvf_core.domain.state_machine import TERMINAL, RunState
-from cvf_core.queue.messages import JobKind
+from cvf_core.queue.messages import JobKind, new_attempt_id
 from cvf_core.settings.tunables import get_tunables
 from occiplab_api import corrections
 from occiplab_api.activity import publish_run_end
 from occiplab_api.background import spawn
 from occiplab_api.compute import workloads as workloads_view
 from occiplab_api.compute.placement import Placement
+from occiplab_api.config import MAX_BOX_VALUE, MAX_OBJECT_ID
 from occiplab_api.config.container import Container
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.draft_files import remove_object_masks
@@ -176,9 +177,6 @@ def _worker_objects_payload(objects: list[ObjectTrack]) -> list[dict[str, Any]]:
 
 
 # ``reanchor-<26-char attempt id>-<job id>``: queue-dispatched re-anchors.
-# Bounds on a re-anchor's numbers (#850).
-MAX_OBJECT_ID = 100_000
-MAX_BOX_VALUE = 1_000_000.0
 _MASK_NAME = re.compile(r"(?:^|/)masks/\d{6}_obj(\d+)\.png$")
 _QUEUE_OPERATION = re.compile(r"reanchor-([0-9A-HJKMNP-TV-Z]{26})-(.+)")
 
@@ -453,12 +451,12 @@ class TrackingService:
         """
         job_id = run.job_id
         try:
-            held = await self._objects.held_ids(job_id)
+            held = await self._objects.held_ids(job_id, run.attempt_id)
             delivered: set[int] | None = None
             if finished:
                 listed = await self._delivered_object_ids(job_id)
                 delivered = {oid for oid, prior in held.items() if prior is not TrackState.NEW or oid in listed}
-            ended = await self._objects.end_tracking(job_id, delivered)
+            ended = await self._objects.end_tracking(job_id, delivered, run.attempt_id)
         except Exception:  # noqa: BLE001 - the run's own bookkeeping must not fail the worker's request
             logger.warning("Could not settle the objects of the re-anchor of job %s", job_id, exc_info=True)
             return
@@ -880,6 +878,11 @@ class TrackingService:
                 "object_id": target.object_id, "class_id": target.class_id,
                 "start_frame": int(item["start_frame"]), "bbox": {"x1": x1, "y1": y1, "x2": x2, "y2": y2},
             })
+        for active in await runs.list_for_job(job_id):
+            if active.kind is JobKind.REANCHOR_RUN and active.state not in TERMINAL:
+                from occiplab_api.dispatch.service import RunConflict
+
+                raise RunConflict("A re-anchor is already in progress for this job.")
         first = prepared[0]
         new_ids = [i["object_id"] for i in prepared if parse_state(by_id[i["object_id"]].track_state) is TrackState.NEW]
         if new_ids and placement is not None and placement.is_machine and not workloads_view.bundle_supports_new_object_reanchor():
@@ -913,19 +916,26 @@ class TrackingService:
             "modelId": job.model_id or "base_plus",
         }
         # Each object remembers the state it had: a run that does not finish gives it back.
-        await self._objects.begin_tracking(job_id, [item["object_id"] for item in prepared])
+        # The run's attempt id is chosen first and written on each object, so only this run (or this refused start) gives them back.
+        attempt_id = new_attempt_id()
+        await self._objects.begin_tracking(job_id, [item["object_id"] for item in prepared], attempt_id)
         try:
-            run = await runs.start_run(job_id, JobKind.REANCHOR_RUN, job.user_id, request_payload, placement=placement)
+            run = await runs.start_run(
+                job_id, JobKind.REANCHOR_RUN, job.user_id, request_payload, placement=placement, attempt_id=attempt_id,
+            )
         except Exception:
-            await self._objects.end_tracking(job_id, None)
+            await self._objects.end_tracking(job_id, None, attempt_id)
             raise
         # The run was accepted. Only now do the corrections from the new start frame on go: they described boxes that are replaced.
         dropped = 0
         for item in prepared:
-            dropped += await asyncio.to_thread(
-                corrections.apply_drop, self._c.blob_client, self._c.settings.blob.dataset_container, job_id,
-                [item["object_id"]], item["start_frame"], lock_container=get_tunables().job_requests_container,
-            )
+            try:
+                dropped += await asyncio.to_thread(
+                    corrections.apply_drop, self._c.blob_client, self._c.settings.blob.dataset_container, job_id,
+                    [item["object_id"]], item["start_frame"], lock_container=get_tunables().job_requests_container,
+                )
+            except Exception:  # noqa: BLE001 - the run is accepted and must not be reported as refused; the old corrections stay
+                logger.warning("Could not drop the corrections of object %s in job %s", item["object_id"], job_id, exc_info=True)
         # The operation id carries the attempt and the job, so the status
         # route can resolve and authorize it with no extra lookup table.
         return {"operationId": f"reanchor-{run.attempt_id}-{job_id}", "status": "queued", "droppedCorrections": dropped,
