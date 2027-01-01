@@ -422,6 +422,51 @@
         "title": "BoxIn",
         "type": "object"
       },
+      "CardPublished": {
+        "description": "The newest version a job published, with the caller's own dataset it went to.",
+        "properties": {
+          "changedSince": {
+            "default": false,
+            "title": "Changedsince",
+            "type": "boolean"
+          },
+          "datasetId": {
+            "title": "Datasetid",
+            "type": "string"
+          },
+          "datasetName": {
+            "title": "Datasetname",
+            "type": "string"
+          },
+          "versionId": {
+            "title": "Versionid",
+            "type": "string"
+          },
+          "versionName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versionname"
+          },
+          "versionNumber": {
+            "title": "Versionnumber",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "datasetId",
+          "datasetName",
+          "versionId",
+          "versionNumber"
+        ],
+        "title": "CardPublished",
+        "type": "object"
+      },
       "CatalogModel": {
         "properties": {
           "family": {
@@ -2355,6 +2400,17 @@
             "title": "Draft",
             "type": "boolean"
           },
+          "flaggedPending": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flaggedpending"
+          },
           "jobId": {
             "title": "Jobid",
             "type": "string"
@@ -2392,6 +2448,16 @@
             "title": "Objectscount",
             "type": "integer"
           },
+          "published": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardPublished"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "review": {
             "anyOf": [
               {
@@ -2407,6 +2473,17 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
           },
           "thumbnailUrl": {
             "anyOf": [

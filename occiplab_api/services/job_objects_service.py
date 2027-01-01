@@ -10,6 +10,7 @@ this service, and each mutation re-syncs the job row's maintained
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from datetime import datetime, timezone
 from typing import Any, List
 
@@ -17,6 +18,10 @@ from cvf_core.domain.models import BoundingBox, ObjectTrack, TrackingJobStatus
 from occiplab_api.config.container import Container
 from occiplab_api.draft_state import TrackState
 from occiplab_api.storage import entities
+
+
+# While a bulk save runs, the step is refreshed once at its end, not after every object.
+_in_batch: contextvars.ContextVar[bool] = contextvars.ContextVar("objects_batch", default=False)
 
 
 class JobObjectsService:
@@ -71,6 +76,8 @@ class JobObjectsService:
             entity["trackedAt"] = (tracked_at or datetime.now(timezone.utc).isoformat()) if state is TrackState.TRACKED else None
             await asyncio.to_thread(self._object_repo.upsert, entity)
             changed += 1
+        if changed:
+            await self._refresh_summary(job_id)
         return changed
 
     # -- commands -----------------------------------------------------------
@@ -109,6 +116,7 @@ class JobObjectsService:
         if changes.get("reanchors") is not None:
             entity["reanchorsJson"] = entities._encode(changes["reanchors"])
         await asyncio.to_thread(self._object_repo.upsert, entity)
+        await self._refresh_summary(job_id)
         return entities.object_from_entity(entity)
 
     async def delete(self, job_id: str, object_id: int | str) -> bool:
@@ -154,25 +162,31 @@ class JobObjectsService:
 
         Returns ``(created, updated, deleted, any_mutation)``.
         """
-        created = 0
-        for obj in create:
-            await self.create(job_id, obj)
-            created += 1
+        token = _in_batch.set(True)
+        try:
+            created = 0
+            for obj in create:
+                await self.create(job_id, obj)
+                created += 1
 
-        updated = 0
-        for object_id, changes in update:
-            result = await self.update(job_id, object_id, changes)
-            if result is not None:
-                updated += 1
+            updated = 0
+            for object_id, changes in update:
+                result = await self.update(job_id, object_id, changes)
+                if result is not None:
+                    updated += 1
 
-        deleted = 0
-        for object_id in delete:
-            if await self.delete(job_id, object_id):
-                deleted += 1
+            deleted = 0
+            for object_id in delete:
+                if await self.delete(job_id, object_id):
+                    deleted += 1
 
-        any_mutation = created > 0 or updated > 0 or deleted > 0
+            any_mutation = created > 0 or updated > 0 or deleted > 0
+            if any_mutation:
+                await self._sync_objects_count(job_id)
+        finally:
+            _in_batch.reset(token)
         if any_mutation:
-            await self._sync_objects_count(job_id)
+            await self._refresh_summary(job_id)
         return created, updated, deleted, any_mutation
 
     # -- validation ---------------------------------------------------------
@@ -196,6 +210,13 @@ class JobObjectsService:
             return
         job.objects_count = count
         await self._jobs.persist(job)
+        await self._refresh_summary(job_id)
+
+    async def _refresh_summary(self, job_id: str) -> None:
+        """Objects and their states move the job's step: save it again (once, after a bulk save)."""
+        summaries = self._c.services.get("job_summary")
+        if summaries is not None and not _in_batch.get():
+            await summaries.refresh(job_id)
 
 
 __all__ = ["JobObjectsService"]

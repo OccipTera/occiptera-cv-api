@@ -232,6 +232,9 @@ def build_container(
     container.services["review"] = ReviewService(container)
     container.services["training"] = TrainingService(container)
     container.services["versions"] = VersionService(container)
+    from occiplab_api.services.job_summary import JobSummaryService
+
+    container.services["job_summary"] = JobSummaryService(container)
     from occiplab_api.services.health_service import HealthService
 
     container.services["health"] = HealthService(container)

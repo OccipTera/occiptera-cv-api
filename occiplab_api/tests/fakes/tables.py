@@ -35,7 +35,8 @@ class FakeJobRepository:
         return [copy.deepcopy(row) for row in self._rows.values()]
 
     def upsert(self, entity: dict[str, Any]) -> None:
-        self._rows[str(entity["RowKey"])] = copy.deepcopy(entity)
+        # Merge, like the real table: columns the entity does not name (the card summary) are kept.
+        self._rows[str(entity["RowKey"])] = {**self._rows.get(str(entity["RowKey"]), {}), **copy.deepcopy(entity)}
 
     def delete(self, job_id: str) -> None:
         self._rows.pop(str(job_id), None)

@@ -128,7 +128,12 @@ class DatasetRecordService:
                 await self.delete(data["datasetId"])
 
     async def delete(self, dataset_id: str) -> None:
+        record = await self.get(dataset_id)
         await asyncio.to_thread(self._repo.delete, dataset_id)
+        summaries = self._c.services.get("job_summary")
+        if summaries is not None and record is not None:
+            # The jobs that published to it no longer have that dataset to show.
+            await summaries.refresh_many(record["sourceJobIds"])
 
 
 __all__ = ["DatasetRecordService"]

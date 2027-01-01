@@ -437,7 +437,14 @@ class VersionService:
         entry = self._publishes.pop(version["versionId"], None)
         if entry is None:
             return
+        await self._refresh_summary(version["jobId"] if "jobId" in version else None)
         await self._tell(user_id, entry, version)
+
+    async def _refresh_summary(self, job_id: str | None) -> None:
+        """A version was published or removed: the job's step and its newest version may have moved."""
+        summaries = self._c.services.get("job_summary")
+        if summaries is not None and job_id:
+            await summaries.refresh(job_id)
 
     async def _tell(self, user_id: int, entry: dict[str, Any], version: dict[str, Any]) -> None:
         """A publish ended: put it in the user's notifications and tell their browser what is running changed."""
@@ -523,6 +530,7 @@ class VersionService:
         orphaned = await self._remove_evaluations(job_id, version_id=version_id)
         await self._discard_files(job_id, version_id)
         await asyncio.to_thread(self._repo.delete, job_id, version_id)
+        await self._refresh_summary(job_id)
         if not await self.list(job_id) and await self._jobs.get_job(job_id) is None:
             # The job is gone and this was its last version: the kept copy of the video is no longer needed.
             try:
@@ -593,6 +601,7 @@ class VersionService:
             if version["versionId"] not in kept:
                 await self._discard_files(job_id, version["versionId"])
                 await asyncio.to_thread(self._repo.delete, job_id, version["versionId"])
+        await self._refresh_summary(job_id)
         return orphaned
 
     async def delete_by_job(self, job_id: str) -> List[str]:

@@ -187,6 +187,13 @@ class QualityService:
         # the table write succeeds. Failure is tolerated — the TTL is the
         # backstop and the table is authoritative.
         await self._c.cache.delete(self.reannotation_cache_key(job_id))
+        await self._refresh_summary(job_id)
+
+    async def _refresh_summary(self, job_id: str) -> None:
+        """The quality check, the reviewer's decisions and overrides all end here: the job's step may have moved."""
+        summaries = self._c.services.get("job_summary")
+        if summaries is not None:
+            await summaries.refresh(job_id)
 
     @staticmethod
     def reannotation_cache_key(job_id: str) -> str:
@@ -611,6 +618,7 @@ class QualityService:
         """Forget the quality check of a job: it is back to "not checked yet" (the state right after tracking, before a check)."""
         await asyncio.to_thread(self._reannotation_repo.delete, job_id)
         await self._c.cache.delete(self.reannotation_cache_key(job_id))
+        await self._refresh_summary(job_id)
 
     async def reset_quality_check(self, job_id: str) -> dict[str, Any]:
         """Clear the reviewer's exclusions and the check itself: the job is back to "quality check required"."""
