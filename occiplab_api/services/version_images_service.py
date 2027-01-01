@@ -129,6 +129,7 @@ class VersionImagesService:
         self._c = container
         self._locks: dict[str, list[Any]] = {}  # version id -> [lock, requests holding or waiting for it]
         self._slots: asyncio.Semaphore | None = None
+        self._background: dict[str, asyncio.Task] = {}  # version id -> the one pending background index build
 
     @property
     def _blob(self):
@@ -341,6 +342,62 @@ class VersionImagesService:
         except Exception:  # noqa: BLE001 - never a 500 for the pictures: the labels still come
             logger.warning("Could not link the pictures of version %s", version.get("versionId"), exc_info=True)
             return {}, "unavailable"
+
+    # -- the samples of a listing ---------------------------------------------------
+
+    def _build_background(self, job_id: str, version_id: str) -> None:
+        """Start one background index build for a version, at most one pending per version. Never raises: the listing
+        has already answered; the build goes through the same lock, semaphore and limits as a request's build."""
+        if version_id in self._background:
+            return
+        task = asyncio.create_task(self._background_build(job_id, version_id))
+        self._background[version_id] = task
+        task.add_done_callback(lambda t: self._background_done(t, version_id))
+
+    def _background_done(self, task: asyncio.Task, version_id: str) -> None:
+        if self._background.get(version_id) is task:
+            del self._background[version_id]
+
+    async def _background_build(self, job_id: str, version_id: str) -> None:
+        """The fire-and-forget build: every failure is swallowed (the listing answered null already), and the log says why."""
+        try:
+            await self.index(job_id, version_id)
+        except Exception as exc:
+            logger.debug("The background index build of version %s did not finish: %s", version_id, exc)
+
+    async def samples(self, user: User, version: dict[str, Any], limit: int = 4) -> list[dict[str, Any]] | None:
+        """Up to ``limit`` images of a version for a listing: the first rows of the saved index, in the images route's
+        shape and without findings. None when there is no saved index yet — which starts one background build — or when
+        the index cannot be read. Never builds in the request itself."""
+        job_id, version_id = version["jobId"], version["versionId"]
+        if self._blob is None:
+            return None
+        try:
+            keys.version_analysis_prefix(job_id, version_id)  # ValueError for ids that are not a job's and a version's
+        except ValueError:
+            return None
+        try:
+            doc = await asyncio.to_thread(self._load_sync, job_id, version_id)
+        except Exception:
+            logger.warning("Could not read the image index of version %s", version_id, exc_info=True)
+            return None
+        if doc is None:
+            self._build_background(job_id, version_id)
+            return None
+        rows = doc["frames"][:limit]
+        links, _reason = await self.picture_links(user, version, [row[0] for row in rows])
+        names: dict[str, Any] = doc.get("classes") or {}
+        return [
+            {
+                "frame": row[0], "split": row[1],
+                "boxes": [
+                    {"classId": b[0], "className": names.get(str(b[0])), "box": b[1:5], "outline": b[5] if len(b) > 5 else None}
+                    for b in row[2]
+                ],
+                "findings": [], "jobId": job_id, "previewUrl": links.get(row[0]),
+            }
+            for row in rows
+        ]
 
     # -- the page ----------------------------------------------------------------
 

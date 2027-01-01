@@ -138,6 +138,21 @@ class HealthService:
             logger.warning("Could not read the health document of version %s", version_id, exc_info=True)
             return None, "unavailable"
 
+    async def saved_summary(self, job_id: str, version_id: str) -> dict[str, Any] | None:
+        """The saved health document of a version as a small summary (``state``, ``headline``, ``warnings``), or None when
+        there is no valid saved document. Reads only the saved document: it never looks at run rows and never starts a check."""
+        document, _found = await self._load_report(job_id, version_id)
+        if document is None:
+            return None
+        headline = document.headline
+        return {
+            "state": "ready",
+            "headline": None if headline is None else {
+                "title": headline.title, "text": headline.text, "nextStep": headline.nextStep,
+            },
+            "warnings": document.summary.warnings,
+        }
+
     @staticmethod
     def _view(state: str, run: RunRecord | None = None, *, error: str | None = None,
               report: HealthDocument | None = None) -> dict[str, Any]:
