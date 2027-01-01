@@ -132,7 +132,7 @@ class _RunInfo(NamedTuple):
     device_id: str | None
 
 
-async def _run_kinds(request: Request, connectors: list[ConnectorRecord], user_id: int) -> dict[str, _RunInfo]:
+async def _run_kinds(request: Request, connectors: list[ConnectorRecord], user_id: int) -> dict[tuple[str, str], _RunInfo]:
     """The run each machine says it is running, but only when the run row belongs to that machine and to this user.
 
     A heartbeat names the run (job and attempt ids); the run row knows its kind, its id and the GPU it asked for.
@@ -140,7 +140,7 @@ async def _run_kinds(request: Request, connectors: list[ConnectorRecord], user_i
     machine list shows nothing for it.
     """
     runs = request.app.state.container.services.get("runs")
-    found: dict[str, _RunInfo] = {}
+    found: dict[tuple[str, str], _RunInfo] = {}
     if runs is None:
         return found
     for connector in connectors:
@@ -152,11 +152,11 @@ async def _run_kinds(request: Request, connectors: list[ConnectorRecord], user_i
                 continue
             if run.connector_id != connector.connector_id or int(run.user_id) != user_id:
                 continue
-            found[attempt_id] = _RunInfo(kind=run.kind.value, run_id=run.attempt_id, device_id=run.requested_device_id or None)
+            found[(connector.connector_id, attempt_id)] = _RunInfo(kind=run.kind.value, run_id=run.attempt_id, device_id=run.requested_device_id or None)
     return found
 
 
-def _machine_view(connector: ConnectorRecord, service, minimum: str, run_kinds: dict[str, _RunInfo] | None = None) -> MachineOut:
+def _machine_view(connector: ConnectorRecord, service, minimum: str, run_kinds: dict[tuple[str, str], _RunInfo] | None = None) -> MachineOut:
     """One machine as the list sends it.
 
     ``status`` is what the machine reported, except a machine below the minimum
@@ -182,7 +182,7 @@ def _machine_view(connector: ConnectorRecord, service, minimum: str, run_kinds: 
         first = connector.running[0]
         # The heartbeat names the run, not its kind: the kind is on the run row. A run that is not this
         # machine's or not this person's is left out entirely, so current_run stays None.
-        info = run_kinds.get(str(first.get("attemptId") or ""))
+        info = run_kinds.get((connector.connector_id, str(first.get("attemptId") or "")))
         if info is not None:
             current_run = MachineCurrentRun(
                 job_id=str(first.get("jobId") or ""), kind=info.kind, run_id=info.run_id, device_id=info.device_id,
