@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 from collections import defaultdict, deque
+from typing import NamedTuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import Field
@@ -95,6 +96,9 @@ class MachineGpu(CamelModel):
 class MachineCurrentRun(CamelModel):
     job_id: str
     kind: str
+    # The run's own id and the GPU it asked for, when the run row is this machine's and this person's.
+    run_id: str | None = None
+    device_id: str | None = None
 
 
 class MachineOut(CamelModel):
@@ -122,23 +126,37 @@ class MachineUpdate(StrictRequest):
     allowed_kinds: list[str] | None = Field(default=None, max_length=16)
 
 
-async def _run_kinds(request: Request, connectors: list[ConnectorRecord]) -> dict[str, str]:
-    """The kind of each run the machines say they are running (a heartbeat names the run, the run row knows its kind)."""
+class _RunInfo(NamedTuple):
+    kind: str
+    run_id: str
+    device_id: str | None
+
+
+async def _run_kinds(request: Request, connectors: list[ConnectorRecord], user_id: int) -> dict[str, _RunInfo]:
+    """The run each machine says it is running, but only when the run row belongs to that machine and to this user.
+
+    A heartbeat names the run (job and attempt ids); the run row knows its kind, its id and the GPU it asked for.
+    A run that is missing, or that the row says belongs to another machine or another person, is left out, so the
+    machine list shows nothing for it.
+    """
     runs = request.app.state.container.services.get("runs")
-    kinds: dict[str, str] = {}
+    found: dict[str, _RunInfo] = {}
     if runs is None:
-        return kinds
+        return found
     for connector in connectors:
         for item in connector.running[:1]:
             job_id, attempt_id = str(item.get("jobId") or ""), str(item.get("attemptId") or "")
             try:
-                kinds[attempt_id] = (await runs.get(job_id, attempt_id)).kind.value
+                run = await runs.get(job_id, attempt_id)
             except Exception:  # noqa: BLE001 - a run that is gone just shows no kind
                 continue
-    return kinds
+            if run.connector_id != connector.connector_id or int(run.user_id) != user_id:
+                continue
+            found[attempt_id] = _RunInfo(kind=run.kind.value, run_id=run.attempt_id, device_id=run.requested_device_id or None)
+    return found
 
 
-def _machine_view(connector: ConnectorRecord, service, minimum: str, run_kinds: dict[str, str] | None = None) -> MachineOut:
+def _machine_view(connector: ConnectorRecord, service, minimum: str, run_kinds: dict[str, _RunInfo] | None = None) -> MachineOut:
     """One machine as the list sends it.
 
     ``status`` is what the machine reported, except a machine below the minimum
@@ -162,8 +180,13 @@ def _machine_view(connector: ConnectorRecord, service, minimum: str, run_kinds: 
     current_run = None
     if connector.running:
         first = connector.running[0]
-        # The heartbeat names the run, not its kind: the kind is on the run row.
-        current_run = MachineCurrentRun(job_id=str(first.get("jobId") or ""), kind=run_kinds.get(str(first.get("attemptId")), ""))
+        # The heartbeat names the run, not its kind: the kind is on the run row. A run that is not this
+        # machine's or not this person's is left out entirely, so current_run stays None.
+        info = run_kinds.get(str(first.get("attemptId") or ""))
+        if info is not None:
+            current_run = MachineCurrentRun(
+                job_id=str(first.get("jobId") or ""), kind=info.kind, run_id=info.run_id, device_id=info.device_id,
+            )
     return MachineOut(
         machine_id=connector.connector_id,
         name=connector.name,
@@ -190,7 +213,7 @@ async def list_machines(
     service = get_compute_service(request)
     minimum = request.app.state.container.settings.connector_min_version
     machines = [c for c in await service.list_machines(user.user_id) if not c.revoked]
-    kinds = await _run_kinds(request, machines)
+    kinds = await _run_kinds(request, machines, user.user_id)
     return MachineList(items=[_machine_view(connector, service, minimum, kinds) for connector in machines])
 
 
@@ -216,7 +239,7 @@ async def update_machine(
     except ValueError as exc:  # a workload the descriptors do not let a machine run
         raise HTTPException(status_code=422, detail="target not allowed for this kind of run") from exc
     return _machine_view(
-        updated, service, request.app.state.container.settings.connector_min_version, await _run_kinds(request, [updated]),
+        updated, service, request.app.state.container.settings.connector_min_version, await _run_kinds(request, [updated], user.user_id),
     )
 
 

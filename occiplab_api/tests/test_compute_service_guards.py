@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 from datetime import timedelta
 
+from cvf_core.queue.messages import JobKind
 from occiplab_api.compute.credentials import hash_code, normalize_code
-from occiplab_api.dispatch.runs import utcnow
+from occiplab_api.dispatch.runs import RunRecord, utcnow
 from occiplab_api.tests.test_connector_fixtures import env, pair_machine  # noqa: F401
 
 
@@ -98,7 +99,12 @@ def test_a_heartbeat_records_what_the_machine_is_running_and_the_list_shows_its_
     )
     connector = asyncio.run(_service(container).get_connector(paired["poolId"], paired["connectorId"]))
     assert connector.running == [{"jobId": "1004", "attemptId": "A1"}]
+    # The list shows the run only when its row belongs to this machine and this person.
+    fakes["run_repo"].create(RunRecord(
+        job_id="1004", attempt_id="A1", kind=JobKind.TRACKING_RUN, user_id=1000, connector_id=paired["connectorId"],
+    ).to_entity())
     # The list route carries the workloads the server will send this machine (its descriptors' defaults until it is set).
     item = client.get("/api/v1/compute/machines").json()["items"][0]
     assert {"tracking.run", "reanchor.run", "training.run"} <= set(item["allowedKinds"])
     assert item["currentRun"]["jobId"] == "1004"
+    assert item["currentRun"]["runId"] == "A1"
