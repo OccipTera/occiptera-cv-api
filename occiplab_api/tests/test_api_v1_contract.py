@@ -63,7 +63,7 @@ def _only_the_card_summary(label: str, args: tuple) -> bool:
     """
     from occiplab_api.storage.entities import SUMMARY_COLUMNS
 
-    if label != "job_repo.upsert" or not args or not isinstance(args[0], dict):
+    if label not in ("job_repo.upsert", "job_repo.update_existing") or not args or not isinstance(args[0], dict):
         return False
     return set(args[0]) <= {"PartitionKey", "RowKey", *SUMMARY_COLUMNS}
 

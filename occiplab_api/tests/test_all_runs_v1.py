@@ -115,6 +115,15 @@ def test_filters_and_the_cursor_cover_every_run_once(env):
     assert {i["state"] for i in client.get("/api/v1/runs?status=cancelled&limit=100").json()["items"]} == {"CANCELLED"}
 
 
+def test_a_completed_model_export_with_an_unreadable_result_counts_as_failed(env):
+    client, c, me, _ = env
+    add_job(c, "1001", me)
+    add_run(c, me, JobKind.MODEL_EXPORT, "1001", "x-bad", RunState.COMPLETED, result={"junk": True})
+    failed = client.get("/api/v1/runs?status=failed&limit=100").json()["items"]
+    assert ids({"items": failed}) == ["x-bad"] and failed[0]["state"] == "FAILED"
+    assert client.get("/api/v1/runs?status=completed&limit=100").json()["items"] == []
+
+
 def test_bad_input_is_a_422(env):
     client, *_ = env
     for query in ("kind=nonsense", "status=running", "limit=0", "limit=101", "cursor=%25%25", "cursor=e30", "datasetId="):

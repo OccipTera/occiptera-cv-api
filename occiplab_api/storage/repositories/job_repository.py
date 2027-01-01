@@ -73,6 +73,18 @@ class JobRepository:
             lambda: self._client.upsert_entity(entity=entity, mode=UpdateMode.MERGE)
         )
 
+    def update_existing(self, entity: dict[str, Any]) -> bool:
+        """Merge columns into a job row only if it still exists; ``False`` when it is gone (never recreates a deleted row)."""
+        try:
+            self._factory.execute(
+                lambda: self._client.update_entity(entity=entity, mode=UpdateMode.MERGE)
+            )
+        except HttpResponseError as exc:
+            if getattr(exc, "status_code", None) == 404:
+                return False
+            raise
+        return True
+
     def delete(self, job_id: str) -> None:
         """Delete a job row (no-op when it does not exist)."""
         try:

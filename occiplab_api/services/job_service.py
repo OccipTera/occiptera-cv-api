@@ -298,7 +298,9 @@ class JobService:
         if job_id not in self._jobs and await self._resolve_job(job_id) is None:
             return False
         entity = {"PartitionKey": "jobs", "RowKey": str(job_id), **entities.job_summary_to_columns(summary)}
-        await asyncio.to_thread(self._job_repo.upsert, entity)
+        if not await asyncio.to_thread(self._job_repo.update_existing, entity):
+            self._summaries.pop(job_id, None)  # deleted while the summary was being worked out: do not bring the row back
+            return False
         self._summaries[job_id] = entities.job_summary_from_entity(entity) or summary
         return True
 

@@ -238,3 +238,12 @@ def test_a_summary_that_cannot_be_read_leaves_the_card_without_a_step_not_a_500(
     body = client.get("/api/v1/jobs?limit=1000")
     assert body.status_code == 200
     assert next(i for i in body.json()["items"] if i["jobId"] == JOB)["step"] == "to_review"  # refilled from the rules
+
+
+def test_a_summary_written_after_the_job_was_deleted_does_not_bring_the_row_back(env):
+    client, c = env
+    run(c.services["job_summary"].refresh(JOB))
+    summary = dict(c.services["job"].summary(JOB))
+    c.job_repo.delete(JOB)
+    assert run(c.services["job"].save_summary(JOB, summary)) is False
+    assert c.job_repo.get(JOB) is None

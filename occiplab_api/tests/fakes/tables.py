@@ -38,6 +38,13 @@ class FakeJobRepository:
         # Merge, like the real table: columns the entity does not name (the card summary) are kept.
         self._rows[str(entity["RowKey"])] = {**self._rows.get(str(entity["RowKey"]), {}), **copy.deepcopy(entity)}
 
+    def update_existing(self, entity: dict[str, Any]) -> bool:
+        key = str(entity["RowKey"])
+        if key not in self._rows:
+            return False
+        self._rows[key] = {**self._rows[key], **copy.deepcopy(entity)}
+        return True
+
     def delete(self, job_id: str) -> None:
         self._rows.pop(str(job_id), None)
 

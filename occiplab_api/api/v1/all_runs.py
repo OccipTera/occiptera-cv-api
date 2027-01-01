@@ -345,7 +345,8 @@ async def list_all_runs(
     for run in candidates:
         if after is not None and _order(run) <= after:
             continue
-        if not _status_matches(status, run.state.value):
+        # A completed export may read as failed once its result is checked, so only the effective state decides for it.
+        if run.kind is not JobKind.MODEL_EXPORT and not _status_matches(status, run.state.value):
             continue
         run = await _effective(runs, run)
         if not _status_matches(status, (run_view(run) or {}).get("state", run.state.value)):
