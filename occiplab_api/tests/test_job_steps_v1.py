@@ -10,7 +10,12 @@ import pytest
 from cvf_core.domain.models import TrackingJob, TrackingJobStatus
 from occiplab_api.draft_state import TrackState
 from occiplab_api.storage import entities
-from occiplab_api.tests.test_versions_api import JOB, _publish, _wait_ready, env  # noqa: F401  (env is a fixture)
+from occiplab_api.tests.test_versions_api import (  # noqa: F401  (env is a fixture)
+    JOB,
+    _publish,
+    _wait_ready,
+    env,
+)
 from occiplab_api.workflow import JOB_STEPS, WorkflowFacts, derive_step, derive_workflow
 
 

@@ -61,9 +61,9 @@ from occiplab_api.naming import clean_name
 from occiplab_api.progress import eta_seconds, overall_percent
 from occiplab_api.services import playback_ticket
 from occiplab_api.services.frame_table_service import FrameTableService, FrameTableState
+from occiplab_api.services.job_summary import workflow_facts
 from occiplab_api.services.playback_service import PlaybackCopyState, PlaybackService
 from occiplab_api.services.tracking_service import ACTIVE_JOB_STATUSES
-from occiplab_api.services.job_summary import workflow_facts
 from occiplab_api.workflow import derive_workflow
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["Jobs"])

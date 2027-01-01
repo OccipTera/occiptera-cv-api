@@ -19,7 +19,6 @@ from occiplab_api.config.container import Container
 from occiplab_api.draft_state import TrackState
 from occiplab_api.storage import entities
 
-
 # While a bulk save runs, the step is refreshed once at its end, not after every object.
 _in_batch: contextvars.ContextVar[bool] = contextvars.ContextVar("objects_batch", default=False)
 
