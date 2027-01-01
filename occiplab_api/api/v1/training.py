@@ -39,6 +39,7 @@ from occiplab_api.audit import audit
 from occiplab_api.auth.access import require_job_access, require_run_access
 from occiplab_api.auth.ownership import (
     ensure_job_owner,
+    ensure_run_numbers,
     ensure_run_owner,
     job_ids_for_user,
     published_job_ids_for_user,
@@ -105,6 +106,8 @@ class StartTrainingRun(StrictRequest):
 
 class TrainingRunSummary(CamelModel):
     run_id: str
+    name: str = Field(default="", description="What the run is called: its owner's own name, else the base model and the number (yolo26n-28)")
+    run_number: int | None = Field(default=None, description="The owner's number of this run; it never changes. Null only while it is being given")
     status: str
     percent: float = 0.0
     job_id: str | None = None
@@ -381,6 +384,7 @@ async def _placement_fields(request: Request, run: dict[str, Any], user: User) -
 
 
 async def _summary(request: Request, run_id: str, user: User) -> dict[str, Any]:
+    await ensure_run_numbers(user, request)
     runs = await get_training_service(request).list_runs()
     for run in runs:
         if run["runId"] == run_id:
@@ -401,6 +405,7 @@ async def list_training_runs(
     if job_id is not None:
         await ensure_job_owner(user, job_id, request)
         owned = {job_id}
+    await ensure_run_numbers(user, request)
     runs = await get_training_service(request).list_runs(job_ids=owned)
     if status:
         runs = [r for r in runs if r["status"] == status.upper()]
@@ -721,6 +726,8 @@ class Prediction(CamelModel):
 
     prediction_id: str
     model_run_id: str
+    model_name: str | None = Field(default=None, description="The model's name now (renames show here); null once its run is deleted")
+    model_run_number: int | None = Field(default=None, description="The owner's number of the model's training run; null once the run is deleted")
     state: str = Field(description="QUEUED, RUNNING, COMPLETED, FAILED or CANCELLED")
     percent: float
     stage: str | None = Field(default=None, description="preparing, downloading, cutting, predicting or uploading")

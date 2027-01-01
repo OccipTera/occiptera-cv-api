@@ -21,6 +21,7 @@ import math
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import Field
 
 from cvf_core.auth.ownership import user_owns_job
 from cvf_core.domain.models import User
@@ -29,9 +30,11 @@ from cvf_core.queue.messages import JobKind
 from occiplab_api import exports, model_evaluations, model_predictions
 from occiplab_api.activity import KIND_NAMES, run_view
 from occiplab_api.api.schemas import CamelModel, Placement, placement_view
+from occiplab_api.auth.ownership import ensure_run_numbers
 from occiplab_api.dependencies import get_current_user
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.dispatch.service import RunService
+from occiplab_api.services.training_service import effective_name, run_number
 
 router = APIRouter(prefix="/api/v1/runs", tags=["Runs"])
 
@@ -76,6 +79,8 @@ class RunItem(CamelModel):
     score_name: str | None = None
     placement: Placement | None = None
     training_run_id: str | None = None
+    model_name: str | None = Field(default=None, description="The name of the model this run trained, evaluated or tried (training, evaluation and prediction runs)")
+    model_run_number: int | None = Field(default=None, description="The owner's number of that model's training run")
     evaluation_id: str | None = None
     export_id: str | None = None
     prediction_id: str | None = None
@@ -226,6 +231,15 @@ class _Lookups:
         return self._machines
 
 
+async def _model_refs(look: _Lookups, run: RunRecord, model_run_id: str) -> dict[str, Any]:
+    """The name and number of the model a run used, only when that model is the caller's (same job, or a job the caller owns)."""
+    row = await look.training_row(model_run_id)
+    job_id = row.get("annotationJobId") if row else None
+    if not row or not isinstance(job_id, str) or (job_id != run.job_id and await look.job(job_id) is None):
+        return {}
+    return {"model_name": effective_name(row), "model_run_number": run_number(row)}
+
+
 async def _refs(look: _Lookups, run: RunRecord, kind: str) -> dict[str, Any]:
     """What the API's own documents say about a run: its version, its task and score, and the id its page needs."""
     refs: dict[str, Any] = {}
@@ -235,6 +249,7 @@ async def _refs(look: _Lookups, run: RunRecord, kind: str) -> dict[str, Any]:
             settings: dict[str, Any] = row["settings"] if isinstance(row.get("settings"), dict) else {}
             final: dict[str, Any] = row["finalMetrics"] if isinstance(row.get("finalMetrics"), dict) else {}
             refs.update(version_id=row.get("versionId") or None, training_run_id=run.attempt_id,
+                        model_name=effective_name(row), model_run_number=run_number(row),
                         task=settings.get("task") if isinstance(settings.get("task"), str) else None)
             for name in SCORE_NAMES:
                 value = _number(final.get(name))
@@ -251,6 +266,7 @@ async def _refs(look: _Lookups, run: RunRecord, kind: str) -> dict[str, Any]:
         refs.update(evaluation_id=run.attempt_id)
         if record:
             refs.update(version_id=record["versionId"], training_run_id=record["modelRunId"], task=record["model"]["task"] or None)
+            refs.update(await _model_refs(look, run, record["modelRunId"]))
     elif kind == "prediction":
         record = await look.record("prediction", run.job_id, run.attempt_id)
         refs.update(prediction_id=run.attempt_id)
@@ -259,6 +275,7 @@ async def _refs(look: _Lookups, run: RunRecord, kind: str) -> dict[str, Any]:
             row = await look.training_row(record["modelRunId"])
             if row and row.get("annotationJobId") == run.job_id:
                 refs["version_id"] = row.get("versionId") or None
+            refs.update(await _model_refs(look, run, record["modelRunId"]))
     return {k: v for k, v in refs.items() if v is not None}
 
 
@@ -330,6 +347,7 @@ async def list_all_runs(
         raise HTTPException(status_code=422, detail=f"status must be one of: {', '.join(STATUSES)}.")
     after = _decode_cursor(cursor) if cursor else None
 
+    await ensure_run_numbers(user, request)
     look = _Lookups(request, user)
     await look.load_datasets()
     if dataset_id is not None and dataset_id not in look.datasets:

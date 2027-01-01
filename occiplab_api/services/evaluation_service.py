@@ -35,6 +35,7 @@ from cvf_core.domain.state_machine import TERMINAL, InvalidTransition, RunState
 from cvf_core.domain.training_contract import load_training_contract
 from cvf_core.queue.messages import JobKind
 from occiplab_api import model_evaluations as store
+from occiplab_api.services.training_service import effective_name, run_number
 from occiplab_api.audit import audit
 from occiplab_api.compute.placement import Placement
 from occiplab_api.dispatch.runs import RunRecord
@@ -224,7 +225,8 @@ class EvaluationService:
         origin = self._origin(trained)
         metrics = await self._c.services["training"].get_run_metrics(run_id) or {}
         view: dict[str, Any] = {
-            "runId": run_id, "baseModel": _text(run.get("modelId")) or None, "family": facts["family"] if facts else None,
+            "runId": run_id, "name": run.get("name"), "runNumber": run.get("runNumber"),
+            "baseModel": _text(run.get("modelId")) or None, "family": facts["family"] if facts else None,
             "task": facts["task"] if facts else None,
             "trainedOn": {
                 "datasetId": ds["datasetId"], "datasetName": ds["name"], "versionId": trained_on["versionId"],
@@ -547,14 +549,18 @@ class EvaluationService:
             except RunNotFound:
                 dispatch = None
         training = self._c.services["training"]
-        deleted = await training.run_row(record["modelRunId"]) is None
+        model_row = await training.run_row(record["modelRunId"])
+        deleted = model_row is None
         model = record["model"]
         view: dict[str, Any] = {
             "evaluationId": evaluation_id, "datasetId": record["datasetId"], "versionId": record["versionId"],
             "split": record["split"], "state": "QUEUED", "percent": 0.0, "stage": None, "createdAt": record["createdAt"],
             "finishedAt": None, "placement": "machine", "error": None,
             "model": {
-                "runId": record["modelRunId"], "baseModel": model["baseModel"], "family": model["family"],
+                "runId": record["modelRunId"],
+                "name": effective_name(model_row) if model_row is not None else model["baseModel"] or None,
+                "runNumber": run_number(model_row) if model_row is not None else None,
+                "baseModel": model["baseModel"], "family": model["family"],
                 "task": model["task"], "trainedOnDataset": model["trainedOnDataset"],
                 "trainedOnVersion": model["trainedOnVersion"], "weightsSha256": model["weightsSha256"], "deleted": deleted,
             },

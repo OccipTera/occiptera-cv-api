@@ -519,6 +519,9 @@ def training_run_to_entity(run_id: str, run: dict[str, Any]) -> dict[str, Any]:
         "resultDocumentsJson": _encode(run.get("resultDocuments")),
         # Absent (None) means published: only a run recorded as unpublished carries a value.
         "published": run.get("published") if isinstance(run.get("published"), bool) else None,
+        # The owner's own name ("" once reset to the default) and the person's run number; None is left as stored.
+        "name": run.get("name") if isinstance(run.get("name"), str) else None,
+        "runNumber": run.get("runNumber") if isinstance(run.get("runNumber"), int) else None,
     }
 
 
@@ -538,6 +541,11 @@ def training_run_from_entity(entity: dict[str, Any]) -> dict[str, Any]:
     }
     if isinstance(entity.get("published"), bool):
         run["published"] = entity["published"]
+    if isinstance(entity.get("name"), str) and entity["name"]:
+        run["name"] = entity["name"]
+    number = entity.get("runNumber")
+    if isinstance(number, int) and not isinstance(number, bool) and number > 0:
+        run["runNumber"] = number
     metrics = _decode(entity.get("metricsJson"), None)
     if metrics is not None:
         run["metrics"] = metrics

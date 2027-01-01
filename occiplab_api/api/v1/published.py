@@ -21,7 +21,7 @@ from occiplab_api.api.v1 import outputs as outputs_api
 from occiplab_api.api.v1.training import StartTrainingRun, TrainingRunSummary, dispatch_training
 from occiplab_api.api.v1.versions import DatasetVersion
 from occiplab_api.auth.access import require_dataset_access, require_run_access
-from occiplab_api.auth.ownership import ensure_run_owner
+from occiplab_api.auth.ownership import ensure_run_numbers, ensure_run_owner
 from occiplab_api.dependencies import (
     get_current_user,
     get_evaluation_service,
@@ -165,6 +165,8 @@ class VersionImagePage(CamelModel):
 
 class Model(CamelModel):
     run_id: str
+    name: str = Field(default="", description="What the model is called: its owner's own name, else the base model and the number (yolo26n-28)")
+    run_number: int | None = Field(default=None, description="The owner's number of the training run; it never changes")
     job_id: str
     dataset_id: str
     dataset_name: str
@@ -466,6 +468,8 @@ class EvaluationTrainedOn(CamelModel):
 
 class EvaluationCandidate(CamelModel):
     run_id: str
+    name: str = Field(default="", description="The model's name (its owner's own, else the base model and the number)")
+    run_number: int | None = Field(default=None, description="The owner's number of the model's training run")
     base_model: str | None = None
     family: str | None = None
     task: str | None = None
@@ -490,6 +494,8 @@ class EvaluationCandidates(CamelModel):
 
 class EvaluationModel(CamelModel):
     run_id: str
+    name: str | None = Field(default=None, description="The model's name now (renames show here); the base model alone once its run is deleted")
+    run_number: int | None = Field(default=None, description="The owner's number of the model's training run; null once the run is deleted")
     base_model: str
     family: str
     task: str
@@ -548,6 +554,7 @@ async def evaluation_candidates(
     evaluated (when it cannot). Nothing is hashed here; the splits carry the version's frame counts."""
     version = await _version(request, dataset, version_id)
     response.headers["Cache-Control"] = "no-store"
+    await ensure_run_numbers(user, request)
     try:
         return await get_evaluation_service(request).candidates(dataset, version, user)
     except PackageStorageError as exc:
@@ -708,13 +715,20 @@ async def compare_training(
     """The asked finished runs of this version, oldest first, each with its epoch series and best epoch."""
     response.headers["Cache-Control"] = "no-store"
     version = await _version(request, dataset, version_id)
+    await ensure_run_numbers(user, request)
     return await TrainingComparisonService(request.app.state.container).compare(request, dataset, version, user, run)
 
 
 @router.get("/api/v1/models/{run_id}", response_model=Model, dependencies=[Depends(require_run_access)],
             operation_id="models_get", summary="One trained model: what it was trained on and how it scored")
 async def get_model(run_id: str, request: Request, user: User = Depends(get_current_user)):
+    return await _model_view(run_id, request, user)
+
+
+async def _model_view(run_id: str, request: Request, user: User) -> dict[str, Any]:
+    """One of the caller's published models; a missing, unpublished or foreign one is a 404 (stricter than ``require_run_access``)."""
     training = get_training_service(request)
+    await ensure_run_numbers(user, request)
     run = next((r for r in await training.list_runs() if r["runId"] == run_id), None)
     found = (await outputs_api.version_index(request, user)).get(run["versionId"] or "") if run else None
     if run is None or found is None or not is_published(run):
@@ -725,6 +739,31 @@ async def get_model(run_id: str, request: Request, user: User = Depends(get_curr
         **base, "status": run["status"], "settings": {"modelId": run.get("modelId"), **(run.get("settings") or {})},
         "hasWeights": run["status"] == "COMPLETED" and bool(run.get("modelPath")),
     }
+
+
+class RenameModel(StrictRequest):
+    name: str = Field(max_length=400, description="1 to 80 characters after trimming, no control characters; empty or blank goes back to the default name")
+
+
+def _checked_name(value: str) -> str:
+    name = value.strip()
+    if len(name) > 80 or any(ord(c) < 32 or ord(c) == 127 or 0x80 <= ord(c) < 0xA0 for c in value):
+        raise HTTPException(status_code=422, detail="name must be 1 to 80 characters with no control characters.")
+    return name
+
+
+@router.patch("/api/v1/models/{run_id}", response_model=Model, dependencies=[Depends(require_run_access)],
+              operation_id="models_rename", summary="Rename a model (empty goes back to the default name)",
+              responses={404: {"description": "Not a model of yours."}, 422: {"description": "The name is longer than 80 characters or has control characters."}})
+async def rename_model(run_id: str, body: RenameModel, request: Request, user: User = Depends(get_current_user)):
+    """Sets the model's own name; two models may share one. An empty or blank name goes back to ``<base model>-<number>``."""
+    name = _checked_name(body.name)
+    await _model_view(run_id, request, user)  # found exactly as GET does: 404 when missing, unpublished or somebody else's
+    try:
+        await get_training_service(request).rename_run(run_id, name)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Training run not found.") from exc
+    return await _model_view(run_id, request, user)
 
 
 router.include_router(one)

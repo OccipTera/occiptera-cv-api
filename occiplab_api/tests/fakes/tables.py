@@ -90,7 +90,9 @@ class FakeTrainingRepository:
         return [copy.deepcopy(row) for row in self._runs.values()]
 
     def upsert_run(self, entity: dict[str, Any]) -> None:
-        self._runs[str(entity["RowKey"])] = copy.deepcopy(entity)
+        # Like the real table's MERGE: the columns sent replace the stored ones, the others stay.
+        row = self._runs.setdefault(str(entity["RowKey"]), {})
+        row.update({k: copy.deepcopy(v) for k, v in entity.items() if v is not None})
 
     def delete_run(self, run_id: str) -> None:
         self._runs.pop(str(run_id), None)

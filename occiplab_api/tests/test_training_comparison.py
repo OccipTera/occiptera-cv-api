@@ -104,7 +104,7 @@ def test_the_comparison_answers_the_shape_oldest_first_and_drops_unknown_point_k
     assert body["datasetId"] == ds and body["versionId"] == vid and body["task"] == "detect"
     assert [r["runId"] for r in body["runs"]] == ["train-a", "train-b"]
     for run in body["runs"]:
-        assert set(run) == {"runId", "modelId", "family", "settings", "startedAt", "finishedAt", "bestEpoch", "epochs"}
+        assert set(run) == {"runId", "name", "runNumber", "modelId", "family", "settings", "startedAt", "finishedAt", "bestEpoch", "epochs"}
         assert run["modelId"] == "yolov8n" and run["family"] == "ultralytics.detect"
         assert run["settings"] == {"family": "ultralytics.detect", "task": "detect"}
         for point in run["epochs"]:

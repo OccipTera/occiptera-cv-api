@@ -24,6 +24,7 @@ from cvf_core.settings.tunables import get_tunables
 from occiplab_api import exports
 from occiplab_api.api.schemas import CamelModel, StrictRequest
 from occiplab_api.auth.access import require_job_access
+from occiplab_api.auth.ownership import ensure_run_numbers
 from occiplab_api.dependencies import (
     get_current_user,
     get_job_service,
@@ -74,6 +75,8 @@ class OutputList(CamelModel):
 
 class LibraryModel(CamelModel):
     run_id: str
+    name: str = Field(default="", description="What the model is called: its owner's own name, else the base model and the number (yolo26n-28)")
+    run_number: int | None = Field(default=None, description="The owner's number of the training run; it never changes")
     job_id: str
     dataset_id: str
     dataset_name: str
@@ -280,6 +283,7 @@ async def version_index(request: Request, user: User) -> dict[str, dict[str, Any
             summary="Every trained model of your datasets")
 async def library_models(request: Request, user: User = Depends(get_current_user)):
     """The Models library: finished training runs on your datasets' versions, newest first."""
+    await ensure_run_numbers(user, request)
     index = await version_index(request, user)
     qualifying: list[tuple[dict[str, Any], dict[str, Any], Any]] = []
     for run in await get_training_service(request).list_runs():
@@ -340,7 +344,8 @@ def _model_row(
 ) -> dict[str, Any]:
     dataset, version = found["dataset"], found["version"]
     return {
-        "runId": run["runId"], "jobId": str(run["jobId"]), "datasetId": dataset["datasetId"], "datasetName": dataset["name"],
+        "runId": run["runId"], "name": run.get("name"), "runNumber": run.get("runNumber"),
+        "jobId": str(run["jobId"]), "datasetId": dataset["datasetId"], "datasetName": dataset["name"],
         "versionId": version["versionId"], "versionName": version["name"], "versionNumber": version["number"],
         "modelId": run.get("modelId"), "startedAt": run.get("startedAt"), "finishedAt": run.get("finishedAt"),
         "finalMetrics": final_metrics, "sizeBytes": size_bytes, "family": _family_of(run), "tools": tools or [],

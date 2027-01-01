@@ -29,7 +29,7 @@ from cvf_core.domain.models import User
 from occiplab_api.audit import audit
 from occiplab_api.auth.ownership import ensure_run_owner
 from occiplab_api.services.entitlements import allows
-from occiplab_api.services.training_service import TRAINING_CONTRACT, _epoch_view, run_family
+from occiplab_api.services.training_service import TRAINING_CONTRACT, _epoch_view, effective_name, run_family, run_number
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +58,8 @@ class ComparisonRun(_View):
     """One compared run; the epochs and the best epoch have the shapes of ``GET /training-runs/{id}?include=metrics``."""
 
     run_id: str
+    name: str = Field(default="", description="The run's name (its owner's own, else the base model and the number)")
+    run_number: int | None = Field(default=None, description="The owner's number of the run")
     model_id: str | None = None
     family: str
     settings: dict[str, Any] = Field(default_factory=dict)
@@ -212,6 +214,8 @@ class TrainingComparisonService:
             epochs, best_epoch = self._epochs(row, document)
             views.append({
                 "runId": run_id,
+                "name": effective_name(row),
+                "runNumber": run_number(row),
                 "modelId": row.get("modelId"),
                 "family": run_family(row),
                 "settings": row.get("settings") or {},
