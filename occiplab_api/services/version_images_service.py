@@ -24,6 +24,7 @@ import json
 import logging
 import math
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Final
@@ -47,6 +48,10 @@ MAX_FINDING_TEXT: Final = 300
 MAX_CONCURRENT_BUILDS: Final = 2  # index builds running at once in this process, across versions
 BUILD_WAIT_SECONDS: Final = 10.0  # how long a request waits for a build slot before it is told to retry
 BUILD_RETRY_AFTER_SECONDS: Final = 5
+HEAD_ROWS: Final = 4  # rows kept in the small head document that a listing reads instead of the whole index
+MAX_HEAD_BYTES: Final = 256 * 1024
+MAX_PENDING_BACKGROUND: Final = 8  # background builds started by listings at once, across versions
+BACKGROUND_COOLDOWN_SECONDS: Final = 300.0  # a version whose background build failed or was busy is left alone this long
 _READ_THREADS = 16
 _LABEL = re.compile(r"^labels/(\d{6})\.txt$")
 _MASK = re.compile(r"^masks/\d{6}_obj\d+\.png$")
@@ -130,6 +135,7 @@ class VersionImagesService:
         self._locks: dict[str, list[Any]] = {}  # version id -> [lock, requests holding or waiting for it]
         self._slots: asyncio.Semaphore | None = None
         self._background: dict[str, asyncio.Task] = {}  # version id -> the one pending background index build
+        self._cooldown: dict[str, float] = {}  # version id -> monotonic time before which no background build is started
 
     @property
     def _blob(self):
@@ -142,6 +148,31 @@ class VersionImagesService:
     @staticmethod
     def index_key(job_id: str, version_id: str) -> str:
         return f"{keys.version_analysis_prefix(job_id, version_id)}images.json"
+
+    @staticmethod
+    def head_key(job_id: str, version_id: str) -> str:
+        return f"{keys.version_analysis_prefix(job_id, version_id)}images-head.json"
+
+    def _head_bytes(self, doc: dict[str, Any]) -> bytes:
+        head = {
+            "schema": SCHEMA, "version": DOCUMENT_VERSION, "jobId": doc.get("jobId"), "versionId": doc.get("versionId"),
+            "classes": doc.get("classes") or {}, "frames": doc["frames"][:HEAD_ROWS],
+        }
+        return json.dumps(head, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+    def _write_head_sync(self, doc: dict[str, Any]) -> None:
+        self._blob.upload_bytes(self._head_bytes(doc), self._container_name, self.head_key(doc["jobId"], doc["versionId"]), "application/json")
+
+    def _load_head_sync(self, job_id: str, version_id: str) -> dict[str, Any] | None:
+        """The small head document (the first rows and the class names) that a listing reads; never the whole index."""
+        key = self.head_key(job_id, version_id)
+        try:
+            data = self._blob.download_range(self._container_name, key, 0, MAX_HEAD_BYTES + 1)
+        except FileNotFoundError:
+            return None
+        if len(data) > MAX_HEAD_BYTES:
+            return None
+        return self._parse_index(data, job_id, version_id)
 
     # -- the index -------------------------------------------------------------
 
@@ -301,6 +332,10 @@ class VersionImagesService:
             data = built.pop("_bytes")
             key = self.index_key(job_id, version_id)
             await asyncio.to_thread(self._blob.upload_bytes, data, self._container_name, key, "application/json")
+            try:
+                await asyncio.to_thread(self._write_head_sync, built)
+            except Exception:  # noqa: BLE001 - the head is a convenience; the listing makes it later
+                logger.warning("Could not write the image head of version %s", version_id, exc_info=True)
             if await self._c.services["versions"].get(job_id, version_id) is None:
                 await asyncio.to_thread(self._blob.delete_prefix, self._container_name, keys.version_analysis_prefix(job_id, version_id))
                 raise VersionGone()
@@ -346,10 +381,17 @@ class VersionImagesService:
     # -- the samples of a listing ---------------------------------------------------
 
     def _build_background(self, job_id: str, version_id: str) -> None:
-        """Start one background index build for a version, at most one pending per version. Never raises: the listing
-        has already answered; the build goes through the same lock, semaphore and limits as a request's build."""
-        if version_id in self._background:
+        """Start one background index build for a version, at most one pending per version, at most
+        ``MAX_PENDING_BACKGROUND`` across versions, and none for a version whose last try failed or found the slots busy
+        less than ``BACKGROUND_COOLDOWN_SECONDS`` ago. Never raises: the listing has already answered; the build goes
+        through the same lock, semaphore and limits as a request's build."""
+        if version_id in self._background or len(self._background) >= MAX_PENDING_BACKGROUND:
             return
+        now = time.monotonic()
+        if self._cooldown.get(version_id, 0.0) > now:
+            return
+        if len(self._cooldown) > 1024:  # forget the expired ones
+            self._cooldown = {v: t for v, t in self._cooldown.items() if t > now}
         task = asyncio.create_task(self._background_build(job_id, version_id))
         self._background[version_id] = task
         task.add_done_callback(lambda t: self._background_done(t, version_id))
@@ -359,14 +401,18 @@ class VersionImagesService:
             del self._background[version_id]
 
     async def _background_build(self, job_id: str, version_id: str) -> None:
-        """The fire-and-forget build: every failure is swallowed (the listing answered null already), and the log says why."""
+        """The fire-and-forget build: every failure is swallowed (the listing answered null already) and puts the version
+        on cooldown, and the log says why. It also makes the head document for an index that was built without one."""
         try:
-            await self.index(job_id, version_id)
+            doc = await self.index(job_id, version_id)
+            if await asyncio.to_thread(self._load_head_sync, job_id, version_id) is None:
+                await asyncio.to_thread(self._write_head_sync, doc)
         except Exception as exc:
+            self._cooldown[version_id] = time.monotonic() + BACKGROUND_COOLDOWN_SECONDS
             logger.debug("The background index build of version %s did not finish: %s", version_id, exc)
 
     async def samples(self, user: User, version: dict[str, Any], limit: int = 4) -> list[dict[str, Any]] | None:
-        """Up to ``limit`` images of a version for a listing: the first rows of the saved index, in the images route's
+        """Up to ``limit`` images of a version for a listing: the first rows of the saved head of the index, in the images route's
         shape and without findings. None when there is no saved index yet — which starts one background build — or when
         the index cannot be read. Never builds in the request itself."""
         job_id, version_id = version["jobId"], version["versionId"]
@@ -377,14 +423,16 @@ class VersionImagesService:
         except ValueError:
             return None
         try:
-            doc = await asyncio.to_thread(self._load_sync, job_id, version_id)
-        except Exception:
-            logger.warning("Could not read the image index of version %s", version_id, exc_info=True)
+            doc = await asyncio.to_thread(self._load_head_sync, job_id, version_id)
+        except Exception as exc:
+            if self._cooldown.get(version_id, 0.0) <= time.monotonic():  # once per cooldown, and without the trace
+                self._cooldown[version_id] = time.monotonic() + BACKGROUND_COOLDOWN_SECONDS
+                logger.warning("Could not read the image head of version %s: %s", version_id, exc)
             return None
         if doc is None:
             self._build_background(job_id, version_id)
             return None
-        rows = doc["frames"][:limit]
+        rows = doc["frames"][: min(limit, HEAD_ROWS)]
         links, _reason = await self.picture_links(user, version, [row[0] for row in rows])
         names: dict[str, Any] = doc.get("classes") or {}
         return [

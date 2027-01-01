@@ -99,10 +99,11 @@ def test_the_listing_shows_the_saved_health_of_the_newest_ready_version(env, tmp
         "headline": {"title": "Looks good", "text": "No leakage found.", "nextStep": "Publish it."},
         "warnings": 3,
     }
-    # The same view is what the single-dataset routes answer.
-    assert client.get(f"/api/v1/datasets/{version['datasetId']}").json()["health"] == item["health"]
+    # The single-dataset routes carry no extras: they are for the listing only.
+    one = client.get(f"/api/v1/datasets/{version['datasetId']}").json()
+    assert one["health"] is None and one["samples"] is None
     renamed = client.patch(f"/api/v1/datasets/{version['datasetId']}", json={"name": "renamed"})
-    assert renamed.status_code == 200 and renamed.json()["health"] == item["health"]
+    assert renamed.status_code == 200 and renamed.json()["health"] is None and renamed.json()["samples"] is None
 
 
 def test_health_is_absent_when_never_checked_and_the_listing_starts_nothing(env, tunable):
@@ -199,7 +200,7 @@ def test_the_listing_reads_at_most_one_health_document_one_index_and_one_picture
     counts = {"health": 0, "index": 0, "pictures": 0}
     health_service, images_service = container.services["health"], container.services["version_images"]
     real_load_report, real_load_sync, real_picture_links = (
-        health_service._load_report, images_service._load_sync, images_service.picture_links,
+        health_service._load_report, images_service._load_head_sync, images_service.picture_links,
     )
 
     async def load_report(job_id, version_id):
@@ -215,7 +216,7 @@ def test_the_listing_reads_at_most_one_health_document_one_index_and_one_picture
         return await real_picture_links(user, version, frames)
 
     monkeypatch.setattr(health_service, "_load_report", load_report)
-    monkeypatch.setattr(images_service, "_load_sync", load_sync)
+    monkeypatch.setattr(images_service, "_load_head_sync", load_sync)
     monkeypatch.setattr(images_service, "picture_links", picture_links)
 
     res = client.get("/api/v1/datasets")
@@ -235,13 +236,13 @@ def test_the_listing_builds_at_most_eight_views_at_a_time_and_keeps_the_order(en
     state = {"running": 0, "peak": 0, "order": []}
     real = published._dataset_view
 
-    async def slow(request, dataset, user):
+    async def slow(request, dataset, user, **kw):
         state["order"].append(dataset["datasetId"])
         state["running"] += 1
         state["peak"] = max(state["peak"], state["running"])
         try:
             await asyncio.sleep(0.05)
-            return await real(request, dataset, user)
+            return await real(request, dataset, user, **kw)
         finally:
             state["running"] -= 1
 
@@ -257,3 +258,73 @@ def test_another_users_dataset_is_not_listed(env):
     stolen = asyncio.run(container.services["datasets"].create(USER_ID_BASE + 7, "theirs", []))
     items = client.get("/api/v1/datasets").json()["items"]
     assert all(d["datasetId"] != stolen["datasetId"] for d in items)
+
+# -- the cost of the background builds (#831) -----------------------------------------------------------
+
+
+def test_a_failed_background_build_is_not_started_again_until_its_cooldown_ends(env, monkeypatch):
+    client, container = env
+    _ready(client, container)
+    images = container.services["version_images"]
+    starts = []
+
+    async def failing(job_id, version_id):
+        starts.append(version_id)
+        from occiplab_api.services.version_images_service import ImagesUnavailable
+
+        raise ImagesUnavailable("no")
+
+    monkeypatch.setattr(images, "index", failing)
+    for _ in range(3):
+        assert client.get("/api/v1/datasets").json()["items"][0]["samples"] is None
+        time.sleep(0.2)
+    assert len(starts) == 1  # the later listings left the version alone
+
+    for version_id in list(images._cooldown):
+        images._cooldown[version_id] = 0.0  # the cooldown has ended
+    client.get("/api/v1/datasets")
+    for _ in range(100):
+        if len(starts) == 2:
+            break
+        time.sleep(0.05)
+    assert len(starts) == 2
+
+
+def test_background_builds_are_capped_across_versions(env, monkeypatch):
+    client, container = env
+    images = container.services["version_images"]
+    from occiplab_api.services import version_images_service as module
+
+    started: list[str] = []
+
+    async def never(job_id, version_id):
+        started.append(version_id)
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(images, "_background_build", never)
+
+    async def run():
+        for n in range(module.MAX_PENDING_BACKGROUND + 5):
+            images._build_background(JOB, f"v{n}")
+        count = len(started)
+        await asyncio.sleep(0)
+        for task in list(images._background.values()):
+            task.cancel()
+        return count, len(images._background)
+
+    _count, pending = asyncio.run(run())
+    assert pending == module.MAX_PENDING_BACKGROUND
+
+
+def test_the_listing_reads_only_the_small_head_never_the_whole_index(env, monkeypatch):
+    client, container = env
+    version = _ready(client, container)
+    _build_index(client, version)
+    images = container.services["version_images"]
+
+    def no_whole_index(*_a, **_k):
+        raise AssertionError("the listing read the whole index")
+
+    monkeypatch.setattr(images, "_load_sync", no_whole_index)
+    samples = client.get("/api/v1/datasets").json()["items"][0]["samples"]
+    assert samples is not None and len(samples) <= 4

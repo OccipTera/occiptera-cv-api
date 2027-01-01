@@ -216,7 +216,8 @@ def _version_view(version: dict[str, Any]) -> dict[str, Any]:
     return {**version, "error": version.get("error") or None}
 
 
-async def _dataset_view(request: Request, dataset: dict[str, Any], user: User) -> dict[str, Any]:
+async def _dataset_view(request: Request, dataset: dict[str, Any], user: User, *, extras: bool = False) -> dict[str, Any]:
+    """``extras`` adds the health summary and the sample pictures; only the listing asks for them."""
     versions = await get_version_service(request).list_for_dataset(dataset)
     ready = [v for v in versions if v["state"] == "ready"]
     newest = (ready or versions or [None])[0]
@@ -229,7 +230,7 @@ async def _dataset_view(request: Request, dataset: dict[str, Any], user: User) -
         for output in await outputs_api._outputs(request, job_id, None):
             if output["versionId"] in {v["versionId"] for v in versions}:
                 outputs += 1
-    health, samples = await _list_extras(request, user, ready[0] if ready else None)
+    health, samples = await _list_extras(request, user, ready[0] if ready else None) if extras else (None, None)
     return {
         **dataset, "sourceVideo": first_job.video_file if first_job else None,
         "jobName": job_service.display_name(first_job) if first_job else None, "jobDeleted": first_job is None,
@@ -283,7 +284,7 @@ async def list_datasets(request: Request, user: User = Depends(get_current_user)
 
     async def bounded(dataset: dict[str, Any]) -> dict[str, Any]:
         async with semaphore:
-            return await _dataset_view(request, dataset, user)
+            return await _dataset_view(request, dataset, user, extras=True)
 
     views = list(await asyncio.gather(*(bounded(d) for d in rows)))  # gather keeps the order of the datasets
     for view in views:
