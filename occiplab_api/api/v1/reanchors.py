@@ -16,8 +16,8 @@ from pydantic import Field
 from cvf_core.domain.models import User
 from cvf_core.queue.messages import JobKind
 from occiplab_api.api.schemas import CamelModel, Placement, StrictRequest
-from occiplab_api.api.v1.me import saved_preferences
 from occiplab_api.api.v1.jobs import BoxIn
+from occiplab_api.api.v1.me import saved_preferences
 from occiplab_api.auth.access import require_job_access
 from occiplab_api.compute.targets import (
     ComputeTarget,

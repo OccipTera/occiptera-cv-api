@@ -9,7 +9,6 @@ from fastapi.testclient import TestClient
 from cvf_core.blob import keys
 from cvf_core.domain.corrections import OVERRIDES_KEY
 from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
-from cvf_core.queue.messages import JobKind
 from occiplab_api.auth.service import USER_ID_BASE
 from occiplab_api.compute.placement import MACHINE, Placement
 from occiplab_api.draft_state import TrackState, parse_state
