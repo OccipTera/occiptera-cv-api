@@ -6,7 +6,11 @@ in source-video pixels. It is built from the version's own files, so it equals t
 
 The label files are written by machines (and a user's connector), so they are untrusted input: the number of frames, the bytes of a
 file, the boxes of a frame and the size of the index are capped; a line that cannot be read is skipped and counted. Only one build
-runs per version in this process, and a build that ends after the version was deleted drops its blob.
+runs per version in this process (the others wait for it and read its result), at most ``MAX_CONCURRENT_BUILDS`` builds run at once
+across versions, and a request that cannot get a slot within ``BUILD_WAIT_SECONDS`` is answered 503 with ``Retry-After``. Each build
+holds at most ``MAX_FRAMES`` rows and one ``MAX_INDEX_BYTES`` document in memory plus ``_READ_THREADS`` label files of
+``MAX_LABEL_BYTES``, so the process pays for a few builds, not for one per request. A build that ends after the version was deleted
+drops its blob.
 
 A picture is only ever a link to the signed-in content route of the source job, never a storage address, and only while that job
 exists, belongs to the caller and its video is the one the version was made from. Otherwise the labels come without a picture and
@@ -40,6 +44,9 @@ MAX_CLASS_ID: Final = 100_000
 MAX_INDEX_BYTES: Final = 16 * 1024 * 1024
 MAX_SMALL_FILE_BYTES: Final = 2 * 1024 * 1024  # split.json and manifest.json
 MAX_FINDING_TEXT: Final = 300
+MAX_CONCURRENT_BUILDS: Final = 2  # index builds running at once in this process, across versions
+BUILD_WAIT_SECONDS: Final = 10.0  # how long a request waits for a build slot before it is told to retry
+BUILD_RETRY_AFTER_SECONDS: Final = 5
 _READ_THREADS = 16
 _LABEL = re.compile(r"^labels/(\d{6})\.txt$")
 _MASK = re.compile(r"^masks/\d{6}_obj\d+\.png$")
@@ -58,6 +65,13 @@ class ImagesUnavailable(Exception):
     def __init__(self, detail: str) -> None:
         super().__init__(detail)
         self.detail = detail
+
+
+class BuildBusy(ImagesUnavailable):
+    """Too many indexes are being built right now: the request may be repeated after a few seconds (503)."""
+
+    def __init__(self) -> None:
+        super().__init__("The images of this version are being prepared. Try again in a few seconds.")
 
 
 class VersionGone(Exception):
@@ -113,7 +127,8 @@ def _png_size(head: bytes) -> tuple[int, int] | None:
 class VersionImagesService:
     def __init__(self, container: Any) -> None:
         self._c = container
-        self._locks: dict[str, asyncio.Lock] = {}
+        self._locks: dict[str, list[Any]] = {}  # version id -> [lock, requests holding or waiting for it]
+        self._slots: asyncio.Semaphore | None = None
 
     @property
     def _blob(self):
@@ -254,29 +269,43 @@ class VersionImagesService:
             raise ImagesUnavailable("The images of this version could not be read just now. Try again shortly.") from None
         if doc is not None:
             return doc
-        lock = self._locks.setdefault(version_id, asyncio.Lock())
+        entry = self._locks.setdefault(version_id, [asyncio.Lock(), 0])
+        entry[1] += 1  # counted before the first await, so the entry outlives every request that is waiting on it
         try:
-            async with lock:
+            async with entry[0]:
                 doc = await asyncio.to_thread(self._load_sync, job_id, version_id)  # another request may have built it
                 if doc is not None:
                     return doc
-                try:
-                    built = await asyncio.to_thread(self._build_sync, job_id, version_id)
-                except ImagesUnavailable:
-                    raise
-                except Exception:  # noqa: BLE001
-                    logger.warning("Could not build the image index of version %s", version_id, exc_info=True)
-                    raise ImagesUnavailable("The images of this version could not be read just now. Try again shortly.") from None
-                data = built.pop("_bytes")
-                key = self.index_key(job_id, version_id)
-                await asyncio.to_thread(self._blob.upload_bytes, data, self._container_name, key, "application/json")
-                if await self._c.services["versions"].get(job_id, version_id) is None:
-                    await asyncio.to_thread(self._blob.delete_prefix, self._container_name, keys.version_analysis_prefix(job_id, version_id))
-                    raise VersionGone()
-                return built
+                return await self._build_and_store(job_id, version_id)
         finally:
-            if not lock.locked():
-                self._locks.pop(version_id, None)
+            entry[1] -= 1
+            if entry[1] == 0 and self._locks.get(version_id) is entry:
+                del self._locks[version_id]
+
+    async def _build_and_store(self, job_id: str, version_id: str) -> dict[str, Any]:
+        if self._slots is None:
+            self._slots = asyncio.Semaphore(MAX_CONCURRENT_BUILDS)
+        try:
+            await asyncio.wait_for(self._slots.acquire(), BUILD_WAIT_SECONDS)
+        except asyncio.TimeoutError:
+            raise BuildBusy() from None
+        try:
+            try:
+                built = await asyncio.to_thread(self._build_sync, job_id, version_id)
+            except ImagesUnavailable:
+                raise
+            except Exception:  # noqa: BLE001
+                logger.warning("Could not build the image index of version %s", version_id, exc_info=True)
+                raise ImagesUnavailable("The images of this version could not be read just now. Try again shortly.") from None
+            data = built.pop("_bytes")
+            key = self.index_key(job_id, version_id)
+            await asyncio.to_thread(self._blob.upload_bytes, data, self._container_name, key, "application/json")
+            if await self._c.services["versions"].get(job_id, version_id) is None:
+                await asyncio.to_thread(self._blob.delete_prefix, self._container_name, keys.version_analysis_prefix(job_id, version_id))
+                raise VersionGone()
+            return built
+        finally:
+            self._slots.release()
 
     # -- pictures --------------------------------------------------------------
 

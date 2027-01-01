@@ -36,7 +36,7 @@ from occiplab_api.services.evaluation_service import EvaluationNotFound
 from occiplab_api.services.health_service import HealthRefused
 from occiplab_api.services.model_package import PackageStorageError
 from occiplab_api.services.training_comparison import TrainingComparison, TrainingComparisonService
-from occiplab_api.services.version_images_service import ImagesUnavailable, VersionGone
+from occiplab_api.services.version_images_service import BUILD_RETRY_AFTER_SECONDS, BuildBusy, ImagesUnavailable, VersionGone
 from occiplab_api.services.version_service import VersionInUse
 
 router = APIRouter(tags=["Datasets"])
@@ -359,6 +359,8 @@ async def list_version_images(
             user, version, split=split, class_id=class_id, finding=finding, every=every, limit=limit,
             offset=int(cursor) if cursor else 0,
         )
+    except BuildBusy as exc:
+        raise HTTPException(status_code=503, detail=exc.detail, headers={"Retry-After": str(BUILD_RETRY_AFTER_SECONDS)}) from exc
     except ImagesUnavailable as exc:
         raise HTTPException(status_code=409, detail=exc.detail) from exc
     except VersionGone:
