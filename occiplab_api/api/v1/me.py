@@ -11,7 +11,7 @@ import asyncio
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
-from pydantic import Field, field_validator
+from pydantic import Field, StrictBool, ValidationError, field_validator
 
 from cvf_core.domain.models import User
 from occiplab_api.activity import run_view
@@ -58,6 +58,19 @@ class TrainingDefaults(StrictRequest):
     preset: Literal["fast", "balanced", "best"] | None = None
 
 
+# The notification kinds a person can choose to be told about, in the panel.
+NotificationKind = Literal[
+    "tracking", "quality", "publish", "training", "evaluation", "export", "prediction", "upload"
+]
+
+
+class NotificationChoice(StrictRequest):
+    """One notification kind's delivery: the in-app bell and the browser."""
+
+    bell: StrictBool
+    browser: StrictBool
+
+
 def _is_compute_choice(choice: str) -> bool:
     """``cloud``, ``machine``, ``machine:<id>`` or ``machine:<id>:<deviceId>``: the device id is the GPU's uuid."""
     import re
@@ -86,6 +99,24 @@ class Preferences(StrictRequest):
     # the user's machines). Keys are offloadable kinds, values "cloud", "machine" (any of
     # them), "machine:<id>" (one machine) or "machine:<id>:<deviceId>" (one GPU of it).
     compute_targets: dict[str, str] | None = None
+    side_panel: Literal["open", "collapsed"] | None = None
+    # The tools pinned to the side panel: 0 to 3 different ids. An empty list is a
+    # real value: it clears the pins (the list sent replaces the saved one).
+    pinned_tools: list[Literal["train", "evaluate", "export", "try", "compare"]] | None = None
+    run_first: Literal["last", "cloud", "machine"] | None = None
+    # Per notification kind, whether the bell and the browser are wanted.
+    notifications: dict[NotificationKind, NotificationChoice] | None = None
+
+    @field_validator("pinned_tools")
+    @classmethod
+    def _pinned_tools(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return value
+        if len(value) > 3:
+            raise ValueError("pinnedTools holds at most 3 ids")
+        if len(set(value)) != len(value):
+            raise ValueError("pinnedTools ids must be different")
+        return value
 
     @field_validator("class_palette")
     @classmethod
@@ -135,16 +166,57 @@ async def update_me(body: UpdateMe, request: Request, user: User = Depends(get_c
     return _me(updated)
 
 
-def _without_legacy(saved: dict[str, Any]) -> dict[str, Any]:
-    """Preferences saved before notifications kept ``activitySeenAt``; it means nothing now."""
-    return {k: v for k, v in saved.items() if k != "activitySeenAt"}
+def clean_preferences(saved: dict[str, Any]) -> dict[str, Any]:
+    """Drop the saved values this API version cannot use, so a reader never sees one.
+
+    A rolled-back API reads a newer API's saved fields without failing: unknown
+    top-level keys (``activitySeenAt`` among them) go, a broken value goes, and a
+    broken entry of ``computeTargets``, ``trainingDefaults`` or ``notifications``
+    goes while the good ones stay. Never raises.
+    """
+    known = {info.alias for info in Preferences.model_fields.values()}
+    cleaned: dict[str, Any] = {}
+    for key, value in saved.items():
+        if key not in known or value is None:
+            continue
+        if key in ("computeTargets", "trainingDefaults", "notifications"):
+            if not isinstance(value, dict):
+                continue
+            entries: dict[str, Any] = {}
+            for entry_key, entry_value in value.items():
+                if key == "notifications" and isinstance(entry_value, dict):
+                    # Keys other than bell and browser are dropped, not refused.
+                    entry_value = {k: v for k, v in entry_value.items() if k in ("bell", "browser")}
+                try:
+                    Preferences.model_validate({key: {entry_key: entry_value}})
+                except ValidationError:
+                    continue
+                entries[entry_key] = entry_value
+            if entries:
+                cleaned[key] = entries
+            continue
+        try:
+            Preferences.model_validate({key: value})
+        except ValidationError:
+            continue
+        cleaned[key] = value
+    return cleaned
+
+
+async def saved_preferences(request: Request, user_id: int) -> dict[str, Any]:
+    """The caller's saved preferences, cleaned (see :func:`clean_preferences`).
+
+    The one way readers get saved preferences: ``GET``/``PATCH /me/preferences``
+    and the routes that read the remembered "where to run" choice.
+    """
+    saved = await request.app.state.container.services["user"].get_preferences(user_id)
+    return clean_preferences(saved)
 
 
 @router.get("/me/preferences", response_model=Preferences, response_model_exclude_none=True,
             operation_id="me_preferencesGet", summary="Your saved interface preferences")
 async def get_preferences(request: Request, user: User = Depends(get_current_user)) -> Preferences:
-    saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
-    return Preferences.model_validate(_without_legacy(saved))
+    return Preferences.model_validate(await saved_preferences(request, user.user_id))
 
 
 @router.patch("/me/preferences", response_model=Preferences, response_model_exclude_none=True,
@@ -152,11 +224,13 @@ async def get_preferences(request: Request, user: User = Depends(get_current_use
 async def update_preferences(body: Preferences, request: Request,
                              user: User = Depends(get_current_user)) -> Preferences:
     service = request.app.state.container.services["user"]
-    saved = _without_legacy(await service.get_preferences(user.user_id))
+    saved = await saved_preferences(request, user.user_id)
     patch = body.model_dump(exclude_none=True, by_alias=True)
     merged = {**saved, **patch}
     if "computeTargets" in patch:
         merged["computeTargets"] = {**(saved.get("computeTargets") or {}), **patch["computeTargets"]}
+    if "notifications" in patch:
+        merged["notifications"] = {**(saved.get("notifications") or {}), **patch["notifications"]}
     return Preferences.model_validate(await service.set_preferences(user.user_id, merged))
 
 

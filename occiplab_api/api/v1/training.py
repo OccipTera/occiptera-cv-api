@@ -34,6 +34,7 @@ from occiplab_api.api.schemas import (
     placement_view,
     waiting_view,
 )
+from occiplab_api.api.v1.me import saved_preferences
 from occiplab_api.audit import audit
 from occiplab_api.auth.access import require_job_access, require_run_access
 from occiplab_api.auth.ownership import (
@@ -265,7 +266,7 @@ async def dispatch_training(job_id: str, body: StartTrainingRun, request: Reques
 
     family, parameters, preset_changed = _contract_values(body, user)
     # Where the run goes: the request's target, else the saved choice, else the cloud.
-    saved = await request.app.state.container.services["user"].get_preferences(user.user_id)
+    saved = await saved_preferences(request, user.user_id)
     saved_choice = (saved.get("computeTargets") or {}).get(JobKind.TRAINING_RUN.value)
     try:
         placement = await resolve_placement(
