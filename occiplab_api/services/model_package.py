@@ -285,12 +285,16 @@ def _iso(value: Any) -> str | None:
     return None
 
 
-def _image_size(settings: dict[str, Any]) -> int:
+def _image_size(settings: dict[str, Any], model: Any = None) -> int:
+    """The size the model trained at: the run's own ``imageSize``, else the catalogue model's ``input_size``, else 640."""
     parameters = settings.get("parameters")
     candidates = [parameters.get("imageSize") if isinstance(parameters, dict) else None, settings.get("imageSize")]
     for value in candidates:
         if isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= _MAX_IMAGE_SIZE:
             return value
+    fixed = getattr(model, "input_size", None)
+    if isinstance(fixed, int) and not isinstance(fixed, bool) and 1 <= fixed <= _MAX_IMAGE_SIZE:
+        return fixed
     return _DEFAULT_IMAGE_SIZE
 
 
@@ -360,6 +364,32 @@ class PackageService:
             return None
         built = await self._build(run, run_id, user_id)
         return None if built is None else built[0]
+
+    async def facts(self, run_id: str) -> dict[str, Any] | None:
+        """What the package says about the model's shape, without reading or hashing any weights.
+
+        ``{baseModel, family, task, inputSize, classNames}``, or None when the run has no trained model. These are the same
+        values the (synthesised) manifest carries for old runs: the family from the run's settings or its catalog model, the
+        input size from its parameters, the class names from the frozen version. A listing of candidates uses this and never
+        :meth:`describe`, which hashes.
+        """
+        run = await self._run(run_id)
+        if run is None:
+            return None
+        contract = load_training_contract()
+        raw_settings = run.get("settings")
+        settings: dict[str, Any] = raw_settings if isinstance(raw_settings, dict) else {}
+        family_id = _text(settings.get("family"))
+        if not family_id:
+            model = load_catalog().training_model(run.get("modelId"))
+            family_id = model.family if model else contract.families[0].id
+        family = contract.family(family_id)
+        return {
+            "baseModel": _text(run.get("modelId")), "family": family_id,
+            "task": _text(settings.get("task")) or (family.task if family else "detect"),
+            "inputSize": _image_size(settings, load_catalog().training_model(run.get("modelId"))),
+            "classNames": await self._class_names(run),
+        }
 
     async def weights_state(self, run_id: str, user_id: str) -> tuple[int, str | None, str] | None:
         """``(size, sha256, checksum)`` of the run's weights now in storage, or None when the blob is gone.
@@ -524,7 +554,7 @@ class PackageService:
         common = dict(
             run_id=run_id, base_model=_text(run.get("modelId")), family=family_id, task=task,
             weights_file=artifact.weights_file, weights_format=artifact.format,
-            input_size=_image_size(settings), job_id=_text(run.get("annotationJobId")),
+            input_size=_image_size(settings, load_catalog().training_model(run.get("modelId"))), job_id=_text(run.get("annotationJobId")),
             version_id=_text(run.get("versionId")), files=entries, created_at=created,
             exports=exports or [],
         )

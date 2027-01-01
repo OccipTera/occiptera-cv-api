@@ -341,6 +341,25 @@ def test_stopped_crashed_fails_retryable_with_a_safe_message_and_never_the_log_t
     assert fresh.error
 
 
+def test_stopped_disk_limit_fails_with_its_own_message_and_is_not_retried(env):
+    client, container, _ = env
+    body = pair_machine(client)
+    pool = body["poolId"]
+    run = start_machine_run(container, JobKind.TRACKING_RUN, pool, job="1001")
+    headers = _auth(body["credential"])
+    res = client.post("/connector/v1/assignments:next", json=offer(), headers=headers)
+    assert res.status_code == 200
+    stopped = client.post(
+        f"/connector/v1/assignments/{run.attempt_id}/stopped",
+        json={"exitCode": 1, "reason": "disk_limit", "logTail": "top-secret-log-line"},
+        headers=headers,
+    )
+    assert stopped.status_code == 204
+    fresh = asyncio.run(container.services["runs"].get("1001", run.attempt_id))
+    assert fresh.state is RunState.FAILED
+    assert fresh.error == "The run stopped on the machine (it used more disk space than its limit)."
+
+
 def test_a_run_started_while_a_poll_is_held_is_handed_out_right_away(env):
     client, container, _ = env
     body = pair_machine(client)

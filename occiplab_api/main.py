@@ -10,6 +10,7 @@ from azure.core.exceptions import ServiceRequestError
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from cvf_core.blob import StagingLimitExceeded
 from cvf_core.settings.tunables import get_tunables
 from occiplab_api import dependencies  # noqa: F401  (re-exported for route use)
 from occiplab_api.api.hardening import (
@@ -111,6 +112,20 @@ async def table_store_unavailable_handler(request: Request, exc: ServiceRequestE
     """
     logger.error("Table storage request failed: %s", exc)
     return problem_response(503, STORAGE_UNAVAILABLE, code="storage.unavailable")
+
+
+@app.exception_handler(StagingLimitExceeded)
+async def staging_limit_exceeded_handler(request: Request, exc: StagingLimitExceeded):
+    """413 (not 500) when a dataset is larger than the API may stage onto its scratch disk."""
+    logger.warning("Dataset staging refused: %s", exc)
+    return problem_response(
+        413,
+        "This dataset is too large for the API to open: "
+        f"{exc.file_count} files, {exc.total_bytes / 1024**2:.0f} MiB "
+        f"(limits: {exc.max_files or 'none'} files, "
+        f"{'none' if not exc.max_bytes else f'{exc.max_bytes / 1024**2:.0f} MiB'}).",
+        code="dataset.too_large",
+    )
 
 
 @app.exception_handler(Exception)

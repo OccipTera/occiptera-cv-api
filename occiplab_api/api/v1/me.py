@@ -205,7 +205,7 @@ class Activity(CamelModel):
     error: str | None = None
     ended: bool = False
     cancellable: bool = False
-    # For training and export: the dataset version the run works on, so "Open" can go to its page. None for other kinds.
+    # For training, export and evaluation: the dataset version the run works on, so "Open" can go to its page. None for other kinds.
     dataset_id: str | None = None
     version_id: str | None = None
     # For a publish: the dataset it goes to and the name of the version it makes.
@@ -234,12 +234,24 @@ async def _with_job_name(request: Request, entry: dict[str, Any]) -> dict[str, A
 
 
 async def _with_version(request: Request, entry: dict[str, Any]) -> dict[str, Any]:
-    """Add the job's name, and the dataset and version a training or export run works on."""
+    """Add the job's name, and the dataset and version a training, export or evaluation run works on."""
     entry = await _with_job_name(request, entry)
-    if entry["kind"] not in ("training", "export"):
+    if entry["kind"] not in ("training", "export", "evaluation"):
         return entry
     container = request.app.state.container
     job_id, run_id = entry["jobId"], entry["run_id"]
+    if entry["kind"] == "evaluation":
+        # An evaluation's record names its dataset and version itself (the run id is the evaluation id).
+        if container.blob_client is None:
+            return entry
+        from occiplab_api import model_evaluations
+
+        record = await asyncio.to_thread(
+            model_evaluations.read_record, container.blob_client, container.settings.blob.training_container, job_id, run_id,
+        )
+        if not record or not record.get("versionId"):
+            return entry
+        return {**entry, "version_id": record["versionId"], "dataset_id": record.get("datasetId") or None}
     version_id: str | None = None
     if entry["kind"] == "training":
         for run in await container.services["training"].list_runs(job_ids={job_id}):

@@ -330,7 +330,7 @@ def test_a_training_run_links_its_dataset_version_in_the_source(client):
     asyncio.run(container.services["notifications"].on_run_ended(_run(JobKind.TRAINING_RUN, user_id=uid)))
     note = test_client.get("/api/v1/me/notifications").json()["items"][0]
     assert note["source"] == {"jobId": JOB, "runId": "01HZZZZZZZZZZZZZZZZZZZZZAA",
-                              "versionId": "dsv_t", "datasetId": "ds_t"}
+                              "versionId": "dsv_t", "datasetId": "ds_t", "evaluationId": None}
 
 
 def test_an_export_run_links_its_dataset_version_in_the_source(client):
@@ -349,7 +349,7 @@ def test_an_export_run_links_its_dataset_version_in_the_source(client):
     asyncio.run(container.services["notifications"].on_run_ended(_run(JobKind.DATASET_EXPORT, user_id=uid)))
     note = test_client.get("/api/v1/me/notifications").json()["items"][0]
     assert note["source"] == {"jobId": JOB, "runId": "01HZZZZZZZZZZZZZZZZZZZZZAA",
-                              "versionId": "dsv_e", "datasetId": "ds_e"}
+                              "versionId": "dsv_e", "datasetId": "ds_e", "evaluationId": None}
 
 
 # -- the run observer: every run that ends is told to the observers ----------

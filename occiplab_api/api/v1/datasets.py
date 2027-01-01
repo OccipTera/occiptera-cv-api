@@ -9,6 +9,7 @@ sent only if it is small enough to preview.
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import PurePosixPath
 from typing import Annotated, Any
 from urllib.parse import quote
@@ -24,6 +25,8 @@ from occiplab_api.auth.access import require_job_access
 from occiplab_api.dependencies import get_current_user, get_dataset_service, get_video_service
 from occiplab_api.errors import STORAGE_UNAVAILABLE
 from occiplab_api.services.tracking_service import ACTIVE_JOB_STATUSES
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/jobs/{job_id}", tags=["Dataset"], dependencies=[Depends(require_job_access)])
 
@@ -202,6 +205,16 @@ async def delete_video(
         raise HTTPException(status_code=404, detail="The job has no video.")
     container = request.app.state.container
     bucket = container.settings.blob.video_container
+    # Results of trying a model on this video are made from it: they are stopped and removed first, found by their markers.
+    from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+    try:
+        leftover = await prediction_service_for(container).remove_for_source(job_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("Failed to remove the predictions on the video of job %s", job_id, exc_info=True)
+        leftover = [job_id]
+    if leftover:
+        raise HTTPException(status_code=503, detail="The results of trying a model on this video could not be removed. Try again.")
     try:
         await get_video_service(request).delete_video(job.video_file)
         # The record may be gone already; remove the files by their known names too.
@@ -211,4 +224,11 @@ async def delete_video(
     except BlobStorageError as exc:
         raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE) from exc
     await request.app.state.container.services["job"].upsert_job(job_id, video_file="")
+    # A start that pinned the video just before it was cleared wrote its marker after the first sweep: look again now the job has none.
+    try:
+        again = await prediction_service_for(container).remove_for_source(job_id)
+    except Exception:  # noqa: BLE001
+        again = [job_id]
+    if again:
+        logger.warning("Predictions on the deleted video of job %s could not be removed", job_id)
     return Response(status_code=204)

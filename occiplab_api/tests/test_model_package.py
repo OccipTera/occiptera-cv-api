@@ -152,7 +152,7 @@ def test_a_hostile_model_json_counts_as_no_package(env, case):
     assert body["source"] == "synthesised" and body["weights"]["recordedSha256"] is None
     assert body["weights"]["checksum"] == "computed" and body["weights"]["sha256"] == SHA
     link = client.get(f"/api/v1/training-runs/{RUN}/artifacts/model", params={"redirect": "false"}).json()["url"]
-    assert link.endswith(f"/{RUN}/models/best.pt")
+    assert link.split("?")[0].endswith(f"/{RUN}/models/best.pt")  # the fake link may carry the header query
 
 
 def test_a_model_json_that_grows_is_never_read_past_its_limit(env, monkeypatch):
@@ -426,3 +426,18 @@ def test_a_cancelled_request_keeps_its_slot_until_the_thread_returns():
         assert h._users == {}
 
     asyncio.run(go())
+
+
+def test_a_segmentation_run_without_an_image_size_reports_the_catalogue_size(env):
+    client, c = env
+    run = c.services["training"]._runs[RUN]
+    run["modelId"] = "rfdetr-seg-large"
+    run["settings"] = {"family": "rfdetr.segment", "task": "segment", "parameters": {}}
+    body = client.get(f"/api/v1/training-runs/{RUN}/package").json()
+    assert body["manifest"]["inputSize"] == 504 and body["manifest"]["family"] == "rfdetr.segment"
+
+
+def test_a_run_with_its_own_image_size_keeps_it(env):
+    client, _c = env
+    body = client.get(f"/api/v1/training-runs/{RUN}/package").json()
+    assert body["manifest"]["inputSize"] == 640

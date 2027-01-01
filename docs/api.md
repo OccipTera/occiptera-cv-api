@@ -68,10 +68,18 @@
 | GET | `/api/v1/datasets/{dataset_id}/versions` | A dataset's versions, newest first | `datasets_versions` |
 | GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}` | Get one version of a dataset | `datasets_version` |
 | DELETE | `/api/v1/datasets/{dataset_id}/versions/{version_id}` | Delete a version | `datasets_deleteVersion` |
+| GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations` | The evaluations of a version, newest first | `datasets_evaluations` |
+| POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations` | Evaluate a model on a version | `datasets_startEvaluation` |
+| GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/candidates` | The models you can evaluate on a version, with their class overlap | `datasets_evaluationCandidates` |
+| GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/{evaluation_id}` | One evaluation and, once it is completed, its result | `datasets_evaluation` |
+| POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/{evaluation_id}/cancel` | Stop an evaluation | `datasets_cancelEvaluation` |
+| GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/{evaluation_id}/frames` | Links to the worst frames of a completed evaluation | `datasets_evaluationFrames` |
+| POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/evaluations/{evaluation_id}/review-opened` | Note that a worst frame was opened in Review | `datasets_evaluationReviewOpened` |
 | POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/exports` | Export a version as a zip | `datasets_startExport` |
 | GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/health` | The state of a version's health check and its report | `datasets_versionHealth` |
 | POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/health` | Check a version's data for leakage, duplicates and label problems | `datasets_checkHealth` |
 | GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/outputs` | Everything made from a version, newest first | `datasets_outputs` |
+| GET | `/api/v1/datasets/{dataset_id}/versions/{version_id}/training-comparison` | Compare finished training runs of a version | `datasets_compareTraining` |
 | POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/training-runs` | Train a model on a version | `datasets_startTraining` |
 | GET | `/api/v1/models/{run_id}` | One trained model: what it was trained on and how it scored | `models_get` |
 
@@ -188,6 +196,15 @@
 | GET | `/api/v1/training-runs/{run_id}/exports/{export_id}/download` | Download a completed export | `trainingRuns_exportDownload` |
 | GET | `/api/v1/training-runs/{run_id}/package` | The model package of a completed run | `trainingRuns_package` |
 | GET | `/api/v1/training-runs/{run_id}/package/files/{name}` | Download model.json or a licence file of a run's package | `trainingRuns_packageFile` |
+| GET | `/api/v1/training-runs/{run_id}/predictions` | Whether a model can be tried, and its earlier results | `trainingRuns_listPredictions` |
+| POST | `/api/v1/training-runs/{run_id}/predictions` | Run a model on the video of one of your jobs | `trainingRuns_startPrediction` |
+| POST | `/api/v1/training-runs/{run_id}/predictions/image` | Run a model on an image | `trainingRuns_startImagePrediction` |
+| GET | `/api/v1/training-runs/{run_id}/predictions/{prediction_id}` | One try-out of a model: its state (the poll) | `trainingRuns_prediction` |
+| DELETE | `/api/v1/training-runs/{run_id}/predictions/{prediction_id}` | Stop a try-out if it is running, and remove it and its result | `trainingRuns_deletePrediction` |
+| GET | `/api/v1/training-runs/{run_id}/predictions/{prediction_id}/document` | The result of a completed try-out | `trainingRuns_predictionDocument` |
+| GET | `/api/v1/training-runs/{run_id}/predictions/{prediction_id}/download` | The detections at or above a confidence, as COCO JSON or YOLO labels | `trainingRuns_predictionDownload` |
+| GET | `/api/v1/training-runs/{run_id}/predictions/{prediction_id}/picture` | A short-lived link to the picture of an image run | `trainingRuns_predictionPicture` |
+| POST | `/api/v1/training-runs/{run_id}/publish` | Publish a finished training run's model (a visibility rule only: the owner's weights and package downloads are not gated by it) | `trainingRuns_publish` |
 
 ## Video uploads
 
@@ -222,7 +239,10 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `dataset.file_not_found` | 404 | That dataset file does not exist. |
 | `dataset.folder_not_found` | 404 | That dataset folder does not exist. |
 | `dataset.not_found` | 404 | The dataset does not exist or is not yours. |
+| `dataset.too_large` | 413 | The dataset is larger than the API may open (staging byte or file cap). |
 | `dispatch.unavailable` | 503 | Work queues are not configured. |
+| `evaluation.not_found` | 404 | The evaluation does not exist for this version or is not yours. |
+| `evaluation.unsupported` | 409 | This model cannot be evaluated yet. |
 | `export.not_found` | 404 | The export does not exist for this run or is not yours. |
 | `export.unsupported` | 409 | This model family cannot be exported to that format. |
 | `file.too_large` | 413 | The file is too large to preview. |
@@ -232,6 +252,7 @@ Every error body has a `code` you can switch on. Codes not listed here are `http
 | `job.running` | 409 | The job is running; stop it first. |
 | `job.training_active` | 409 | A training run is still using the job. |
 | `limit.reached` | 429 | You are over a rate or concurrency limit. |
+| `model.not_found` | 404 | The model does not exist or is not yours. |
 | `object.not_found` | 404 | An object in the request is not part of the job. |
 | `precondition.failed` | 412 | The resource changed since you read it; reload and retry. |
 | `precondition.required` | 428 | Send If-Match with the ETag you last read. |

@@ -32,10 +32,13 @@ from cvf_core.domain.training_results import (
 )
 from cvf_core.queue.messages import JobKind
 from occiplab_api.activity import publish_run_end
+from occiplab_api.audit import audit
 from occiplab_api.compute.placement import Placement
 from occiplab_api.config.container import Container
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.errors import TRAINING_FAILED
+from occiplab_api.model_visibility import is_published
+from occiplab_api.progress import overall_percent
 from occiplab_api.storage import entities
 
 logger = logging.getLogger(__name__)
@@ -93,7 +96,7 @@ def _epoch_view(point: dict[str, Any]) -> dict[str, Any]:
             view[metric_id] = value
     return view
 
-def _run_family(run: dict[str, Any]) -> str:
+def run_family(run: dict[str, Any]) -> str:
     """The run's training family: its settings, else the base model's, else the contract's first family."""
     settings = run.get("settings")
     family = settings.get("family") if isinstance(settings, dict) else None
@@ -274,6 +277,13 @@ class TrainingService:
         name = "training.progress" if progress_only else (
             ("training.failed" if level == "error" else "training.completed") if done else "training.output"
         )
+        if progress_only:
+            # The worker's own events carry the overall percent (the internal
+            # events route converts them), and the publisher keeps one rising
+            # percent per attempt. Publishing the raw stage-local figure here
+            # would put the two on different scales and make it drop the
+            # worker's lower-looking events together with their time left.
+            percent = overall_percent(RunState.RUNNING, str((extra or {}).get("stage") or "training"), percent)
         data: dict[str, Any] = {"percent": percent, "stage": "training", "runId": run_id}
         if status:
             data["trainingStatus"] = str(status)
@@ -333,6 +343,7 @@ class TrainingService:
                 "error": run.get("error"),
                 "startedAt": run.get("startedAt"),
                 "finishedAt": run.get("finishedAt"),
+                "published": is_published(run),
             }
             for run_id, run in self._runs.items()
             if isinstance(run, dict)
@@ -361,7 +372,7 @@ class TrainingService:
             "modelPath": run.get("modelPath"),
             "error": run.get("error"),
             "finalMetrics": run.get("finalMetrics"),
-            "family": _run_family(run),
+            "family": run_family(run),
             "epochs": [_epoch_view(p) for p in metrics if isinstance(p, dict)],
         }
         documents = await self._read_result_documents(run_id, run)
@@ -394,6 +405,15 @@ class TrainingService:
         # The parser already checked the items: 1 to 6 dicts, each with a unique whole-number
         # index in 1..6 and a file named for it. The key is built from the index only.
         return [(item["index"], keys.training_prediction_key(run_id, item["index"])) for item in document["items"]]
+
+    async def read_metrics_series(self, run_id: str, run: dict[str, Any]) -> dict[str, Any] | None:
+        """The run's metrics-series document alone, when a COMPLETED run's row lists it and it reads back cleanly."""
+        if str(run.get("status", "")).upper() != "COMPLETED":
+            return None
+        listed = run.get("resultDocuments")
+        if not isinstance(listed, list) or METRICS_SERIES not in listed:
+            return None
+        return await self._read_result_document(self._c.settings.blob.training_container, run_id, METRICS_SERIES)
 
     async def _read_result_documents(self, run_id: str, run: dict[str, Any]) -> dict[str, dict[str, Any]]:
         """The run's stored result documents that read back cleanly, keyed by document type.
@@ -625,8 +645,12 @@ class TrainingService:
     async def _finalize_completed(
         self, run_id: str, job_id: str, model_path: str | None, metrics: Any
     ) -> None:
+        # A replayed completion (the repair pass, the run listener) must not hide a model its owner already published.
+        existing = self._runs.get(run_id)
+        keep = isinstance(existing, dict) and existing.get("published") is True
         await self._update_run(
             run_id, status="COMPLETED", percent=100.0, modelPath=model_path, finalMetrics=metrics,
+            published=keep,
         )
         await self._record_training_link(job_id, run_id, completed=True)
         await self._persist_run(run_id)
@@ -640,6 +664,27 @@ class TrainingService:
             error=None,
         )
         await self._publish_end(run_id, "COMPLETED")
+
+    async def publish_run(self, run_id: str) -> bool:
+        """Make a finished run's model visible; True when it changed, False when it already was. Idempotent.
+
+        ``KeyError``: unknown run; ``ValueError``: not COMPLETED. The row is stored first: if that fails the in-memory flag is put back.
+        """
+        await self._ensure_loaded()
+        run = self._runs.get(run_id)
+        if not isinstance(run, dict):
+            raise KeyError(run_id)
+        if str(run.get("status", "")).upper() != "COMPLETED":
+            raise ValueError("Only a completed run can be published.")
+        if is_published(run):
+            return False
+        run["published"] = True
+        try:
+            await self._persist_run(run_id)
+        except Exception:
+            run["published"] = False
+            raise
+        return True
 
     async def _finalize_failed(self, run_id: str, safe_error: str) -> None:
         await self._update_run(run_id, status="FAILED", percent=0.0, error=safe_error)
@@ -667,9 +712,10 @@ class TrainingService:
         if isinstance(metrics, list):
             patch_values["metrics"] = metrics
         await self._update_run(run.attempt_id, persist=False, **patch_values)
-        await self.publish_log(run.attempt_id, "", progress_only=True)
+        await self.publish_log(run.attempt_id, "", progress_only=True, stage=run.stage)
 
     async def _on_run_completed(self, run) -> None:
+        await self._ensure_loaded()  # a replay after a restart must see the stored status
         if isinstance(run.result.get("metrics"), list):
             await self._update_run(run.attempt_id, persist=False, metrics=run.result["metrics"])
         if isinstance(run.result.get("results"), list):
@@ -683,7 +729,26 @@ class TrainingService:
             )
         except Exception as exc:  # noqa: BLE001 - licence storage never delays completion
             logger.warning("Licence files not stored for run %s: %s", run.attempt_id, type(exc).__name__)
+        # A replayed completion (the repair pass, the run listener) must not write a second line.
+        was_completed = str(self._runs.get(run.attempt_id, {}).get("status", "")).upper() == "COMPLETED"
         await self._finalize_completed(run.attempt_id, run.job_id, run.result.get("modelPath"), metrics)
+        if not was_completed:
+            await self._audit_run_completed(run.attempt_id)
+
+    async def _audit_run_completed(self, run_id: str) -> None:
+        """One ``training_run.completed`` line for the run's owner; an audit problem never fails the completion."""
+        try:
+            run = self._runs.get(run_id, {})
+            settings = run.get("settings")
+            task = settings.get("task") if isinstance(settings, dict) else None
+            family = run_family(run)
+            if not isinstance(task, str) or not task:
+                contract_family = TRAINING_CONTRACT.family(family)
+                task = contract_family.task if contract_family is not None else None
+            audit("training_run.completed", user=await self._resolve_run_tenant(run_id),
+                  run=run_id, version=run.get("versionId"), task=task, family=family)
+        except Exception as exc:  # noqa: BLE001 - auditing must never fail the completion
+            logger.warning("Could not audit the completion of run %s: %s", run_id, type(exc).__name__)
 
     async def _on_run_failed(self, run) -> None:
         await self._finalize_failed(run.attempt_id, run.error or TRAINING_FAILED)
@@ -726,6 +791,14 @@ class TrainingService:
                 except Exception:  # noqa: BLE001 - reported, never blocks the delete
                     logger.warning("Failed to remove the exports of run %s", run_id, exc_info=True)
                     orphaned.append(f"{container}/model-exports/{run_id}/")
+                # The model's try-outs (their results, uploaded pictures and video markers) go with it.
+                try:
+                    from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+                    orphaned.extend(await prediction_service_for(self._c).remove_for_model(run_id, job_id))
+                except Exception:  # noqa: BLE001 - reported, never blocks the delete
+                    logger.warning("Failed to remove the predictions of run %s", run_id, exc_info=True)
+                    orphaned.append(f"{container}/predictions/{job_id}/")
                 try:
                     await asyncio.to_thread(
                         self._c.blob_client.delete_prefix, container, keys.training_prefix(run_id)
@@ -735,6 +808,15 @@ class TrainingService:
                     orphaned.append(f"{container}/{keys.training_prefix(run_id)}")
             await asyncio.to_thread(self._training_repo.delete_run, run_id)
             self._runs.pop(run_id, None)
+            if self._c.blob_client is not None:
+                # A try-out started while the model was being deleted wrote its record before the row went: sweep again, now that
+                # the model is unrunnable, so it leaves no record (a start that looks later finds no model and undoes itself).
+                try:
+                    from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+                    orphaned.extend(await prediction_service_for(self._c).remove_for_model(run_id, job_id))
+                except Exception:  # noqa: BLE001
+                    logger.warning("Failed to remove the late predictions of run %s", run_id, exc_info=True)
         return orphaned
 
     async def _source_video_ref(self, job_id: str, job, version: dict[str, Any] | None = None) -> dict[str, Any]:

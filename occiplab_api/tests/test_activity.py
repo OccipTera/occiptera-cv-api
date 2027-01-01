@@ -60,3 +60,31 @@ def test_other_users_work_is_never_listed(client):
         record.user_id = other_uid
         assert container.run_repo.create(record.to_entity())
     assert test_client.get("/api/v1/me/activity").json()["items"] == []
+
+
+def _evaluation_record(job_id: str, evaluation_id: str, dataset_id: str, version_id: str) -> dict:
+    return {
+        "evaluationId": evaluation_id, "datasetId": dataset_id, "jobId": job_id, "versionId": version_id,
+        "modelRunId": "train-" + "a" * 32, "userId": 1, "split": "val", "modelClasses": ["car"], "versionClasses": ["car"],
+        "model": {"baseModel": "yolo26n", "family": "yolo26", "task": "detect", "trainedOnDataset": "d", "trainedOnVersion": "v",
+                  "imageSize": 640, "weightsSha256": "a" * 64},
+        "placement": "machine", "weightsOrigin": "machine", "createdAt": "2026-01-01T00:00:00+00:00",
+    }
+
+
+def test_an_evaluation_in_the_activity_names_its_dataset_and_version(client):
+    """Home opens an evaluation from the dataset and version its record names."""
+    from occiplab_api import model_evaluations as store
+
+    test_client, container = client
+    me = test_client.get("/api/v1/me").json()
+    evaluation_id = store.new_evaluation_id()
+    run = _run(JobKind.MODEL_EVALUATE)
+    run.attempt_id, run.user_id = evaluation_id, int(me["userId"])
+    assert container.run_repo.create(run.to_entity())
+    blob, bucket = container.blob_client, container.settings.blob.training_container
+    items = test_client.get("/api/v1/me/activity").json()["items"]
+    assert [i["kind"] for i in items] == ["evaluation"] and items[0]["datasetId"] is None and items[0]["versionId"] is None  # no record yet
+    store.write_record(blob, bucket, _evaluation_record("1001", evaluation_id, "ds-1", "v-1"))
+    item = test_client.get("/api/v1/me/activity").json()["items"][0]
+    assert (item["kind"], item["datasetId"], item["versionId"]) == ("evaluation", "ds-1", "v-1")

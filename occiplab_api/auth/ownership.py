@@ -54,15 +54,29 @@ async def job_ids_for_user(user: User, request: Request) -> set[str]:
     }
 
 
-async def published_job_ids_for_user(user: User, request: Request) -> set[str]:
+async def published_source_job_ids(container, user: User) -> set[str]:
     """Job ids that the user's datasets name as sources, including jobs that were deleted with their data kept.
 
-    A training run or export of a kept version still carries its old job id, and nothing else says who owns it.
+    A training run or export of a kept version still carries its old job id, and nothing else says who owns it. Takes the
+    container so a service without a request (a claim-time check) shares the rule.
     """
-    datasets = request.app.state.container.services.get("datasets")
+    datasets = container.services.get("datasets")
     if datasets is None:
         return set()
     return {job_id for d in await datasets.list_for_user(user) for job_id in d["sourceJobIds"]}
+
+
+async def published_job_ids_for_user(user: User, request: Request) -> set[str]:
+    """:func:`published_source_job_ids` for the request's container."""
+    return await published_source_job_ids(request.app.state.container, user)
+
+
+async def user_owns_job_id(container, user: User, job_id: str) -> bool:
+    """True when the user owns the job, or (the job being gone) one of the user's datasets names it as a source."""
+    job = await container.services["job"].get_job(job_id)
+    if job is not None:
+        return bool(user_owns_job(user, job, container.settings.auth.mode == "disabled"))
+    return job_id in await published_source_job_ids(container, user)
 
 
 async def ensure_run_owner(user: User, run_id: str, request: Request) -> str:
@@ -84,5 +98,5 @@ async def ensure_run_owner(user: User, run_id: str, request: Request) -> str:
 
 __all__ = [
     "ensure_job_owner", "ensure_run_owner", "job_ids_for_user", "published_job_ids_for_user",
-    "user_owns_job",
+    "published_source_job_ids", "user_owns_job", "user_owns_job_id",
 ]

@@ -144,7 +144,7 @@ class DatasetService:
         try:
             with Image.open(first) as image:
                 return image.size
-        except (OSError, ValueError):
+        except (OSError, ValueError, Image.DecompressionBombError):
             return None
 
     # -- browsing -----------------------------------------------------------

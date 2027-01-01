@@ -202,3 +202,21 @@ def test_v1_deleting_the_video_clears_it_from_the_job(client_and_jobs):
 def test_v1_a_running_job_keeps_its_video(client_and_jobs):
     client, _ = client_and_jobs
     assert client.delete("/api/v1/jobs/job-inflight/video").status_code == 409
+
+
+def test_dataset_over_the_staging_cap_is_413_not_500(client_and_jobs, monkeypatch):
+    from cvf_core.settings.tunables import reset_tunables_cache
+
+    client, _ = client_and_jobs
+    monkeypatch.setenv("STAGING_DATASET_MAX_FILES", "1")
+    reset_tunables_cache()
+    try:
+        response = client.get("/api/v1/jobs/job-a/review/overrides")
+    finally:
+        monkeypatch.delenv("STAGING_DATASET_MAX_FILES")
+        reset_tunables_cache()
+    assert response.status_code == 413
+    body = response.json()
+    assert body["code"] == "dataset.too_large"
+    assert "too large" in body["detail"]
+    assert "limits: 1 files" in body["detail"]

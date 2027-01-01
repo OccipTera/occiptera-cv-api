@@ -389,6 +389,19 @@ class VideoUploadService:
             return
 
         old_video = keys.normalize_video_id(job.video_file)
+        if old_video and old_video != video_id:
+            # Results of trying a model on the video being replaced go first, as the delete does: when they cannot be removed the
+            # replacement is refused and the job keeps its video.
+            try:
+                from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+                leftover = await prediction_service_for(self._c).remove_for_source(job_id)
+            except Exception:  # noqa: BLE001
+                leftover = [job_id]
+            if leftover:
+                logger.warning("Predictions on the video of job %s could not be removed; the replacement is refused", job_id)
+                await self._reject(row, "upload.predictions_not_removed")
+                return
         job.video_file = video_id
         await job_service.persist(job)
         if old_video and old_video != video_id and re.fullmatch(r"[A-Za-z0-9._-]{1,255}", old_video):
@@ -396,6 +409,13 @@ class VideoUploadService:
             # for a video that is no longer the job's. Cooperative (force=False): the worker confirms at
             # its next checkpoint, and a queued copy never starts. The new video's copy is decided below.
             await PlaybackService(self._c).cancel_active(job_id, keep_video_id=video_id)
+            # Results of trying a model on the replaced video are no longer of this job's video: stop and remove them.
+            try:
+                from occiplab_api.services.prediction_service import service_for as prediction_service_for
+
+                await prediction_service_for(self._c).remove_for_source(job_id)
+            except Exception:  # noqa: BLE001 - cleanup only; a read of such a result finds another video and answers 404
+                logger.warning("Could not remove the predictions on the replaced video of job %s", job_id, exc_info=True)
             try:
                 await asyncio.to_thread(
                     self._blob.move, self._video_container,
