@@ -238,6 +238,9 @@ def build_container(
     from occiplab_api.services.health_service import HealthService
 
     container.services["health"] = HealthService(container)
+    from occiplab_api.services.version_images_service import VersionImagesService
+
+    container.services["version_images"] = VersionImagesService(container)
     container.services["notifications"] = NotificationService(container)
     container.services["datasets"] = DatasetRecordService(container)
     container.services["video"] = VideoService(container)
