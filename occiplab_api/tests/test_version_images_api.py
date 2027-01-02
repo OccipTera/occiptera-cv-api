@@ -339,3 +339,117 @@ def test_timing_of_the_first_and_the_next_reads_of_5000_frames(env, capsys):
     with capsys.disabled():
         print(f"\n[#830] 5000 frames (in-memory blob store): first read {first_s:.2f}s, next reads {next_s:.3f}s each, index {size} bytes")
     assert first_s < 60 and next_s < 5 and size < vis.MAX_INDEX_BYTES
+
+
+# -- concurrent first reads (#830 follow-up) ------------------------------------------------------------------------------------
+
+
+def _slow_build(service, monkeypatch, delay: float = 0.3):
+    """Wrap the blocking build so the tests can see how many run at once and for which version."""
+    import threading
+
+    state = {"running": 0, "peak": 0, "calls": []}
+    guard = threading.Lock()
+    real = service._build_sync
+
+    def slow(job_id, version_id):
+        with guard:
+            state["running"] += 1
+            state["peak"] = max(state["peak"], state["running"])
+            state["calls"].append(version_id)
+        try:
+            time.sleep(delay)
+            return real(job_id, version_id)
+        finally:
+            with guard:
+                state["running"] -= 1
+
+    monkeypatch.setattr(service, "_build_sync", slow)
+    return state
+
+
+def test_requests_for_the_same_version_share_one_build_and_leave_no_lock(env, monkeypatch):
+    client, container = env
+    version = _ready(client, container)
+    service = container.services["version_images"]
+    container.blob_client.delete_prefix(_bucket(container), vis.keys.version_analysis_prefix(JOB, version["versionId"]))
+    state = _slow_build(service, monkeypatch)
+
+    async def go():
+        return await asyncio.gather(*(service.index(JOB, version["versionId"]) for _ in range(8)))
+
+    docs = asyncio.run(go())
+    assert len(state["calls"]) == 1 and state["peak"] == 1
+    assert all(len(d["frames"]) == 3 for d in docs)
+    assert not service._locks
+
+
+def test_a_request_arriving_as_the_build_ends_does_not_start_a_second_one(env, monkeypatch):
+    client, container = env
+    version = _ready(client, container)
+    service = container.services["version_images"]
+    container.blob_client.delete_prefix(_bucket(container), vis.keys.version_analysis_prefix(JOB, version["versionId"]))
+    state = _slow_build(service, monkeypatch, delay=0.1)
+    real_load = service._load_sync
+    loads = {"n": 0}
+
+    def load(job_id, version_id):
+        loads["n"] += 1
+        return real_load(job_id, version_id)
+
+    monkeypatch.setattr(service, "_load_sync", load)
+
+    async def go():
+        first = asyncio.create_task(service.index(JOB, version["versionId"]))
+        second = asyncio.create_task(service.index(JOB, version["versionId"]))  # waits on the lock
+        await first
+        third = asyncio.create_task(service.index(JOB, version["versionId"]))  # runs while the second is still waking up
+        await asyncio.gather(second, third)
+
+    asyncio.run(go())
+    assert len(state["calls"]) == 1
+
+
+def test_builds_of_different_versions_are_capped_and_the_excess_gets_a_retryable_answer(env, monkeypatch):
+    client, container = env
+    version = _ready(client, container)
+    service = container.services["version_images"]
+    state = _slow_build(service, monkeypatch, delay=0.5)
+    monkeypatch.setattr(vis, "BUILD_WAIT_SECONDS", 0.1)
+    slow = service._build_sync
+    ids = [f"dsv_{n:012x}" for n in range(1, 6)]
+    # Five versions whose indexes are missing; each build reads the published version's files.
+    monkeypatch.setattr(service, "_load_sync", lambda j, v: None)
+    monkeypatch.setattr(service, "_build_sync", lambda j, v: slow(j, version["versionId"]))
+
+    async def versions_get(job_id, version_id):
+        return {"versionId": version_id}
+
+    monkeypatch.setattr(container.services["versions"], "get", versions_get)
+
+    async def go():
+        return await asyncio.gather(*(service.index(JOB, v) for v in ids), return_exceptions=True)
+
+    results = asyncio.run(go())
+    busy = [r for r in results if isinstance(r, vis.BuildBusy)]
+    built = [r for r in results if isinstance(r, dict)]
+    assert len(built) == vis.MAX_CONCURRENT_BUILDS and len(busy) == len(ids) - vis.MAX_CONCURRENT_BUILDS, results
+    assert state["peak"] == vis.MAX_CONCURRENT_BUILDS
+    assert not service._locks
+
+
+def test_a_busy_build_answers_503_with_retry_after_and_a_later_read_works(env, monkeypatch):
+    client, container = env
+    version = _ready(client, container)
+    service = container.services["version_images"]
+    container.blob_client.delete_prefix(_bucket(container), vis.keys.version_analysis_prefix(JOB, version["versionId"]))
+
+    async def busy(job_id, version_id):
+        raise vis.BuildBusy()
+
+    real = service.index
+    monkeypatch.setattr(service, "index", busy)
+    res = client.get(_url(version))
+    assert res.status_code == 503 and res.headers["retry-after"] == str(vis.BUILD_RETRY_AFTER_SECONDS)
+    monkeypatch.setattr(service, "index", real)
+    assert client.get(_url(version)).status_code == 200
