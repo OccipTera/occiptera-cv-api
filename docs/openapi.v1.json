@@ -3275,12 +3275,36 @@
             "title": "Startedat"
           },
           "tools": {
-            "description": "Tools this model can be used with: evaluate (trained on a machine, in a family that can be scored)",
+            "description": "Tools this model can be used with: evaluate (trained on a machine, in a family that can be scored) and try (when nothing refuses a start)",
             "items": {
               "type": "string"
             },
             "title": "Tools",
             "type": "array"
+          },
+          "tryMessage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The sentence for try_reason; what a refused start would say",
+            "title": "Trymessage"
+          },
+          "tryReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this model cannot be tried now (licence, family, weights, not-yet or no-machine); null when tools has try",
+            "title": "Tryreason"
           },
           "versionId": {
             "title": "Versionid",
@@ -3733,6 +3757,163 @@
           "status"
         ],
         "title": "Model",
+        "type": "object"
+      },
+      "ModelEvaluation": {
+        "description": "An evaluation in the list of one model's evaluations: it also says how the evaluated version relates to the model's own.",
+        "properties": {
+          "classes": {
+            "description": "The document's class order: every model class, then the version-only classes",
+            "items": {
+              "type": "string"
+            },
+            "title": "Classes",
+            "type": "array"
+          },
+          "createdAt": {
+            "title": "Createdat",
+            "type": "string"
+          },
+          "datasetId": {
+            "title": "Datasetid",
+            "type": "string"
+          },
+          "document": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The validated result (type evaluation, version 1), only when COMPLETED and readable",
+            "title": "Document"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One of a fixed set of reasons, for a failed or stopped evaluation",
+            "title": "Error"
+          },
+          "evaluationId": {
+            "title": "Evaluationid",
+            "type": "string"
+          },
+          "finishedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finishedat"
+          },
+          "model": {
+            "$ref": "#/components/schemas/EvaluationModel"
+          },
+          "percent": {
+            "title": "Percent",
+            "type": "number"
+          },
+          "placement": {
+            "description": "machine: where it runs, the machine the model was trained on",
+            "title": "Placement",
+            "type": "string"
+          },
+          "sameVersion": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model was trained on the evaluated version; left out when that is not known",
+            "title": "Sameversion"
+          },
+          "sameVideo": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model was trained on another version of the same video; left out when that is not known",
+            "title": "Samevideo"
+          },
+          "split": {
+            "enum": [
+              "val",
+              "train",
+              "all"
+            ],
+            "title": "Split",
+            "type": "string"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "preparing, downloading, staging, cutting, predicting, scoring or uploading",
+            "title": "Stage"
+          },
+          "state": {
+            "description": "QUEUED, RUNNING, COMPLETED, FAILED or CANCELLED",
+            "title": "State",
+            "type": "string"
+          },
+          "versionId": {
+            "title": "Versionid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evaluationId",
+          "datasetId",
+          "versionId",
+          "split",
+          "state",
+          "percent",
+          "createdAt",
+          "placement",
+          "model",
+          "classes"
+        ],
+        "title": "ModelEvaluation",
+        "type": "object"
+      },
+      "ModelEvaluationList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModelEvaluation"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ModelEvaluationList",
         "type": "object"
       },
       "ModelExport": {
@@ -12577,6 +12758,52 @@
           }
         },
         "summary": "Rename a model (empty goes back to the default name)",
+        "tags": [
+          "Datasets"
+        ]
+      }
+    },
+    "/api/v1/models/{run_id}/evaluations": {
+      "get": {
+        "description": "Without their documents: open one through its dataset version. Only your own datasets are searched, and an evaluation counts\nonly when both the model and the dataset are the ones it names.",
+        "operationId": "models_evaluations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelEvaluationList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not a model of yours."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Every evaluation of one model, newest first",
         "tags": [
           "Datasets"
         ]

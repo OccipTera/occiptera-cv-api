@@ -1221,7 +1221,7 @@ def test_every_evaluation_route_checks_the_dataset_and_the_user():
     from occiplab_api.dependencies import get_current_user
     from occiplab_api.tests.test_route_authorisation import _calls, _v1_routes
 
-    routes = [r for r in _v1_routes() if "/evaluations" in r.path]
+    routes = [r for r in _v1_routes() if "/evaluations" in r.path and "/datasets/" in r.path]
     assert len(routes) == 7
     for route in routes:
         calls = _calls(route.dependant)

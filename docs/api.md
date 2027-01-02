@@ -84,6 +84,7 @@
 | POST | `/api/v1/datasets/{dataset_id}/versions/{version_id}/training-runs` | Train a model on a version | `datasets_startTraining` |
 | GET | `/api/v1/models/{run_id}` | One trained model: what it was trained on and how it scored | `models_get` |
 | PATCH | `/api/v1/models/{run_id}` | Rename a model (empty goes back to the default name) | `models_rename` |
+| GET | `/api/v1/models/{run_id}/evaluations` | Every evaluation of one model, newest first | `models_evaluations` |
 
 ## Health
 

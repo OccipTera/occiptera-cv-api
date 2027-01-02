@@ -531,6 +531,17 @@ class EvaluationList(CamelModel):
     items: list[Evaluation]
 
 
+class ModelEvaluation(Evaluation):
+    """An evaluation in the list of one model's evaluations: it also says how the evaluated version relates to the model's own."""
+
+    same_version: bool | None = Field(default=None, description="The model was trained on the evaluated version; left out when that is not known")
+    same_video: bool | None = Field(default=None, description="The model was trained on another version of the same video; left out when that is not known")
+
+
+class ModelEvaluationList(CamelModel):
+    items: list[ModelEvaluation]
+
+
 class EvaluationFrame(CamelModel):
     index: int = Field(description="1 to 24: the document's worst-frame index")
     frame: int = Field(description="The frame number in the source video")
@@ -740,6 +751,20 @@ async def _model_view(run_id: str, request: Request, user: User) -> dict[str, An
         **base, "status": run["status"], "settings": {"modelId": run.get("modelId"), **(run.get("settings") or {})},
         "hasWeights": run["status"] == "COMPLETED" and bool(run.get("modelPath")),
     }
+
+
+@router.get("/api/v1/models/{run_id}/evaluations", response_model=ModelEvaluationList, response_model_exclude_unset=True,
+            dependencies=[Depends(require_run_access)], operation_id="models_evaluations",
+            summary="Every evaluation of one model, newest first",
+            responses={404: {"description": "Not a model of yours."}})
+async def model_evaluations(run_id: str, request: Request, response: Response, user: User = Depends(get_current_user)):
+    """Without their documents: open one through its dataset version. Only your own datasets are searched, and an evaluation counts
+    only when both the model and the dataset are the ones it names."""
+    response.headers["Cache-Control"] = "no-store"
+    model = await _model_view(run_id, request, user)  # found exactly as GET does
+    index = await outputs_api.version_index(request, user)
+    items = await get_evaluation_service(request).list_for_model(run_id, index, model["versionId"])
+    return {"items": items}
 
 
 class RenameModel(StrictRequest):

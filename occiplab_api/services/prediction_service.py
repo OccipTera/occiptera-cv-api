@@ -153,10 +153,23 @@ class PredictionService:
             and all(isinstance(n, str) and 0 < len(n) <= 100 and n == safe_class_label(n) for n in names)
         )
 
-    async def _runnable(self, run_id: str, user: Any) -> tuple[str, str] | None:
+    async def refusal(
+        self, run_id: str, user: Any, *, facts: dict[str, Any] | None, trained: RunRecord | None, pools: set[str],
+    ) -> tuple[str, str] | None:
+        """The same answer as a start gets, from what the caller has already read (the models list reads each once for every model).
+
+        ``facts`` is ``PackageService.facts``, ``trained`` the training run's dispatch row and ``pools`` the ready pools for this kind
+        (``machine_runs.ready_pools(..., JobKind.MODEL_PREDICT)``). Nothing more is read per model but the run row, which is in memory.
+        """
+        return await self._runnable(run_id, user, known=(facts, trained, pools))
+
+    async def _runnable(
+        self, run_id: str, user: Any, known: tuple[dict[str, Any] | None, RunRecord | None, set[str]] | None = None,
+    ) -> tuple[str, str] | None:
         """``(code, message)`` for the first reason this model cannot be tried, else None. Order: licence, family, weights, origin, machine.
 
-        Reads the run row, the package facts and the dispatch row; never reads or hashes a weight file.
+        Reads the run row, the package facts and the dispatch row; never reads or hashes a weight file. ``known`` hands in the facts,
+        the dispatch row and the ready pools already read, so a list of models asks each question once (the rules stay here).
         """
         training = self._c.services["training"]
         run = await training.run_row(run_id)
@@ -169,7 +182,7 @@ class PredictionService:
             tier = None
         if tier is not None and not allows(user, tier):
             return "licence", LICENCE
-        facts = await self._package.facts(run_id)
+        facts = known[0] if known is not None else await self._package.facts(run_id)
         if facts is None:
             return "weights", NO_MODEL
         family = self._contract_family(facts)
@@ -182,11 +195,15 @@ class PredictionService:
         size = facts["inputSize"]
         if isinstance(size, bool) or not isinstance(size, int) or not 32 <= size <= 4096:
             return "family", BAD_SIZE
-        trained = await machine_runs.training_dispatch(self._c, run.get("annotationJobId"), run_id, strict=False, not_yet=NOT_YET)
+        if known is not None:
+            trained = known[1]
+        else:
+            trained = await machine_runs.training_dispatch(self._c, run.get("annotationJobId"), run_id, strict=False, not_yet=NOT_YET)
         if machine_runs.origin(trained) != "machine":
             return "not-yet", NOT_YET
         assert trained is not None
-        if trained.pool_id not in await machine_runs.ready_pools(self._c, int(user.user_id), JobKind.MODEL_PREDICT):
+        pools = known[2] if known is not None else await machine_runs.ready_pools(self._c, int(user.user_id), JobKind.MODEL_PREDICT)
+        if trained.pool_id not in pools:
             return "no-machine", NO_MACHINE
         return None
 

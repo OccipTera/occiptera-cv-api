@@ -88,6 +88,9 @@ DISABLED = {
 }
 
 
+_UNREAD: Any = object()  # "not read yet" (None is an answer: no facts, no dispatch row)
+
+
 class EvaluationNotFound(LookupError):
     """No such evaluation on this version (404)."""
 
@@ -651,14 +654,50 @@ class EvaluationService:
             })
         return found
 
-    async def can_evaluate(self, run: dict[str, Any]) -> bool:
+    async def list_for_model(
+        self, run_id: str, index: dict[str, dict[str, Any]], trained_version_id: str | None,
+    ) -> list[dict[str, Any]]:
+        """Every evaluation of one model on the caller's datasets, newest first, without their documents.
+
+        ``index`` is the caller's ``version_index`` (only their datasets are searched). A record counts only when it names this model
+        and a version of one of those datasets, with that dataset's own job: a forged ``modelRunId`` in another user's dataset is
+        never looked at. ``sameVersion`` and ``sameVideo`` are left out when the version the model was trained on is not known.
+        """
+        trained = index.get(trained_version_id or "")
+        wanted = {v["version"]["versionId"]: v for v in index.values()}
+        found: list[dict[str, Any]] = []
+        for job_id in sorted({e["version"]["jobId"] for e in index.values()}):
+            for record in await self._records(job_id):
+                entry = wanted.get(record["versionId"])
+                if (
+                    record["modelRunId"] != run_id or entry is None or record["jobId"] != entry["version"]["jobId"]
+                    or record["datasetId"] != entry["dataset"]["datasetId"]
+                ):
+                    continue
+                found.append(record)
+        found.sort(key=lambda r: r["createdAt"], reverse=True)
+        items: list[dict[str, Any]] = []
+        for record in found:
+            view = await self._view(record, with_document=False)
+            if trained is not None:
+                same = trained["version"]["versionId"] == record["versionId"]
+                view["sameVersion"] = same
+                view["sameVideo"] = not same and trained["version"]["jobId"] == record["jobId"]
+            items.append(view)
+        return items
+
+    async def can_evaluate(
+        self, run: dict[str, Any], *, facts: Any = _UNREAD, trained: Any = _UNREAD,
+    ) -> bool:
         """True when this training run (a listing row) is offered the evaluate tool: it was trained on a machine, with a family
         that has an evaluation. The candidates route says the rest (machines, classes, frames) per version."""
         run_id = run["runId"]
-        trained = await self._training_dispatch(run.get("jobId"), run_id, strict=False)
+        if facts is _UNREAD:
+            facts = await self._package.facts(run_id)
+        if trained is _UNREAD:
+            trained = await self._training_dispatch(run.get("jobId"), run_id, strict=False)
         if self._origin(trained) != "machine":
             return False
-        facts = await self._package.facts(run_id)
         family = self._contract_family(facts) if facts else None
         return family is not None and family.evaluation is not None
 
