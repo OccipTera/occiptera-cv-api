@@ -2786,6 +2786,20 @@
             ],
             "title": "Stats"
           },
+          "stepCounts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stepcounts"
+          },
           "total": {
             "title": "Total",
             "type": "integer"
@@ -8933,6 +8947,24 @@
               "maxLength": 100,
               "title": "Search",
               "type": "string"
+            }
+          },
+          {
+            "description": "Only the jobs at this step: needs_video, needs_boxes, ready_to_track, tracking, to_review, ready_to_publish or published",
+            "in": "query",
+            "name": "step",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the jobs at this step: needs_video, needs_boxes, ready_to_track, tracking, to_review, ready_to_publish or published",
+              "title": "Step"
             }
           },
           {

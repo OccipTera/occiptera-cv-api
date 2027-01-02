@@ -64,7 +64,7 @@ from occiplab_api.services.frame_table_service import FrameTableService, FrameTa
 from occiplab_api.services.job_summary import workflow_facts
 from occiplab_api.services.playback_service import PlaybackCopyState, PlaybackService
 from occiplab_api.services.tracking_service import ACTIVE_JOB_STATUSES
-from occiplab_api.workflow import derive_workflow
+from occiplab_api.workflow import JOB_STEPS, derive_workflow
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["Jobs"])
 logger = logging.getLogger(__name__)
@@ -227,6 +227,8 @@ class JobList(CamelModel):
     next_cursor: str | None = None
     total: int
     stats: dict[str, int] | None = None
+    # How many of the jobs the search finds are at each step (every step is there, 0 included); they add up to the jobs the search finds.
+    step_counts: dict[str, int] | None = None
 
 
 class CreateJob(StrictRequest):
@@ -260,6 +262,10 @@ async def list_jobs(
     request: Request,
     status: Annotated[str, Query(description="all, draft, completed, progress, failed or cancelled")] = "all",
     search: Annotated[str, Query(max_length=100)] = "",
+    step: Annotated[
+        str | None,
+        Query(description="Only the jobs at this step: needs_video, needs_boxes, ready_to_track, tracking, to_review, ready_to_publish or published"),
+    ] = None,
     limit: Annotated[int | None, Query(ge=1, le=1000, description="Page size; capped by JOBS_PAGE_MAX")] = None,
     cursor: str | None = None,
     user: User = Depends(get_current_user),
@@ -268,12 +274,14 @@ async def list_jobs(
     jobs and the account totals. Pass the returned ``nextCursor`` to continue."""
     if status not in LIST_STATUSES:
         raise HTTPException(status_code=400, detail=f"status must be one of: {', '.join(sorted(LIST_STATUSES))}.")
+    if step is not None and step not in JOB_STEPS:
+        raise HTTPException(status_code=422, detail=f"step must be one of: {', '.join(JOB_STEPS)}.")
     t = get_tunables()
     limit = min(limit or t.jobs_page_default, t.jobs_page_max)
     page = decode_cursor(cursor)
     job_service = get_job_service(request)
-    jobs, total = await job_service.list_jobs_paged(
-        page=page, limit=limit, status=status, search=search, user_id=user.user_id
+    jobs, total, step_counts = await job_service.list_jobs_paged(
+        page=page, limit=limit, status=status, search=search, user_id=user.user_id, step=step
     )
     await job_service.ensure_names(jobs)
     active = [j.job_id for j in jobs if not j.draft and j.status in ACTIVE_JOB_STATUSES]
@@ -290,13 +298,10 @@ async def list_jobs(
     for run in active_runs:
         if run.kind is JobKind.TRACKING_RUN and run.job_id not in tracking_runs:
             tracking_runs[run.job_id] = run
-    summaries = container.services.get("job_summary")
-    if summaries is not None:
-        await summaries.fill(jobs)
     owned_datasets = {d["datasetId"]: d for d in await container.services["datasets"].list_for_user(user)} if jobs else {}
     items = []
     for job in jobs:
-        card = {**job.to_summary_dict(), "name": job_service.display_name(job), **_summary_fields(job_service.summary(job.job_id), owned_datasets)}
+        card = {**job.to_summary_dict(), "name": job_service.display_name(job), "step": job_service.step_of(job), **_summary_fields(job_service.summary(job.job_id), owned_datasets)}
         # Not a storage link: the picture is fetched with the user's sign-in from the thumbnail route below.
         card["thumbnail_url"] = f"/api/v1/jobs/{job.job_id}/thumbnail" if job.video_file else None
         if job.job_id in active:
@@ -330,7 +335,7 @@ async def list_jobs(
         items.append(JobCard(**{to_camel(k): v for k, v in card.items()}))
     stats = await job_service.get_stats(user_id=user.user_id) if page == 1 else None
     return JobList(
-        items=items, total=total, stats=stats,
+        items=items, total=total, stats=stats, step_counts=step_counts,
         next_cursor=encode_cursor(page + 1) if page * limit < total else None,
     )
 
