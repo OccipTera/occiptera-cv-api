@@ -108,11 +108,11 @@ class JobSummaryService:
             return None
         return summary
 
-    async def fill(self, jobs: list[TrackingJob]) -> None:
-        """Give the jobs of a list that have no summary one: at most ``FILL_PER_READ`` a call, and each job only once."""
+    async def fill(self, jobs: list[TrackingJob], limit: int = FILL_PER_READ) -> None:
+        """Give the jobs of a list that have no summary one: at most ``limit`` a call, and each job only once."""
         service = self._c.services["job"]
         missing = [j for j in jobs if service.summary(j.job_id) is None and j.job_id not in self._filled]
-        for job in missing[:FILL_PER_READ]:
+        for job in missing[:limit]:
             self._filled.add(job.job_id)
             await self.refresh(job.job_id)
 

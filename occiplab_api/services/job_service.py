@@ -25,6 +25,7 @@ from cvf_core.domain.models import (
 from occiplab_api.config.container import Container
 from occiplab_api.naming import clean_name, name_from_file
 from occiplab_api.storage import entities
+from occiplab_api.workflow import JOB_STEPS
 
 
 def _now_iso() -> str:
@@ -35,6 +36,11 @@ def _display_name(job_id: str) -> str:
     """The ``Job#<id>`` display name for numeric ids, else the raw id — the
     same shape the client's ``jobDisplayName`` produces (search parity)."""
     return f"Job#{job_id}" if job_id.isdigit() else job_id
+
+
+_RUNNING_STATUSES = frozenset(
+    s for s in TrackingJobStatus if s not in (TrackingJobStatus.COMPLETED, TrackingJobStatus.FAILED, TrackingJobStatus.CANCELLED)
+)
 
 
 def _status_variant(job: TrackingJob) -> str:
@@ -168,7 +174,8 @@ class JobService:
         status: str = "all",
         search: str = "",
         user_id: int | None = None,
-    ) -> tuple[list[TrackingJob], int]:
+        step: str | None = None,
+    ) -> tuple[list[TrackingJob], int, dict[str, int]]:
         """Return one page of jobs (most recently accessed first, falling
         back to created — Issue 13) + the total count AFTER filtering, for
         the paginated list endpoint.
@@ -182,6 +189,11 @@ class JobService:
         The working set is already fully loaded in memory, so this is an
         in-memory filter + slice (a future optimization can push the filter
         into the table query for very large sets).
+
+        ``step`` keeps the jobs at that step (``JOB_STEPS``). The third value counts every step over the jobs that match the
+        search (whatever ``status`` and ``step`` say), so the counts add up to the jobs the search finds. Every job is at exactly one
+        step: the one of its stored summary, or - while it has none (a few are made at each read, the newest first) - worked out
+        from the job row alone.
         """
         await self._ensure_loaded()
         jobs = list(self._jobs.values())
@@ -199,15 +211,35 @@ class JobService:
                 or query in self.display_name(job).lower()
             ]
 
+        jobs.sort(key=_recency_key, reverse=True)
+        summaries = self._c.services.get("job_summary")
+        if summaries is not None:
+            await summaries.fill(jobs)  # the newest first, a few at a time; the rest are counted from their row until then
+        counts = dict.fromkeys(JOB_STEPS, 0)
+        for job in jobs:
+            counts[self.step_of(job)] += 1
+
+        if step is not None:
+            jobs = [job for job in jobs if self.step_of(job) == step]
         if status == "draft":
             jobs = [job for job in jobs if job.draft]
         elif status != "all":
             jobs = [job for job in jobs if not job.draft and _status_variant(job) == status]
 
-        jobs.sort(key=_recency_key, reverse=True)
         total = len(jobs)
         start = (max(1, page) - 1) * limit
-        return jobs[start : start + limit], total
+        return jobs[start : start + limit], total, counts
+
+    def step_of(self, job: TrackingJob) -> str:
+        """The step a job is at: its stored summary's, else (no summary could be made) what its own row says."""
+        known = self._summaries.get(job.job_id)
+        if known is not None and known.get("step") in JOB_STEPS:
+            return str(known["step"])
+        if not job.video_file:
+            return "needs_video"
+        if job.status in _RUNNING_STATUSES:
+            return "tracking"
+        return "needs_boxes"
 
     async def get_stats(self, user_id: int | None = None) -> dict[str, int]:
         """Aggregate Home-page stats over the caller's jobs (Issue 9;

@@ -32,6 +32,13 @@ def seed(container, job_id, **kwargs):
     return job
 
 
+def seed_tracking(container, job_id):
+    """A job whose run is under way: the job row says so and so does its one object."""
+    job = seed(container, job_id, status=TrackingJobStatus.TRACKING)
+    container.object_repo.upsert(entities.object_to_entity(job_id, ObjectTrack.from_dict(dict(VALID_OBJECT, track_state="tracking"))))
+    return job
+
+
 def ids(response):
     return [item["jobId"] for item in response.json()["items"]]
 
@@ -218,3 +225,47 @@ def test_omitting_the_name_keeps_the_default(env):
     res = client.post("/api/v1/jobs", json={"classes": []})
     assert res.status_code == 201 and res.json()["name"] == "Untitled job"
     assert not container.job_repo.get(res.json()["jobId"]).get("name")
+
+
+# -- the step filter and the count of every step -------------------------------------------------------------------------------
+
+
+def test_every_job_is_at_exactly_one_step_and_the_counts_add_up(env):
+    client, container = env
+    seed(container, "job-st-a", video_file="", draft=True)
+    seed_tracking(container, "job-st-b")
+    seed(container, "job-st-c", status=TrackingJobStatus.COMPLETED)
+    body = client.get("/api/v1/jobs").json()
+    counts = body["stepCounts"]
+    assert set(counts) == {"needs_video", "needs_boxes", "ready_to_track", "tracking", "to_review", "ready_to_publish", "published"}
+    assert sum(counts.values()) == body["total"] == 3
+    assert counts["needs_video"] == 1 and counts["tracking"] == 1
+    seen = []
+    for step, count in counts.items():
+        found = client.get(f"/api/v1/jobs?step={step}").json()
+        assert found["total"] == count and found["stepCounts"] == counts  # the counts do not depend on the filter
+        assert all(item["step"] == step for item in found["items"])
+        seen += ids(client.get(f"/api/v1/jobs?step={step}"))
+    assert sorted(seen) == ["job-st-a", "job-st-b", "job-st-c"]  # none twice, none missing
+
+
+def test_the_step_counts_follow_the_search_and_a_step_joins_a_status(env):
+    client, container = env
+    seed(container, "job-find-1", video_file="", draft=True)
+    seed_tracking(container, "job-find-2")
+    seed(container, "job-other", video_file="", draft=True)
+    body = client.get("/api/v1/jobs?search=find").json()
+    assert body["total"] == 2 and sum(body["stepCounts"].values()) == 2
+    assert client.get("/api/v1/jobs?search=find&step=needs_video").json()["total"] == 1
+    assert ids(client.get("/api/v1/jobs?step=needs_video&status=draft")) == ["job-other", "job-find-1"] or set(
+        ids(client.get("/api/v1/jobs?step=needs_video&status=draft"))
+    ) == {"job-find-1", "job-other"}
+    assert client.get("/api/v1/jobs?step=needs_video&status=failed").json()["total"] == 0
+
+
+def test_an_unknown_step_is_refused_and_a_job_running_counts_as_tracking(env):
+    client, container = env
+    seed_tracking(container, "job-run")
+    assert client.get("/api/v1/jobs?step=nonsense").status_code == 422
+    assert client.get("/api/v1/jobs?step=").status_code == 422
+    assert ids(client.get("/api/v1/jobs?step=tracking")) == ["job-run"]
