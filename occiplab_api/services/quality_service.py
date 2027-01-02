@@ -58,8 +58,10 @@ from cvf_core.domain.quality_check import (  # noqa: F401 - re-exported for call
 from cvf_core.queue.messages import JobKind
 from cvf_core.settings.tunables import get_tunables
 from occiplab_api.activity import publish_run_end
+from occiplab_api.application.job_lock import JobBusy, job_write_lock
 from occiplab_api.config.container import Container
 from occiplab_api.draft_state import TrackState, parse_state
+from occiplab_api.services import quality_findings as findings
 from occiplab_api.services.tracking_service import ACTIVE_JOB_STATUSES
 from occiplab_api.storage import entities
 
@@ -118,6 +120,10 @@ class QualityService:
         if self._c.blob_client is None:
             raise RuntimeError("blob client is not configured")
         return self._c.blob_client
+
+    def _job_lock(self, job_id: str, wait_seconds: float = 5.0):
+        """The job's write lock: a reviewer's decisions are read, changed and written under it, so two at once both stay."""
+        return job_write_lock(self._c.blob_client, get_tunables().job_requests_container, job_id, wait_seconds=wait_seconds)
 
     # -- formatting / persistence ------------------------------------------
 
@@ -305,6 +311,7 @@ class QualityService:
             "totalFrames": result.get("total", 0),
             "goodFrames": result.get("good", 0),
             "flaggedFrames": result.get("bad", 0),
+            "checkedAt": _now_iso(),
         }
 
     # -- worker results -------------------------------------------------------------
@@ -322,10 +329,21 @@ class QualityService:
             payload = await asyncio.to_thread(self._blob.download_bytes, container, key)
             result = json.loads(payload)
             issues = self.format_issues(result)
-            previous = await self.get_reannotation(run.job_id)
-            issues = carry_over_decisions((previous or {}).get("issues") or [], issues)
             summary = self._summary(result)
-            await self.persist_reannotation(run.job_id, summary, issues, run_id=run.attempt_id)
+            # A reviewer's decision may hold the lock for a moment: wait for it rather than call a finished check failed.
+            for attempt in range(3):
+                try:
+                    async with self._job_lock(run.job_id, wait_seconds=20.0):
+                        previous = await self.get_reannotation(run.job_id)
+                        retracked = findings.retracked_objects(
+                            await self._objects.list(run.job_id), ((previous or {}).get("summary") or {}).get("checkedAt")
+                        )
+                        issues = carry_over_decisions((previous or {}).get("issues") or [], issues, retracked)
+                        await self.persist_reannotation(run.job_id, summary, issues, run_id=run.attempt_id)
+                    break
+                except JobBusy:
+                    if attempt == 2:
+                        raise
         except Exception:  # noqa: BLE001 - tell the waiting caller, never crash the worker API
             logger.exception("Could not store the quality-check result of %s/%s", run.job_id, run.attempt_id)
             self._outcomes[run.attempt_id] = RuntimeError("failed")
@@ -409,7 +427,6 @@ class QualityService:
             else:  # not_visible
                 if object_id is None:
                     raise ValueError("An object id is required for the not-visible action.")
-                ignored_set.discard(frame)
                 frame_objects = {
                     int(v)
                     for v in exclusions["notVisible"].get(str(frame), [])
@@ -477,182 +494,249 @@ class QualityService:
             if "object_id" in obj
         ]
 
-    async def apply_issue_action(
-        self, job_id: str, frame_id: str, action: str, object_id: int | None = None
-    ) -> dict[str, str]:
-        """Apply a reviewer action to a single flagged frame.
-
-        Raises ``ValueError`` for invalid input and ``LookupError`` when the
-        issue or dataset cannot be found.
-        """
+    @staticmethod
+    def _frame_in_dataset(dataset_dir: Path, frame_id: str) -> bool:
+        """True when the dataset holds this frame (its preview, its label file or a mask)."""
         if not frame_id.isdigit():
-            raise ValueError("Frame id must be numeric.")
-        if action not in self.VALID_ISSUE_ACTIONS:
-            raise ValueError(f"Unsupported action: {action}")
+            return False
+        return (
+            (dataset_dir / "previews" / f"{frame_id}.jpg").is_file()
+            or (dataset_dir / "labels" / f"{frame_id}.txt").is_file()
+            or any((dataset_dir / "masks").glob(f"{frame_id}_obj*.png"))
+        )
 
-        entry = await self.get_reannotation(job_id)
-        issues = [dict(item) for item in ((entry.get("issues") or []) if entry else [])]
-        issue = next((item for item in issues if item["frameId"] == frame_id), None)
-
-        if issue is None and action in {"not_visible", "ignored"}:
-            # The Review step can exclude ANY frame, not just flagged ones.
-            issue = {
-                "frameId": frame_id,
-                "fileName": f"{frame_id}.jpg",
-                "errors": [],
-                "warnings": [],
-                "status": "pending",
-            }
-            issues.append(issue)
-            issues.sort(key=lambda item: item["frameId"])
-
-        if issue is None:
-            raise LookupError("Issue not found")
-
-        if action in {"not_visible", "ignored"}:
-            dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
-            if action == "not_visible" and object_id is None:
-                raise ValueError("objectId is required for the not-visible action.")
-            if object_id is not None and object_id not in await self._known_object_ids(job_id, dataset_dir):
-                raise ValueError(f"Object {object_id} is not part of this dataset.")
-            self.apply_frame_actions(dataset_dir, [(frame_id, action, object_id)])
-            self._dataset.publish_dataset(job_id, dataset_dir)
-
-        issue["status"] = action
-        summary = entry.get("summary") if entry else None
-        await self.persist_reannotation(job_id, summary, issues)
-        return {"frameId": frame_id, "status": action}
+    @staticmethod
+    def _frame_status_after(issue: dict[str, Any], action: str) -> str:
+        """The status a whole-frame action leaves: marking an object not visible does not undo an ignored frame."""
+        if action == "not_visible" and issue.get("status") == "ignored":
+            return "ignored"
+        return action
 
     async def apply_issue_actions_bulk(
-        self, job_id: str, action: str, frame_ids: list[str], object_id: int | None = None
+        self, job_id: str, action: str, frame_ids: list[str], object_id: int | None = None,
+        finding_ids: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Apply a review action to many frames in a single call.
+        """Apply a review action to many frames, or to single findings, in one call.
 
-        Returns ``{"status", "applied", "skipped"}``. Raises ``ValueError``
-        for invalid input and ``LookupError`` when no issue can be applied.
+        Returns ``{"status", "applied", "skipped"}``; ``applied`` holds the frame ids, or the finding ids when
+        ``finding_ids`` is given. Raises ``ValueError`` for invalid input and ``LookupError`` when nothing can be applied
+        (an unknown finding id refuses the whole call before anything is written).
         """
         if action not in self.VALID_ISSUE_ACTIONS:
             raise ValueError(f"Unsupported action: {action}")
+        if finding_ids is not None and frame_ids:
+            raise ValueError("Send frameIds or findingIds, not both.")
         frame_ids = [str(f).strip() for f in frame_ids if str(f).strip()]
-        if not frame_ids:
+        finding_ids = None if finding_ids is None else [str(f).strip() for f in finding_ids if str(f).strip()]
+        if finding_ids is None and not frame_ids:
             raise ValueError("frameIds must not be empty.")
+        if finding_ids is not None and not finding_ids:
+            raise ValueError("findingIds must not be empty.")
 
-        entry = await self.get_reannotation(job_id)
-        issues = [dict(item) for item in ((entry.get("issues") or []) if entry else [])]
-        issues_by_frame = {item["frameId"]: item for item in issues}
+        async with self._job_lock(job_id):
+            entry = await self.get_reannotation(job_id)
+            issues = [dict(item) for item in ((entry.get("issues") or []) if entry else [])]
+            summary = entry.get("summary") if entry else None
+            if finding_ids is not None:
+                applied = await self._apply_to_findings(job_id, issues, action, finding_ids, object_id)
+                await self.persist_reannotation(job_id, summary, issues)
+                return {"status": action, "applied": applied, "skipped": []}
 
-        if action in {"not_visible", "ignored"}:
-            for frame_id in frame_ids:
-                if frame_id not in issues_by_frame:
-                    issue = {
-                        "frameId": frame_id,
-                        "fileName": f"{frame_id}.jpg",
-                        "errors": [],
-                        "warnings": [],
-                        "status": "pending",
-                    }
-                    issues.append(issue)
-                    issues_by_frame[frame_id] = issue
-            issues.sort(key=lambda item: item["frameId"])
-            skipped: list[str] = []
-            applied_ids = list(frame_ids)
-        else:
-            skipped = [frame_id for frame_id in frame_ids if frame_id not in issues_by_frame]
-            applied_ids = [frame_id for frame_id in frame_ids if frame_id in issues_by_frame]
-            if not applied_ids:
-                missing = ", ".join(frame_ids)
-                raise LookupError(f"Issue(s) not found: {missing}")
+            issues_by_frame = {item["frameId"]: item for item in issues}
 
-        if action in {"not_visible", "ignored"} and applied_ids:
+            dataset_dir: Path | None = None
+            if action in {"not_visible", "ignored"}:
+                # Nothing is written for a frame the dataset does not have or an object the job does not have.
+                dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
+                if action == "not_visible":
+                    if object_id is None:
+                        raise ValueError("objectId is required for the not-visible action.")
+                    if object_id not in await self._known_object_ids(job_id, dataset_dir):
+                        raise ValueError(f"Object {object_id} is not part of this dataset.")
+                unknown = [
+                    f for f in frame_ids
+                    if f not in issues_by_frame and not await asyncio.to_thread(self._frame_in_dataset, dataset_dir, f)
+                ]
+                if unknown:
+                    raise LookupError(f"Frame(s) not found: {', '.join(unknown)}")
+                for frame_id in frame_ids:
+                    if frame_id not in issues_by_frame:
+                        issue = {
+                            "frameId": frame_id,
+                            "fileName": f"{frame_id}.jpg",
+                            "errors": [],
+                            "warnings": [],
+                            "status": "pending",
+                        }
+                        issues.append(issue)
+                        issues_by_frame[frame_id] = issue
+                issues.sort(key=lambda item: item["frameId"])
+                skipped: list[str] = []
+                applied_ids = list(frame_ids)
+            else:
+                skipped = [frame_id for frame_id in frame_ids if frame_id not in issues_by_frame]
+                applied_ids = [frame_id for frame_id in frame_ids if frame_id in issues_by_frame]
+                if not applied_ids:
+                    missing = ", ".join(frame_ids)
+                    raise LookupError(f"Issue(s) not found: {missing}")
+
+            if dataset_dir is not None and applied_ids:
+                await asyncio.to_thread(
+                    self.apply_frame_actions, dataset_dir, [(frame_id, action, object_id) for frame_id in applied_ids]
+                )
+                await asyncio.to_thread(self._dataset.publish_dataset, job_id, dataset_dir)
+
+            for frame_id in applied_ids:
+                issue = issues_by_frame[frame_id]
+                findings.set_frame_status(issue, self._frame_status_after(issue, action))
+            await self.persist_reannotation(job_id, summary, issues)
+            return {"status": action, "applied": applied_ids, "skipped": skipped}
+
+    @staticmethod
+    def _resolve_findings(issues: list[dict[str, Any]], finding_ids: list[str]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+        """Each finding id as ``(issue, finding)``, looked up only in this job's own issues; an unknown id is a 404."""
+        index: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+        for issue in issues:
+            for found in findings.findings_of(issue):
+                index[found["id"]] = (issue, found)
+        unknown = [fid for fid in finding_ids if fid not in index]
+        if unknown:
+            raise LookupError("Finding not found")
+        return [index[fid] for fid in dict.fromkeys(finding_ids)]
+
+    async def _apply_to_findings(
+        self, job_id: str, issues: list[dict[str, Any]], action: str, finding_ids: list[str], object_id: int | None
+    ) -> list[str]:
+        resolved = self._resolve_findings(issues, finding_ids)
+        if action in {"ignored", "not_visible"}:
             dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
-            if action == "not_visible" and object_id is None:
-                raise ValueError("objectId is required for the not-visible action.")
-            self.apply_frame_actions(
-                dataset_dir, [(frame_id, action, object_id) for frame_id in applied_ids]
-            )
-            self._dataset.publish_dataset(job_id, dataset_dir)
-
-        for frame_id in applied_ids:
-            issues_by_frame[frame_id]["status"] = action
-        summary = entry.get("summary") if entry else None
-        await self.persist_reannotation(job_id, summary, issues)
-        return {"status": action, "applied": applied_ids, "skipped": skipped}
+            known = await self._known_object_ids(job_id, dataset_dir)
+            actions: list[tuple[str, str, int | None]] = []
+            for issue, found in resolved:
+                target = found["objectId"] if found["objectId"] is not None else object_id
+                if action == "not_visible":
+                    if target is None:
+                        raise ValueError("objectId is required for the not-visible action.")
+                    if target not in known:
+                        raise ValueError(f"Object {target} is not part of this dataset.")
+                    actions.append((issue["frameId"], action, target))
+                else:
+                    actions.append((issue["frameId"], action, None))
+            await asyncio.to_thread(self.apply_frame_actions, dataset_dir, list(dict.fromkeys(actions)))
+            await asyncio.to_thread(self._dataset.publish_dataset, job_id, dataset_dir)
+        if action == "ignored":
+            # Ignoring leaves out the whole frame, whichever finding it was asked on.
+            for issue, _ in resolved:
+                findings.set_frame_status(issue, "ignored")
+        else:
+            by_issue: dict[int, tuple[dict[str, Any], set[str]]] = {}
+            for issue, found in resolved:
+                by_issue.setdefault(id(issue), (issue, set()))[1].add(found["id"])
+            for issue, ids in by_issue.values():
+                findings.decide(issue, ids, action)
+        return [found["id"] for _, found in resolved]
 
     async def restore_issue_actions(
-        self, job_id: str, frame_ids: list[str], object_id: int | None = None
+        self, job_id: str, frame_ids: list[str], object_id: int | None = None,
+        finding_ids: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Restore reviewer exclusions for one or more frames (back to pending).
+        """Restore reviewer exclusions for one or more frames, or decisions on single findings (back to pending).
 
         Returns ``{"status", "restored", "skipped"}``. Raises ``ValueError``
         for invalid input and ``LookupError`` when no issue can be restored.
+        Undoing a finding of an ignored frame restores the whole frame (ignoring is never per finding).
         """
+        if finding_ids is not None and frame_ids:
+            raise ValueError("Send frameIds or findingIds, not both.")
         frame_ids = [str(f).strip() for f in frame_ids if str(f).strip()]
-        if not frame_ids:
+        finding_ids = None if finding_ids is None else [str(f).strip() for f in finding_ids if str(f).strip()]
+        if finding_ids is None and not frame_ids:
             raise ValueError("frameIds must not be empty.")
+        if finding_ids is not None and not finding_ids:
+            raise ValueError("findingIds must not be empty.")
 
-        entry = await self.get_reannotation(job_id)
-        issues = [dict(item) for item in ((entry.get("issues") or []) if entry else [])]
-        issues_by_frame = {item["frameId"]: item for item in issues}
+        async with self._job_lock(job_id):
+            entry = await self.get_reannotation(job_id)
+            issues = [dict(item) for item in ((entry.get("issues") or []) if entry else [])]
+            summary = entry.get("summary") if entry else None
+            issues_by_frame = {item["frameId"]: item for item in issues}
 
-        # Frames not in the issue list are skipped (stale).
-        restored_ids = [fid for fid in frame_ids if fid in issues_by_frame]
-        skipped = [fid for fid in frame_ids if fid not in issues_by_frame]
+            if finding_ids is not None:
+                resolved = self._resolve_findings(issues, finding_ids)
+                dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
+                actions: list[tuple[str, str, int | None]] = []
+                for issue, found in resolved:
+                    if issue.get("status") == "ignored":
+                        actions.append((issue["frameId"], "restore", None))
+                    elif found["status"] == "not_visible" and found["objectId"] is not None:
+                        actions.append((issue["frameId"], "restore", found["objectId"]))
+                await asyncio.to_thread(self.restore_frame_actions, dataset_dir, list(dict.fromkeys(actions)))
+                await asyncio.to_thread(self._dataset.publish_dataset, job_id, dataset_dir)
+                by_issue: dict[int, tuple[dict[str, Any], set[str]]] = {}
+                for issue, found in resolved:
+                    by_issue.setdefault(id(issue), (issue, set()))[1].add(found["id"])
+                for issue, ids in by_issue.values():
+                    if issue.get("status") == "ignored":
+                        findings.set_frame_status(issue, "pending")
+                    else:
+                        findings.undecide(issue, ids)
+                await self.persist_reannotation(job_id, summary, issues)
+                return {"status": "pending", "restored": [found["id"] for _, found in resolved], "skipped": []}
 
-        if not restored_ids:
-            missing = ", ".join(frame_ids)
-            raise LookupError(f"Issue(s) not found: {missing}")
+            # Frames not in the issue list are skipped (stale).
+            restored_ids = [fid for fid in frame_ids if fid in issues_by_frame]
+            skipped = [fid for fid in frame_ids if fid not in issues_by_frame]
 
-        dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
-        self.restore_frame_actions(
-            dataset_dir, [(fid, "restore", object_id) for fid in restored_ids]
-        )
-        self._dataset.publish_dataset(job_id, dataset_dir)
+            if not restored_ids:
+                missing = ", ".join(frame_ids)
+                raise LookupError(f"Issue(s) not found: {missing}")
 
-        for fid in restored_ids:
-            issues_by_frame[fid]["status"] = "pending"
-        summary = entry.get("summary") if entry else None
-        await self.persist_reannotation(job_id, summary, issues)
-        return {"status": "pending", "restored": restored_ids, "skipped": skipped}
+            dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
+            await asyncio.to_thread(
+                self.restore_frame_actions, dataset_dir, [(fid, "restore", object_id) for fid in restored_ids]
+            )
+            await asyncio.to_thread(self._dataset.publish_dataset, job_id, dataset_dir)
+
+            for fid in restored_ids:
+                findings.set_frame_status(issues_by_frame[fid], "pending")
+            await self.persist_reannotation(job_id, summary, issues)
+            return {"status": "pending", "restored": restored_ids, "skipped": skipped}
 
     async def clear_quality(self, job_id: str) -> None:
         """Forget the quality check of a job: it is back to "not checked yet" (the state right after tracking, before a check)."""
+        async with self._job_lock(job_id, wait_seconds=30.0):
+            await self._clear_quality_locked(job_id)
+
+    async def _clear_quality_locked(self, job_id: str) -> None:
         await asyncio.to_thread(self._reannotation_repo.delete, job_id)
         await self._c.cache.delete(self.reannotation_cache_key(job_id))
         await self._refresh_summary(job_id)
 
     async def reset_quality_check(self, job_id: str) -> dict[str, Any]:
         """Clear the reviewer's exclusions and the check itself: the job is back to "quality check required"."""
-        dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
+        async with self._job_lock(job_id, wait_seconds=30.0):
+            dataset_dir = await self._resolve_dataset_dir_or_raise(job_id)
 
-        # Delete the exclusions file.
-        exclusions_path = dataset_dir / "review" / "exclusions.json"
-        if exclusions_path.is_file():
-            exclusions_path.unlink()
-        self._dataset.publish_dataset(
-            job_id, dataset_dir, delete_paths=("review/exclusions.json",)
-        )
-        await self.clear_quality(job_id)
+            # Delete the exclusions file.
+            exclusions_path = dataset_dir / "review" / "exclusions.json"
+            if exclusions_path.is_file():
+                exclusions_path.unlink()
+            await asyncio.to_thread(
+                self._dataset.publish_dataset, job_id, dataset_dir, delete_paths=("review/exclusions.json",)
+            )
+            await self._clear_quality_locked(job_id)
         return {"jobId": job_id, "reset": True}
 
 
-def carry_over_decisions(previous: list[dict[str, Any]], fresh: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep the reviewer's decisions across a new check.
+def carry_over_decisions(
+    previous: list[dict[str, Any]], fresh: list[dict[str, Any]], retracked: set[int] | None = None
+) -> list[dict[str, Any]]:
+    """Keep the reviewer's decisions across a new check (see ``quality_findings.carry_over``).
 
-    A flagged frame the reviewer already decided (accepted, ignored, marked not visible) stays decided when the new check
-    flags it for the same reasons. A frame with a new reason, or one nobody decided, comes back as pending. Frames the new
-    check no longer flags are gone.
+    A finding keeps its decision when frame, object and code are the same; decisions on objects that were tracked again are
+    dropped. A frame is decided only when every finding in it is.
     """
-    decided = {
-        issue.get("frameId"): issue for issue in previous
-        if issue.get("status", "pending") != "pending"
-    }
-    carried: list[dict[str, Any]] = []
-    for issue in fresh:
-        old = decided.get(issue.get("frameId"))
-        if old is not None and sorted(old.get("errors") or []) == sorted(issue.get("errors") or []):
-            issue = {**issue, "status": old["status"]}
-        carried.append(issue)
-    return carried
+    return findings.carry_over(previous, fresh, retracked)
 
 
 __all__ = ["QualityService", "carry_over_decisions", "perform_quality_check", "apply_exclusions_to_disk"]

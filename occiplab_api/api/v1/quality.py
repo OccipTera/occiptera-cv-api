@@ -12,22 +12,27 @@ import logging
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import Field
+from pydantic import ConfigDict, Field, StringConstraints
 
 from cvf_core.domain.models import User
 from occiplab_api.api.pagination import decode_cursor, encode_cursor
 from occiplab_api.api.schemas import CamelModel, StrictRequest
+from occiplab_api.application.job_lock import JobBusy
 from occiplab_api.auth.access import require_job_access
 from occiplab_api.dependencies import get_current_user, get_quality_service
 from occiplab_api.dispatch.runs import utcnow
 from occiplab_api.errors import QUALITY_CHECK_FAILED
+from occiplab_api.services.quality_findings import with_findings
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/jobs/{job_id}", tags=["Quality"], dependencies=[Depends(require_job_access)])
 
 IssueStatus = Literal["pending", "accepted", "reannotated", "ignored", "not_visible"]
 MAX_PAGE = 200
-MAX_FRAMES_PER_ACTION = 5000
+MAX_FRAMES_PER_ACTION = 1000
+MAX_FINDINGS_PER_ACTION = 1000
+FrameId = Annotated[str, StringConstraints(pattern=r"^[0-9]{1,12}$")]
+FindingId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]{1,80}$")]
 
 
 # How long a COMPLETED run may take to have its results stored before the check is called failed.
@@ -44,9 +49,33 @@ class QualityCheckRun(CamelModel):
     error: str | None = None
 
 
+class QualityFinding(CamelModel):
+    """One thing the check found. ``id`` is made by the server; ``code`` is from a closed set (``other`` for a sentence it does not know)."""
+
+    id: str
+    object_id: int | None = None
+    code: str
+    severity: Literal["error", "warning"]
+    text: str
+    status: IssueStatus
+
+
+class QualityIssueItem(CamelModel):
+    """A flagged frame: its findings, and its status (pending until every finding in it is decided)."""
+
+    model_config = ConfigDict(alias_generator=CamelModel.model_config["alias_generator"], populate_by_name=True, extra="allow")
+
+    frame_id: str
+    file_name: str | None = None
+    errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    status: IssueStatus = "pending"
+    findings: list[QualityFinding] = Field(default_factory=list)
+
+
 class QualityIssuePage(CamelModel):
     summary: dict[str, Any] | None = None
-    items: list[dict[str, Any]]
+    items: list[QualityIssueItem]
     total: int
     next_cursor: str | None = None
 
@@ -55,14 +84,16 @@ class QualityIssueAction(StrictRequest):
     """What to do with the listed frames."""
 
     action: Literal["accept", "ignore", "mark-not-visible", "mark-reannotated", "restore", "reset"]
-    frame_ids: list[str] = Field(default_factory=list, max_length=MAX_FRAMES_PER_ACTION)
-    object_id: int | None = Field(default=None, ge=0)
+    frame_ids: list[FrameId] = Field(default_factory=list, max_length=MAX_FRAMES_PER_ACTION)
+    # Decide single findings instead of whole frames (send one of the two). Ids come from the listed findings.
+    finding_ids: list[FindingId] | None = Field(default=None, max_length=MAX_FINDINGS_PER_ACTION)
+    object_id: int | None = Field(default=None, ge=0, le=100000)
 
 
 class QualityIssueChange(CamelModel):
     action: str
     applied: list[str]
-    skipped: list[str] = Field(default_factory=list)
+    skipped: list[str] = Field(default_factory=list)  # applied holds finding ids when the request named findingIds
 
 
 def _view(run, entry: dict[str, Any] | None = None) -> QualityCheckRun:
@@ -156,7 +187,7 @@ async def list_quality_issues(
     start = (page - 1) * limit
     return QualityIssuePage(
         summary=entry.get("summary"),
-        items=issues[start:start + limit],
+        items=[QualityIssueItem.model_validate(with_findings(i)) for i in issues[start:start + limit]],
         total=len(issues),
         next_cursor=encode_cursor(page + 1) if start + limit < len(issues) else None,
     )
@@ -170,6 +201,8 @@ async def change_quality_issues(
     """One endpoint for every reviewer action.
 
     * ``accept`` / ``ignore`` apply to the listed frames; ``ignore`` removes them from the dataset.
+    * ``findingIds`` (instead of ``frameIds``) decides single findings: a frame stays pending until every finding in it is decided.
+      An unknown finding id is a 404 and nothing is written. ``ignore`` (and its ``restore``) always act on the whole frame.
     * ``mark-not-visible`` needs ``objectId``: that object is left out of those frames.
     * ``mark-reannotated`` records that the listed frames were re-anchored (they leave the to-check list).
     * ``restore`` puts the listed frames back to pending.
@@ -181,15 +214,19 @@ async def change_quality_issues(
             before = (await service.get_reannotation(job_id) or {}).get("issues") or []
             await service.reset_quality_check(job_id)
             return QualityIssueChange(action="reset", applied=[str(i.get("frameId")) for i in before])
-        if not body.frame_ids:
+        if body.finding_ids is not None and body.frame_ids:
+            raise HTTPException(status_code=400, detail="Send frameIds or findingIds, not both.")
+        if not body.frame_ids and not body.finding_ids:
             raise HTTPException(status_code=400, detail="frameIds must not be empty.")
         if body.action == "restore":
-            result = await service.restore_issue_actions(job_id, body.frame_ids, body.object_id)
+            result = await service.restore_issue_actions(job_id, body.frame_ids, body.object_id, body.finding_ids)
             return QualityIssueChange(action="restore", applied=result["restored"], skipped=result["skipped"])
         service_action = {"accept": "accepted", "ignore": "ignored", "mark-not-visible": "not_visible", "mark-reannotated": "reannotated"}[body.action]
-        result = await service.apply_issue_actions_bulk(job_id, service_action, body.frame_ids, body.object_id)
+        result = await service.apply_issue_actions_bulk(job_id, service_action, body.frame_ids, body.object_id, body.finding_ids)
         return QualityIssueChange(action=body.action, applied=result["applied"], skipped=result.get("skipped", []))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except JobBusy as exc:
+        raise HTTPException(status_code=429, detail="Another change to this job is in progress; try again.") from exc

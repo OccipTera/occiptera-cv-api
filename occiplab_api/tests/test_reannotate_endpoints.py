@@ -661,7 +661,7 @@ def test_v1_restoring_clears_the_exclusion_and_returns_the_frame_to_pending(env)
 
 def test_v1_restoring_one_object_leaves_the_others_not_visible(env):
     client, container, upload_root, _ = env
-    dataset_dir = _seed_completed_job(container, "job-obj", upload_root, OBJECTS)
+    dataset_dir = _seed_completed_job(container, "job-obj", upload_root, TWO_OBJECTS)
     frame_id = _flag_frame(client, "job-obj", dataset_dir, frame=1)
     for object_id in (1, 2):
         _patch(client, "job-obj", {"action": "mark-not-visible", "frameIds": [frame_id], "objectId": object_id})
@@ -748,3 +748,236 @@ def test_v1_a_later_check_never_deletes_files_and_keeps_the_exclusions(env):
     _run_check(client, "job-mat")
     assert (dataset_dir / "labels" / f"{frame_id}.txt").exists()
     assert int(frame_id) in _exclusions(dataset_dir)["ignoredFrames"]
+
+
+# ---------------------------------------------------------------------------
+# Findings as data, and a decision for each one (#848)
+# ---------------------------------------------------------------------------
+
+def _findings(client, job, frame_id):
+    items = client.get(f"/api/v1/jobs/{job}/quality-issues", params={"limit": 200}).json()["items"]
+    return next(i for i in items if i["frameId"] == frame_id)
+
+
+def _two_objects_on_one_frame(client, container, upload_root, job):
+    """Object 1's mask is tiny and object 2 has no mask on frame 1: two objects flagged on one frame."""
+    dataset_dir = _seed_completed_job(container, job, upload_root, TWO_OBJECTS)
+    frame_id = _flag_frame(client, job, dataset_dir, frame=1)
+    issue = _findings(client, job, frame_id)
+    codes = {(f["objectId"], f["code"]) for f in issue["findings"]}
+    assert {(1, "mask_too_small"), (2, "mask_missing")} <= codes
+    return dataset_dir, frame_id, issue
+
+
+def test_findings_come_with_an_id_object_code_severity_and_text(env):
+    client, container, upload_root, _ = env
+    _, frame_id, issue = _two_objects_on_one_frame(client, container, upload_root, "job-f1")
+    first = issue["findings"][0]
+    assert set(first) == {"id", "objectId", "code", "severity", "text", "status"}
+    assert first["status"] == "pending" and first["severity"] == "error"
+    assert len({f["id"] for f in issue["findings"]}) == len(issue["findings"])
+    assert issue["errors"]  # the sentences stay as they were
+
+
+def test_accepting_one_of_two_flagged_objects_leaves_the_frame_pending_and_publishing_blocked(env):
+    client, container, upload_root, _ = env
+    _, frame_id, issue = _two_objects_on_one_frame(client, container, upload_root, "job-f2")
+    one = next(f for f in issue["findings"] if f["objectId"] == 1)
+    two = next(f for f in issue["findings"] if f["objectId"] == 2)
+
+    res = _patch(client, "job-f2", {"action": "accept", "findingIds": [one["id"]]})
+    assert res.status_code == 200 and res.json()["applied"] == [one["id"]]
+    after = _findings(client, "job-f2", frame_id)
+    assert after["status"] == "pending"
+    assert {f["id"]: f["status"] for f in after["findings"]}[one["id"]] == "accepted"
+    assert {f["id"]: f["status"] for f in after["findings"]}[two["id"]] == "pending"
+    check = client.get("/api/v1/jobs/job-f2/publish-check").json()
+    assert check["ready"] is False and bool(check["blockers"])
+
+    rest = [f["id"] for f in issue["findings"] if f["id"] != one["id"]]
+    _patch(client, "job-f2", {"action": "accept", "findingIds": rest[:-1]})
+    assert _findings(client, "job-f2", frame_id)["status"] == "pending"  # one is still undecided
+    _patch(client, "job-f2", {"action": "accept", "findingIds": rest[-1:]})
+    assert _findings(client, "job-f2", frame_id)["status"] == "accepted"
+    # Taking one decision back reopens the frame.
+    _patch(client, "job-f2", {"action": "restore", "findingIds": [two["id"]]})
+    assert _findings(client, "job-f2", frame_id)["status"] == "pending"
+
+
+def test_an_unknown_finding_id_is_a_404_and_writes_nothing(env):
+    client, container, upload_root, _ = env
+    dataset_dir, frame_id, issue = _two_objects_on_one_frame(client, container, upload_root, "job-f3")
+    real = issue["findings"][0]["id"]
+    before = client.get("/api/v1/jobs/job-f3/quality-issues", params={"limit": 200}).json()
+    for action in ("accept", "ignore", "mark-not-visible", "restore"):
+        body = {"action": action, "findingIds": [real, "000001.9.mask_missing"]}
+        assert _patch(client, "job-f3", body).status_code == 404, action
+    assert client.get("/api/v1/jobs/job-f3/quality-issues", params={"limit": 200}).json() == before
+    assert not (dataset_dir / "review" / "exclusions.json").exists()
+
+
+def test_a_finding_of_another_job_is_not_found_in_this_one(env):
+    client, container, upload_root, _ = env
+    _, _, issue_a = _two_objects_on_one_frame(client, container, upload_root, "job-f4a")
+    _two_objects_on_one_frame(client, container, upload_root, "job-f4b")
+    # Same frame, object and code make the same id, and it is looked up in this job only: a job without the check has none.
+    _seed_completed_job(container, "job-f4c", upload_root, TWO_OBJECTS)
+    res = _patch(client, "job-f4c", {"action": "accept", "findingIds": [issue_a["findings"][0]["id"]]})
+    assert res.status_code == 404
+
+
+def test_findings_and_frames_are_bounded(env):
+    client, container, upload_root, _ = env
+    _two_objects_on_one_frame(client, container, upload_root, "job-f5")
+    assert _patch(client, "job-f5", {"action": "accept", "findingIds": ["a"] * 1001}).status_code == 422
+    assert _patch(client, "job-f5", {"action": "accept", "frameIds": ["000001"] * 1001}).status_code == 422
+    assert _patch(client, "job-f5", {"action": "accept", "findingIds": ["x" * 81]}).status_code == 422
+    assert _patch(client, "job-f5", {"action": "accept", "findingIds": ["a b/../"]}).status_code == 422
+    assert _patch(client, "job-f5", {"action": "accept", "frameIds": ["../etc"]}).status_code == 422
+    assert _patch(client, "job-f5", {"action": "accept", "frameIds": ["1" * 13]}).status_code == 422
+    assert _patch(client, "job-f5", {"action": "accept", "findingIds": []}).status_code == 400
+    assert _patch(client, "job-f5", {"action": "accept", "findingIds": ["a"], "frameIds": ["000001"]}).status_code == 400
+
+
+def test_ignoring_a_finding_leaves_out_the_whole_frame_and_so_does_its_undo(env):
+    client, container, upload_root, _ = env
+    dataset_dir, frame_id, issue = _two_objects_on_one_frame(client, container, upload_root, "job-f6")
+    one = next(f for f in issue["findings"] if f["objectId"] == 1)
+    two = next(f for f in issue["findings"] if f["objectId"] == 2)
+    assert _patch(client, "job-f6", {"action": "ignore", "findingIds": [one["id"]]}).status_code == 200
+    assert int(frame_id) in _exclusions(dataset_dir)["ignoredFrames"]
+    assert _findings(client, "job-f6", frame_id)["status"] == "ignored"
+    # Undoing it on the other finding brings the whole frame back.
+    assert _patch(client, "job-f6", {"action": "restore", "findingIds": [two["id"]]}).status_code == 200
+    assert int(frame_id) not in _exclusions(dataset_dir)["ignoredFrames"]
+    assert _findings(client, "job-f6", frame_id)["status"] == "pending"
+
+
+def test_marking_an_object_not_visible_does_not_bring_back_an_ignored_frame(env):
+    client, container, upload_root, _ = env
+    dataset_dir = _seed_completed_job(container, "job-f7", upload_root, OBJECTS)
+    frame_id = _flag_frame(client, "job-f7", dataset_dir, frame=1)
+    _patch(client, "job-f7", {"action": "ignore", "frameIds": [frame_id]})
+    _patch(client, "job-f7", {"action": "mark-not-visible", "frameIds": [frame_id], "objectId": 1})
+    exclusions = _exclusions(dataset_dir)
+    assert int(frame_id) in exclusions["ignoredFrames"] and 1 in exclusions["notVisible"][str(int(frame_id))]
+    assert _status_of(client, "job-f7", frame_id) == "ignored"
+
+
+def test_apply_frame_actions_not_visible_keeps_an_ignored_frame_ignored(env):
+    from occiplab_api.services.quality_service import QualityService
+
+    _, container, upload_root, _ = env
+    dataset_dir = upload_root / "tracking" / "job-f8"
+    dataset_dir.mkdir(parents=True)
+    service = QualityService(container)
+    service.apply_frame_actions(dataset_dir, [("000003", "ignored", None)])
+    service.apply_frame_actions(dataset_dir, [("000003", "not_visible", 1)])
+    assert _exclusions(dataset_dir)["ignoredFrames"] == [3]
+
+
+def test_an_old_client_that_sends_only_frame_ids_behaves_as_before(env):
+    client, container, upload_root, _ = env
+    dataset_dir, frame_id, issue = _two_objects_on_one_frame(client, container, upload_root, "job-f9")
+    res = _patch(client, "job-f9", {"action": "accept", "frameIds": [frame_id]})
+    assert res.status_code == 200 and res.json()["applied"] == [frame_id]
+    done = _findings(client, "job-f9", frame_id)
+    assert done["status"] == "accepted" and {f["status"] for f in done["findings"]} == {"accepted"}
+    assert _patch(client, "job-f9", {"action": "restore", "frameIds": [frame_id]}).status_code == 200
+    assert {f["status"] for f in _findings(client, "job-f9", frame_id)["findings"]} == {"pending"}
+
+
+def test_two_decisions_at_the_same_time_are_both_kept(env):
+    import concurrent.futures
+
+    client, container, upload_root, _ = env
+    _, frame_id, issue = _two_objects_on_one_frame(client, container, upload_root, "job-f10")
+    ids = [f["id"] for f in issue["findings"][:2]]
+    assert len(ids) == 2
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(lambda fid: _patch(client, "job-f10", {"action": "accept", "findingIds": [fid]}), ids))
+    assert [r.status_code for r in results] == [200, 200]
+    statuses = {f["id"]: f["status"] for f in _findings(client, "job-f10", frame_id)["findings"]}
+    assert all(statuses[fid] == "accepted" for fid in ids)
+
+
+def test_an_old_record_takes_each_finding_status_from_its_frame():
+    from occiplab_api.services.quality_findings import findings_of
+
+    old = {"frameId": "000004", "errors": ["obj1: mask is extremely small (3 px)", "obj2: no mask found but object is expected to be visible"],
+           "warnings": [], "status": "accepted"}
+    assert [f["status"] for f in findings_of(old)] == ["accepted", "accepted"]
+    assert [f["status"] for f in findings_of({**old, "status": "pending"})] == ["pending", "pending"]
+
+
+def test_ignoring_or_hiding_on_an_unknown_frame_or_object_writes_nothing(env):
+    client, container, upload_root, _ = env
+    dataset_dir = _seed_completed_job(container, "job-g1", upload_root, OBJECTS)
+    frame_id = _flag_frame(client, "job-g1", dataset_dir, frame=1)
+    before = client.get("/api/v1/jobs/job-g1/quality-issues", params={"limit": 200}).json()
+    assert _patch(client, "job-g1", {"action": "ignore", "frameIds": [frame_id, "000777"]}).status_code == 404
+    assert _patch(client, "job-g1", {"action": "mark-not-visible", "frameIds": ["000777"], "objectId": 1}).status_code == 404
+    assert _patch(client, "job-g1", {"action": "mark-not-visible", "frameIds": [frame_id], "objectId": 99}).status_code == 400
+    assert _patch(client, "job-g1", {"action": "mark-not-visible", "frameIds": [frame_id], "objectId": 100001}).status_code == 422
+    assert client.get("/api/v1/jobs/job-g1/quality-issues", params={"limit": 200}).json() == before
+    assert not (dataset_dir / "review" / "exclusions.json").exists()
+
+
+def test_reset_and_clear_run_under_the_job_lock(env):
+    import asyncio
+
+    from occiplab_api.application import job_lock
+    from occiplab_api.services.quality_service import QualityService
+
+    client, container, upload_root, _ = env
+    dataset_dir = _seed_completed_job(container, "job-g2", upload_root, OBJECTS)
+    _flag_frame(client, "job-g2", dataset_dir, frame=1)
+    service = QualityService(container)
+    held: list[bool] = []
+    original = service._reannotation_repo.delete
+
+    def spy(job_id):
+        held.append(job_lock._local[job_id].locked())
+        return original(job_id)
+
+    service._c.reannotation_repo.delete = spy
+    asyncio.run(service.clear_quality("job-g2"))
+    asyncio.run(service.reset_quality_check("job-g2"))
+    assert held == [True, True]
+
+
+def test_a_finished_check_waits_for_a_busy_job_instead_of_failing(env):
+    import asyncio
+    import contextlib
+    import json
+    from types import SimpleNamespace
+
+    from occiplab_api.application.job_lock import JobBusy
+    from occiplab_api.services.quality_service import QualityService
+
+    client, container, upload_root, _ = env
+    _seed_completed_job(container, "job-g3", upload_root, OBJECTS)
+    service = QualityService(container)
+    key = "scratch/job-g3-result.json"
+    result = {"total": 3, "good": 2, "bad": 1, "results": {"1": {"errors": ["obj1: mask is extremely small (3 px)"], "warnings": [], "frame_name": "000001"}}}
+    container.blob_client.upload_bytes(json.dumps(result).encode(), container.settings.blob.dataset_container, key, "application/json")
+    calls = {"n": 0}
+    real = service._job_lock
+
+    def flaky(job_id, wait_seconds=5.0):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            @contextlib.asynccontextmanager
+            async def busy():
+                raise JobBusy(job_id)
+                yield
+            return busy()
+        return real(job_id, wait_seconds)
+
+    service._job_lock = flaky
+    run = SimpleNamespace(job_id="job-g3", attempt_id="run1", result={"resultKey": key}, state=SimpleNamespace(value="COMPLETED"))
+    asyncio.run(service._on_run_completed(run))
+    assert calls["n"] == 2
+    assert not isinstance(service._outcomes["run1"], Exception)
+    entry = asyncio.run(service.get_reannotation("job-g3"))
+    assert entry["runId"] == "run1" and entry["issues"][0]["frameId"] == "000001"
