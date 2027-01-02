@@ -334,7 +334,7 @@ async def _tools_of(
     request: Request, run: dict[str, Any], user: User, pools: set[str], limit: asyncio.Semaphore,
 ) -> tuple[list[str], tuple[str, str] | None]:
     """``(tools, try refusal)`` of one run. The run's dispatch row and package facts are read once and shared by both tools; a tool that
-    cannot be checked is simply not offered (and Try then says the weights are not there)."""
+    cannot be checked is simply not offered, and no reason is given, so a passing storage error is not shown as a fact about the model."""
     from occiplab_api.services import machine_model_runs as machine_runs
     from occiplab_api.services.evaluation_service import service_for
     from occiplab_api.services.prediction_service import NOT_YET, service_for as prediction_for
@@ -348,7 +348,7 @@ async def _tools_of(
             refusal = await prediction_for(container).refusal(run["runId"], user, facts=facts, trained=trained, pools=pools)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Could not tell what run %s can be used with: %s", run["runId"], type(exc).__name__)
-        return [], ("weights", "This model has no trained weights to run.")
+        return [], None
     return (["evaluate"] if can else []) + ([] if refusal else ["try"]), refusal
 
 
