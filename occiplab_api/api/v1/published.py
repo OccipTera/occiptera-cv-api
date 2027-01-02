@@ -7,6 +7,8 @@ stored under the job that made it, so each route finds that job from the dataset
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
@@ -40,6 +42,8 @@ from occiplab_api.services.training_comparison import TrainingComparison, Traini
 from occiplab_api.services.version_images_service import BUILD_RETRY_AFTER_SECONDS, BuildBusy, ImagesUnavailable, VersionGone
 from occiplab_api.services.version_service import VersionInUse
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(tags=["Datasets"])
 one = APIRouter(prefix="/api/v1/datasets/{dataset_id}", dependencies=[Depends(require_dataset_access)])
 
@@ -48,6 +52,23 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 class RenameDataset(StrictRequest):
     name: Name
+
+
+class HealthHeadline(CamelModel):
+    """The headline of a saved health document: its title, its text and the next step it names."""
+
+    title: str
+    text: str
+    next_step: str
+
+
+class DatasetHealthSummary(CamelModel):
+    """The saved health check of the newest ready version, as the dataset list shows it. ``state`` is always ``ready``:
+    a check that is queued, running or failed has no saved document, so it is not shown here."""
+
+    state: Literal["ready"]
+    headline: HealthHeadline | None = None
+    warnings: int = 0
 
 
 class DatasetView(CamelModel):
@@ -70,6 +91,10 @@ class DatasetView(CamelModel):
     outputs_count: int = 0
     # The newest ready version's total size; null until it is measured.
     size_bytes: int | None = None
+    # The newest ready version's saved health check; null when it has none (never checked, unreadable, no ready version).
+    health: DatasetHealthSummary | None = None
+    # Up to four images of the newest ready version; null when there is no ready version.
+    samples: list[VersionImage] | None = None
 
 
 class DatasetList(CamelModel):
@@ -113,6 +138,9 @@ class VersionImage(CamelModel):
     job_id: str
     # A path of the signed-in content route, or null when there is no picture (see ``pictures`` of the page).
     preview_url: str | None = None
+
+
+DatasetView.model_rebuild()  # ``DatasetView.samples`` names this model, which is defined below it
 
 
 class ImagePictures(CamelModel):
@@ -188,7 +216,7 @@ def _version_view(version: dict[str, Any]) -> dict[str, Any]:
     return {**version, "error": version.get("error") or None}
 
 
-async def _dataset_view(request: Request, dataset: dict[str, Any]) -> dict[str, Any]:
+async def _dataset_view(request: Request, dataset: dict[str, Any], user: User) -> dict[str, Any]:
     versions = await get_version_service(request).list_for_dataset(dataset)
     ready = [v for v in versions if v["state"] == "ready"]
     newest = (ready or versions or [None])[0]
@@ -201,6 +229,7 @@ async def _dataset_view(request: Request, dataset: dict[str, Any]) -> dict[str, 
         for output in await outputs_api._outputs(request, job_id, None):
             if output["versionId"] in {v["versionId"] for v in versions}:
                 outputs += 1
+    health, samples = await _list_extras(request, user, ready[0] if ready else None)
     return {
         **dataset, "sourceVideo": first_job.video_file if first_job else None,
         "jobName": job_service.display_name(first_job) if first_job else None, "jobDeleted": first_job is None,
@@ -210,7 +239,32 @@ async def _dataset_view(request: Request, dataset: dict[str, Any]) -> dict[str, 
         "outputsCount": outputs,
         # The newest ready version's size; null when there is no ready version or its size is not measured yet.
         "sizeBytes": newest["sizeBytes"] if newest is not None and newest["state"] == "ready" else None,
+        "health": health, "samples": samples,
     }
+
+
+async def _list_extras(
+    request: Request, user: User, version: dict[str, Any] | None,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]] | None]:
+    """``(health summary, sample images)`` of the newest ready version, or ``(None, None)`` when there is none.
+
+    Each side is read on its own: a failure inside one is logged and leaves its field null, so the listing never fails
+    because of them. The health side reads only the saved document (never a run, never a start); the samples side reads
+    only the saved index (a missing one starts a background build, never an inline one).
+    """
+    if version is None:
+        return None, None
+    health: dict[str, Any] | None = None
+    samples: list[dict[str, Any]] | None = None
+    try:
+        health = await request.app.state.container.services["health"].saved_summary(version["jobId"], version["versionId"])
+    except Exception:
+        logger.warning("Could not read the health summary of version %s", version["versionId"], exc_info=True)
+    try:
+        samples = await request.app.state.container.services["version_images"].samples(user, version)
+    except Exception:
+        logger.warning("Could not read the sample images of version %s", version["versionId"], exc_info=True)
+    return health, samples
 
 
 async def _version(request: Request, dataset: dict[str, Any], version_id: str) -> dict[str, Any]:
@@ -224,7 +278,14 @@ async def _version(request: Request, dataset: dict[str, Any], version_id: str) -
             summary="Your datasets, newest first")
 async def list_datasets(request: Request, user: User = Depends(get_current_user)):
     datasets = request.app.state.container.services["datasets"]
-    views = [await _dataset_view(request, d) for d in await datasets.list_for_user(user)]
+    rows = await datasets.list_for_user(user)
+    semaphore = asyncio.Semaphore(8)
+
+    async def bounded(dataset: dict[str, Any]) -> dict[str, Any]:
+        async with semaphore:
+            return await _dataset_view(request, dataset, user)
+
+    views = list(await asyncio.gather(*(bounded(d) for d in rows)))  # gather keeps the order of the datasets
     for view in views:
         newest = view.get("newestVersion")
         if newest is not None and newest["state"] == "ready" and newest.get("sizeBytes") is None:
@@ -234,18 +295,21 @@ async def list_datasets(request: Request, user: User = Depends(get_current_user)
 
 
 @one.get("", response_model=DatasetView, operation_id="datasets_get", summary="Get a dataset")
-async def get_dataset(dataset_id: str, request: Request, dataset: dict = Depends(require_dataset_access)):
-    return await _dataset_view(request, dataset)
+async def get_dataset(
+    dataset_id: str, request: Request, dataset: dict = Depends(require_dataset_access), user: User = Depends(get_current_user),
+):
+    return await _dataset_view(request, dataset, user)
 
 
 @one.patch("", response_model=DatasetView, operation_id="datasets_rename", summary="Rename a dataset")
 async def rename_dataset(
     dataset_id: str, body: RenameDataset, request: Request, dataset: dict = Depends(require_dataset_access),
+    user: User = Depends(get_current_user),
 ):
     renamed = await request.app.state.container.services["datasets"].rename(dataset_id, body.name)
     if renamed is None:
         raise HTTPException(status_code=404, detail="Dataset not found.")
-    return await _dataset_view(request, renamed)
+    return await _dataset_view(request, renamed, user)
 
 
 @one.get("/versions", response_model=DatasetVersionList, operation_id="datasets_versions",

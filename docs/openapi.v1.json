@@ -979,6 +979,36 @@
         "title": "DatasetFilePage",
         "type": "object"
       },
+      "DatasetHealthSummary": {
+        "description": "The saved health check of the newest ready version, as the dataset list shows it. ``state`` is always ``ready``:\na check that is queued, running or failed has no saved document, so it is not shown here.",
+        "properties": {
+          "headline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HealthHeadline"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "const": "ready",
+            "title": "State",
+            "type": "string"
+          },
+          "warnings": {
+            "default": 0,
+            "title": "Warnings",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "DatasetHealthSummary",
+        "type": "object"
+      },
       "DatasetList": {
         "properties": {
           "items": {
@@ -1300,6 +1330,16 @@
             "title": "Framecount",
             "type": "integer"
           },
+          "health": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetHealthSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "jobDeleted": {
             "default": false,
             "title": "Jobdeleted",
@@ -1334,6 +1374,20 @@
             "default": 0,
             "title": "Outputscount",
             "type": "integer"
+          },
+          "samples": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/VersionImage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Samples"
           },
           "sizeBytes": {
             "anyOf": [
@@ -2346,6 +2400,30 @@
           "truncated"
         ],
         "title": "HealthDocument",
+        "type": "object"
+      },
+      "HealthHeadline": {
+        "description": "The headline of a saved health document: its title, its text and the next step it names.",
+        "properties": {
+          "nextStep": {
+            "title": "Nextstep",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "text",
+          "nextStep"
+        ],
+        "title": "HealthHeadline",
         "type": "object"
       },
       "Histogram": {
