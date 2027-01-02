@@ -46,6 +46,17 @@ def test_the_training_models_listing_carries_the_display_names(versions_env):
         assert items[model.id]["name"] == model.name
 
 
+def test_the_training_models_listing_carries_the_hint_only_when_the_model_has_one(versions_env):
+    client, _ = versions_env
+    items = {item["id"]: item for item in client.get("/api/v1/catalog/training-models").json()}
+    for model in load_catalog().training_models:
+        if model.hint:
+            assert items[model.id]["hint"] == model.hint
+        else:
+            assert "hint" not in items[model.id]
+    assert any("hint" in item for item in items.values())
+
+
 def test_the_training_models_listing_carries_the_family(versions_env):
     client, _ = versions_env
     items = client.get("/api/v1/catalog/training-models").json()
