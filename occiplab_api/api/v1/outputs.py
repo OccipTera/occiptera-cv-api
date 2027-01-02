@@ -28,6 +28,7 @@ from occiplab_api.auth.ownership import ensure_run_numbers
 from occiplab_api.dependencies import (
     get_current_user,
     get_job_service,
+    get_package_service,
     get_training_service,
     get_version_service,
 )
@@ -89,7 +90,9 @@ class LibraryModel(CamelModel):
     final_metrics: dict[str, Any] | None = None
     size_bytes: int | None = None
     family: str | None = Field(default=None, description="The training family of the run's model (its settings, else the base model's); null when it cannot be read")
-    tools: list[str] = Field(default_factory=list, description="Tools this model can be used with: evaluate (trained on a machine, in a family that can be scored)")
+    tools: list[str] = Field(default_factory=list, description="Tools this model can be used with: evaluate (trained on a machine, in a family that can be scored) and try (when nothing refuses a start)")
+    try_reason: str | None = Field(default=None, description="Why this model cannot be tried now (licence, family, weights, not-yet or no-machine); null when tools has try")
+    try_message: str | None = Field(default=None, description="The sentence for try_reason; what a refused start would say")
 
 
 def _runs(request: Request):
@@ -294,10 +297,11 @@ async def library_models(request: Request, user: User = Depends(get_current_user
         qualifying.append((run, found, (metrics or {}).get("finalMetrics")))
     limit = asyncio.Semaphore(_SIZE_READS_AT_ONCE)
     sizes = await asyncio.gather(*(_model_size(request, run["runId"], limit) for run, _, _ in qualifying))
-    evaluable = await asyncio.gather(*(_can_evaluate(request, run, limit) for run, _, _ in qualifying))
+    pools = await _try_pools(request, user) if qualifying else set()
+    checked = await asyncio.gather(*(_tools_of(request, run, user, pools, limit) for run, _, _ in qualifying))
     return [
-        _model_row(run, found, final_metrics, size, ["evaluate"] if can else [])
-        for ((run, found, final_metrics), size, can) in zip(qualifying, sizes, evaluable)
+        _model_row(run, found, final_metrics, size, tools, refusal)
+        for ((run, found, final_metrics), size, (tools, refusal)) in zip(qualifying, sizes, checked)
     ]
 
 
@@ -319,16 +323,33 @@ async def _model_size(request: Request, run_id: str, limit: asyncio.Semaphore) -
         return None
 
 
-async def _can_evaluate(request: Request, run: dict[str, Any], limit: asyncio.Semaphore) -> bool:
-    """Whether the run is offered the evaluate tool; a run that cannot be checked is simply not offered it."""
-    from occiplab_api.services.evaluation_service import service_for
+async def _try_pools(request: Request, user: User) -> set[str]:
+    """The pools where one of the caller's machines can take a try-out: one machine listing for the whole list."""
+    from occiplab_api.services import machine_model_runs as machine_runs
 
+    return await machine_runs.ready_pools(request.app.state.container, int(user.user_id), JobKind.MODEL_PREDICT)
+
+
+async def _tools_of(
+    request: Request, run: dict[str, Any], user: User, pools: set[str], limit: asyncio.Semaphore,
+) -> tuple[list[str], tuple[str, str] | None]:
+    """``(tools, try refusal)`` of one run. The run's dispatch row and package facts are read once and shared by both tools; a tool that
+    cannot be checked is simply not offered, and no reason is given, so a passing storage error is not shown as a fact about the model."""
+    from occiplab_api.services import machine_model_runs as machine_runs
+    from occiplab_api.services.evaluation_service import service_for
+    from occiplab_api.services.prediction_service import NOT_YET, service_for as prediction_for
+
+    container = request.app.state.container
     try:
         async with limit:
-            return await service_for(request.app.state.container).can_evaluate(run)
+            facts = await get_package_service(request).facts(run["runId"])
+            trained = await machine_runs.training_dispatch(container, run.get("jobId"), run["runId"], strict=False, not_yet=NOT_YET)
+            can = await service_for(container).can_evaluate(run, facts=facts, trained=trained)
+            refusal = await prediction_for(container).refusal(run["runId"], user, facts=facts, trained=trained, pools=pools)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not tell whether run %s can be evaluated: %s", run["runId"], type(exc).__name__)
-        return False
+        logger.warning("Could not tell what run %s can be used with: %s", run["runId"], type(exc).__name__)
+        return [], None
+    return (["evaluate"] if can else []) + ([] if refusal else ["try"]), refusal
 
 
 def _family_of(run: dict[str, Any]) -> str | None:
@@ -341,6 +362,7 @@ def _family_of(run: dict[str, Any]) -> str | None:
 
 def _model_row(
     run: dict[str, Any], found: dict[str, Any], final_metrics: Any, size_bytes: int | None = None, tools: list[str] | None = None,
+    try_refusal: tuple[str, str] | None = None,
 ) -> dict[str, Any]:
     dataset, version = found["dataset"], found["version"]
     return {
@@ -349,6 +371,7 @@ def _model_row(
         "versionId": version["versionId"], "versionName": version["name"], "versionNumber": version["number"],
         "modelId": run.get("modelId"), "startedAt": run.get("startedAt"), "finishedAt": run.get("finishedAt"),
         "finalMetrics": final_metrics, "sizeBytes": size_bytes, "family": _family_of(run), "tools": tools or [],
+        "tryReason": try_refusal[0] if try_refusal else None, "tryMessage": try_refusal[1] if try_refusal else None,
     }
 
 
