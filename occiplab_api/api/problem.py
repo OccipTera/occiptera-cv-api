@@ -41,6 +41,7 @@ CODE_RULES: tuple[tuple[int, str, str, str], ...] = (
     # Specific phrases first — they also contain "dataset" / "object".
     (404, "tracked dataset", "reanchor.no_dataset", "The job has no tracked dataset to re-anchor from."),
     (404, "is not part of this job", "reanchor.object_not_found", "An object in the request is not part of the job."),
+    (409, "tracking a new object", "reanchor.machine_not_ready", "A new object can be tracked in the cloud, or on a machine with the latest tracking bundle."),
     (404, "dataset", "dataset.not_found", "The job has no dataset (yet)."),
     (404, "frame table", "video.frame_table_missing", "There is no frame table for the job's video (yet)."),
     (404, "no video", "video.not_found", "The job has no video."),

@@ -193,6 +193,9 @@ def _check_production(
 # groups of at most nine digits (no Unicode digits, no huge integers). The longest match is 39.
 VERSION_RE = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9}){0,3}")
 MAX_VERSION_LENGTH = 39
+# Bounds on object ids and on box values (source-video pixels), shared by the routes and the services that take them.
+MAX_OBJECT_ID = 100_000
+MAX_BOX_VALUE = 1_000_000.0
 
 
 def load_settings() -> Settings:

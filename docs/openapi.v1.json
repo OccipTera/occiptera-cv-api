@@ -397,18 +397,26 @@
         "additionalProperties": false,
         "properties": {
           "x1": {
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
             "title": "X1",
             "type": "number"
           },
           "x2": {
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
             "title": "X2",
             "type": "number"
           },
           "y1": {
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
             "title": "Y1",
             "type": "number"
           },
           "y2": {
+            "maximum": 1000000.0,
+            "minimum": -1000000.0,
             "title": "Y2",
             "type": "number"
           }
@@ -5400,10 +5408,13 @@
             "$ref": "#/components/schemas/BoxIn"
           },
           "objectId": {
+            "maximum": 100000.0,
+            "minimum": 0.0,
             "title": "Objectid",
             "type": "integer"
           },
           "startFrame": {
+            "maximum": 10000000.0,
             "minimum": 0.0,
             "title": "Startframe",
             "type": "integer"
@@ -5433,9 +5444,30 @@
             "title": "Jobid",
             "type": "string"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "operationId": {
             "title": "Operationid",
             "type": "string"
+          },
+          "place": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Placement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "title": "Status",

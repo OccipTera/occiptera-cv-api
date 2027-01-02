@@ -13,7 +13,9 @@ in-memory stream + WS endpoints were removed in Phase 6).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import math
 import re
 import shutil
 import time
@@ -26,12 +28,14 @@ from cvf_core.blob import keys as blob_keys
 from cvf_core.blob.client import BlobStorageError
 from cvf_core.domain.models import ObjectTrack, TrackingJob, TrackingJobStatus
 from cvf_core.domain.state_machine import TERMINAL, RunState
-from cvf_core.queue.messages import JobKind
+from cvf_core.queue.messages import JobKind, new_attempt_id
 from cvf_core.settings.tunables import get_tunables
 from occiplab_api import corrections
 from occiplab_api.activity import publish_run_end
 from occiplab_api.background import spawn
+from occiplab_api.compute import workloads as workloads_view
 from occiplab_api.compute.placement import Placement
+from occiplab_api.config import MAX_BOX_VALUE, MAX_OBJECT_ID
 from occiplab_api.config.container import Container
 from occiplab_api.dispatch.runs import RunRecord
 from occiplab_api.draft_files import remove_object_masks
@@ -173,6 +177,7 @@ def _worker_objects_payload(objects: list[ObjectTrack]) -> list[dict[str, Any]]:
 
 
 # ``reanchor-<26-char attempt id>-<job id>``: queue-dispatched re-anchors.
+_MASK_NAME = re.compile(r"(?:^|/)masks/\d{6}_obj(\d+)\.png$")
 _QUEUE_OPERATION = re.compile(r"reanchor-([0-9A-HJKMNP-TV-Z]{26})-(.+)")
 
 
@@ -182,6 +187,7 @@ class ReanchorRefused(Exception):
     JOB_NOT_FOUND = "job-not-found"
     NO_DATASET = "no-dataset"
     OBJECT_NOT_FOUND = "object-not-found"
+    MACHINE_NOT_READY = "machine-not-ready"
 
     def __init__(self, reason: str, message: str) -> None:
         super().__init__(message)
@@ -198,13 +204,13 @@ class _ReanchorRunListener:
         return None
 
     async def on_completed(self, run) -> None:
-        await self._service._end_reanchor(run)
+        await self._service._end_reanchor(run, finished=True)
 
     async def on_failed(self, run) -> None:
-        await self._service._end_reanchor(run)
+        await self._service._end_reanchor(run, finished=False)
 
     async def on_cancelled(self, run) -> None:
-        await self._service._end_reanchor(run)
+        await self._service._end_reanchor(run, finished=False)
 
 
 class _TrackingRunListener:
@@ -436,9 +442,47 @@ class TrackingService:
             runs.add_listener(JobKind.TRACKING_RUN, _TrackingRunListener(self))
             runs.add_listener(JobKind.REANCHOR_RUN, _ReanchorRunListener(self))
 
-    async def _end_reanchor(self, run) -> None:
-        """The objects of a finished re-anchor are tracked again: a failed one never published, so they still have their old results."""
-        await self._move_objects(run.job_id, TrackState.TRACKING, TrackState.TRACKED)
+    async def _end_reanchor(self, run, finished: bool = False) -> None:
+        """A re-anchor ended: its objects get their state back (#850).
+
+        A run that failed, was stopped or was refused puts every object back in the state it had, so a new object stays New and
+        publish stays blocked. A finished run tracks an object that had results again; an object that was New is Tracked only when
+        the dataset's ``objects.json`` lists it and the dataset has a mask of it. Then the quality check starts by itself.
+        """
+        job_id = run.job_id
+        try:
+            held = await self._objects.held_ids(job_id, run.attempt_id)
+            delivered: set[int] | None = None
+            if finished:
+                listed = await self._delivered_object_ids(job_id)
+                delivered = {oid for oid, prior in held.items() if prior is not TrackState.NEW or oid in listed}
+            ended = await self._objects.end_tracking(job_id, delivered, run.attempt_id)
+        except Exception:  # noqa: BLE001 - the run's own bookkeeping must not fail the worker's request
+            logger.warning("Could not settle the objects of the re-anchor of job %s", job_id, exc_info=True)
+            return
+        if finished and any(state is TrackState.TRACKED for state in ended.values()):
+            job = await self._jobs.get_job(job_id)
+            if job is not None and job.status != TrackingJobStatus.CANCELLED:
+                spawn(self._finish_with_quality_check(job_id, job), name=f"auto-qc-{job_id}")
+
+    async def _delivered_object_ids(self, job_id: str) -> set[int]:
+        """Objects the dataset lists in ``objects.json`` and has a mask of (``masks/<frame>_obj<id>.png``)."""
+        container = self._c.settings.blob.dataset_container
+        try:
+            raw = await asyncio.to_thread(self._blob.download_bytes, container, blob_keys.dataset_key(job_id, "objects.json"))
+            entries = json.loads(raw)
+            listed = {int(item["object_id"]) for item in entries if isinstance(item, dict) and "object_id" in item}
+            prefix = blob_keys.dataset_key(job_id, "masks/")
+            blobs = await asyncio.to_thread(self._blob.list_blobs, container, prefix)
+        except Exception:  # noqa: BLE001 - nothing is taken as delivered when the dataset cannot be read
+            logger.warning("Could not read the dataset of job %s to see which objects were tracked", job_id, exc_info=True)
+            return set()
+        with_masks = set()
+        for blob in blobs:
+            match = _MASK_NAME.search(str(blob["name"]))
+            if match:
+                with_masks.add(int(match.group(1)))
+        return listed & with_masks
 
     async def _on_run_progress(self, run) -> None:
         job = self._jobs.get_live(run.job_id)
@@ -773,7 +817,9 @@ class TrackingService:
     ) -> dict[str, Any]:
         """Queue one operation that re-anchors every object in ``items``.
 
-        Each item is ``{object_id, start_frame, bbox}``.
+        Each item is ``{object_id, start_frame, bbox}``. Objects are looked up in this job only. Returns the operation and the model
+        the run uses. A run with a new object (one with no results yet) goes to the cloud or to a machine whose tracking bundle has
+        the worker change; another machine is refused (``ReanchorRefused.MACHINE_NOT_READY``).
         """
         if not items:
             raise ValueError("items")
@@ -810,6 +856,8 @@ class TrackingService:
         prepared: list[dict[str, Any]] = []
         for item in items:
             target = by_id.get(int(item["object_id"]))
+            if not 0 <= int(item["object_id"]) <= MAX_OBJECT_ID:
+                raise ValueError("object")
             if target is None:
                 # The id came from the dataset's boxes, so it can be stale when the
                 # annotations changed after tracking (an object was deleted or
@@ -824,20 +872,24 @@ class TrackingService:
                 x1, y1, x2, y2 = (float(item["bbox"][key]) for key in ("x1", "y1", "x2", "y2"))
             except (KeyError, TypeError, ValueError) as exc:
                 raise ValueError("bbox") from exc
-            if not (x2 > x1 and y2 > y1):
+            if not all(math.isfinite(v) and abs(v) <= MAX_BOX_VALUE for v in (x1, y1, x2, y2)) or not (x2 > x1 and y2 > y1):
                 raise ValueError("bbox")
             prepared.append({
                 "object_id": target.object_id, "class_id": target.class_id,
                 "start_frame": int(item["start_frame"]), "bbox": {"x1": x1, "y1": y1, "x2": x2, "y2": y2},
             })
-        first = prepared[0]
+        for active in await runs.list_for_job(job_id):
+            if active.kind is JobKind.REANCHOR_RUN and active.state not in TERMINAL:
+                from occiplab_api.dispatch.service import RunConflict
 
-        # The corrections from the new start frame on described boxes that are about to be replaced, so they go with them.
-        dropped = 0
-        for item in prepared:
-            dropped += await asyncio.to_thread(
-                corrections.apply_drop, self._c.blob_client, self._c.settings.blob.dataset_container, job_id,
-                [item["object_id"]], item["start_frame"], lock_container=get_tunables().job_requests_container,
+                raise RunConflict("A re-anchor is already in progress for this job.")
+        first = prepared[0]
+        new_ids = [i["object_id"] for i in prepared if parse_state(by_id[i["object_id"]].track_state) is TrackState.NEW]
+        if new_ids and placement is not None and placement.is_machine and not workloads_view.bundle_supports_new_object_reanchor():
+            raise ReanchorRefused(
+                ReanchorRefused.MACHINE_NOT_READY,
+                "Tracking a new object needs the cloud, or a machine with the latest tracking bundle "
+                f"({workloads_view.REANCHOR_NEW_OBJECT_MIN_TRACKING_BUNDLE} or newer), which is not published yet. Run it in the cloud.",
             )
 
         operation_id = f"reanchor-{uuid.uuid4().hex}"
@@ -863,15 +915,31 @@ class TrackingService:
             "items": prepared,
             "modelId": job.model_id or "base_plus",
         }
-        await self._objects.set_states(job_id, [item["object_id"] for item in prepared], TrackState.TRACKING)
+        # Each object remembers the state it had: a run that does not finish gives it back.
+        # The run's attempt id is chosen first and written on each object, so only this run (or this refused start) gives them back.
+        attempt_id = new_attempt_id()
+        await self._objects.begin_tracking(job_id, [item["object_id"] for item in prepared], attempt_id)
         try:
-            run = await runs.start_run(job_id, JobKind.REANCHOR_RUN, job.user_id, request_payload, placement=placement)
+            run = await runs.start_run(
+                job_id, JobKind.REANCHOR_RUN, job.user_id, request_payload, placement=placement, attempt_id=attempt_id,
+            )
         except Exception:
-            await self._objects.set_states(job_id, [item["object_id"] for item in prepared], TrackState.TRACKED)
+            await self._objects.end_tracking(job_id, None, attempt_id)
             raise
+        # The run was accepted. Only now do the corrections from the new start frame on go: they described boxes that are replaced.
+        dropped = 0
+        for item in prepared:
+            try:
+                dropped += await asyncio.to_thread(
+                    corrections.apply_drop, self._c.blob_client, self._c.settings.blob.dataset_container, job_id,
+                    [item["object_id"]], item["start_frame"], lock_container=get_tunables().job_requests_container,
+                )
+            except Exception:  # noqa: BLE001 - the run is accepted and must not be reported as refused; the old corrections stay
+                logger.warning("Could not drop the corrections of object %s in job %s", item["object_id"], job_id, exc_info=True)
         # The operation id carries the attempt and the job, so the status
         # route can resolve and authorize it with no extra lookup table.
-        return {"operationId": f"reanchor-{run.attempt_id}-{job_id}", "status": "queued", "droppedCorrections": dropped}
+        return {"operationId": f"reanchor-{run.attempt_id}-{job_id}", "status": "queued", "droppedCorrections": dropped,
+                "model": request_payload["modelId"]}
 
     def reanchor_job_id(self, operation_id: str) -> str | None:
         """The dataset job a re-anchor operation belongs to (for ownership

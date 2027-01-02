@@ -45,6 +45,7 @@ from occiplab_api.application.annotations import (
 from occiplab_api.application.job_lock import JobBusy, job_write_lock
 from occiplab_api.audit import audit
 from occiplab_api.auth.access import require_job_access, require_video_access
+from occiplab_api.config import MAX_BOX_VALUE
 from occiplab_api.dependencies import (
     get_classes_service,
     get_current_user,
@@ -126,11 +127,14 @@ class ClassIn(StrictRequest):
     color: str = Field(default="#2563eb", max_length=32)
 
 
+BoxValue = Annotated[float, Field(allow_inf_nan=False, ge=-MAX_BOX_VALUE, le=MAX_BOX_VALUE)]
+
+
 class BoxIn(StrictRequest):
-    x1: float
-    y1: float
-    x2: float
-    y2: float
+    x1: BoxValue
+    y1: BoxValue
+    x2: BoxValue
+    y2: BoxValue
 
 
 class ReanchorIn(StrictRequest):
