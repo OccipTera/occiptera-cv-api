@@ -53,6 +53,7 @@ from occiplab_api.dispatch.service import RunConflict, RunLimitReached, RunNotFo
 from occiplab_api.services import machine_model_runs as machine_runs
 from occiplab_api.services.entitlements import allows
 from occiplab_api.services.model_package import _text
+from occiplab_api.services.training_service import effective_name, run_number
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -513,10 +514,14 @@ class PredictionService:
             except RunNotFound:
                 dispatch = None
         view: dict[str, Any] = {
-            "predictionId": prediction_id, "modelRunId": record["modelRunId"], "state": "QUEUED", "percent": 0.0, "stage": None,
+            "predictionId": prediction_id, "modelRunId": record["modelRunId"], "modelName": None, "modelRunNumber": None,
+            "state": "QUEUED", "percent": 0.0, "stage": None,
             "source": record["source"], "createdAt": record["createdAt"], "finishedAt": None, "error": None,
             "sourceJobId": record.get("sourceJobId"), "sourceName": None, "task": record["task"],
         }
+        model_row = await self._c.services["training"].run_row(record["modelRunId"])
+        if model_row is not None:
+            view["modelName"], view["modelRunNumber"] = effective_name(model_row), run_number(model_row)
         if record["source"] == "video":
             job = await self._source_job(record)
             if job is not None:

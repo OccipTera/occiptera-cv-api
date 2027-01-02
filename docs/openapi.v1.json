@@ -732,9 +732,27 @@
             ],
             "title": "Modelid"
           },
+          "name": {
+            "default": "",
+            "description": "The run's name (its owner's own, else the base model and the number)",
+            "title": "Name",
+            "type": "string"
+          },
           "runId": {
             "title": "Runid",
             "type": "string"
+          },
+          "runNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's number of the run",
+            "title": "Runnumber"
           },
           "settings": {
             "additionalProperties": true,
@@ -1646,6 +1664,12 @@
             ],
             "title": "Finishedat"
           },
+          "name": {
+            "default": "",
+            "description": "The model's name (its owner's own, else the base model and the number)",
+            "title": "Name",
+            "type": "string"
+          },
           "placement": {
             "description": "machine, cloud or unknown: where the model was trained (only machine can be evaluated yet)",
             "title": "Placement",
@@ -1654,6 +1678,18 @@
           "runId": {
             "title": "Runid",
             "type": "string"
+          },
+          "runNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's number of the model's training run",
+            "title": "Runnumber"
           },
           "sameVersion": {
             "description": "The model was trained on this very version",
@@ -1826,9 +1862,33 @@
             "title": "Family",
             "type": "string"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model's name now (renames show here); the base model alone once its run is deleted",
+            "title": "Name"
+          },
           "runId": {
             "title": "Runid",
             "type": "string"
+          },
+          "runNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's number of the model's training run; null once the run is deleted",
+            "title": "Runnumber"
           },
           "task": {
             "title": "Task",
@@ -3182,9 +3242,27 @@
             ],
             "title": "Modelid"
           },
+          "name": {
+            "default": "",
+            "description": "What the model is called: its owner's own name, else the base model and the number (yolo26n-28)",
+            "title": "Name",
+            "type": "string"
+          },
           "runId": {
             "title": "Runid",
             "type": "string"
+          },
+          "runNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's number of the training run; it never changes",
+            "title": "Runnumber"
           },
           "sizeBytes": {
             "anyOf": [
@@ -3601,9 +3679,27 @@
             ],
             "title": "Modelid"
           },
+          "name": {
+            "default": "",
+            "description": "What the model is called: its owner's own name, else the base model and the number (yolo26n-28)",
+            "title": "Name",
+            "type": "string"
+          },
           "runId": {
             "title": "Runid",
             "type": "string"
+          },
+          "runNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's number of the training run; it never changes",
+            "title": "Runnumber"
           },
           "settings": {
             "additionalProperties": true,
@@ -4400,9 +4496,33 @@
             ],
             "title": "Finishedat"
           },
+          "modelName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The model's name now (renames show here); null once its run is deleted",
+            "title": "Modelname"
+          },
           "modelRunId": {
             "title": "Modelrunid",
             "type": "string"
+          },
+          "modelRunNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's number of the model's training run; null once the run is deleted",
+            "title": "Modelrunnumber"
           },
           "percent": {
             "title": "Percent",
@@ -5254,6 +5374,22 @@
         "title": "RenameDataset",
         "type": "object"
       },
+      "RenameModel": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "1 to 80 characters after trimming, no control characters; empty or blank goes back to the default name",
+            "maxLength": 400,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "RenameModel",
+        "type": "object"
+      },
       "RetargetRun": {
         "additionalProperties": false,
         "description": "Where the run should go instead: ``{\"target\": {\"type\": \"cloud\"}}``. Only the cloud is offered:\na machine run can be moved to the cloud (\"run in the cloud instead\"); the\nother way is not, because a cloud run may already be picked up.",
@@ -5446,6 +5582,30 @@
           "kind": {
             "title": "Kind",
             "type": "string"
+          },
+          "modelName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The name of the model this run trained, evaluated or tried (training, evaluation and prediction runs)",
+            "title": "Modelname"
+          },
+          "modelRunNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's number of that model's training run",
+            "title": "Modelrunnumber"
           },
           "percent": {
             "default": 0.0,
@@ -6553,6 +6713,12 @@
             ],
             "title": "Modelpath"
           },
+          "name": {
+            "default": "",
+            "description": "What the run is called: its owner's own name, else the base model and the number (yolo26n-28)",
+            "title": "Name",
+            "type": "string"
+          },
           "percent": {
             "default": 0.0,
             "title": "Percent",
@@ -6576,6 +6742,18 @@
           "runId": {
             "title": "Runid",
             "type": "string"
+          },
+          "runNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's number of this run; it never changes. Null only while it is being given",
+            "title": "Runnumber"
           },
           "settings": {
             "additionalProperties": true,
@@ -6683,6 +6861,12 @@
             ],
             "title": "Modelpath"
           },
+          "name": {
+            "default": "",
+            "description": "What the run is called: its owner's own name, else the base model and the number (yolo26n-28)",
+            "title": "Name",
+            "type": "string"
+          },
           "percent": {
             "default": 0.0,
             "title": "Percent",
@@ -6706,6 +6890,18 @@
           "runId": {
             "title": "Runid",
             "type": "string"
+          },
+          "runNumber": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's number of this run; it never changes. Null only while it is being given",
+            "title": "Runnumber"
           },
           "settings": {
             "additionalProperties": true,
@@ -12478,6 +12674,53 @@
           }
         },
         "summary": "One trained model: what it was trained on and how it scored",
+        "tags": [
+          "Datasets"
+        ]
+      },
+      "patch": {
+        "description": "Sets the model's own name; two models may share one. An empty or blank name goes back to ``<base model>-<number>``.",
+        "operationId": "models_rename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameModel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Model"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not a model of yours."
+          },
+          "422": {
+            "description": "The name is longer than 80 characters or has control characters."
+          }
+        },
+        "summary": "Rename a model (empty goes back to the default name)",
         "tags": [
           "Datasets"
         ]

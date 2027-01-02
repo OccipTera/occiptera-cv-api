@@ -16,6 +16,7 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 
 from cvf_core.blob import keys
@@ -96,6 +97,24 @@ def _epoch_view(point: dict[str, Any]) -> dict[str, Any]:
             view[metric_id] = value
     return view
 
+def run_number(run: dict[str, Any]) -> int | None:
+    """The person's number of a run (1, 2, 3 ...), or None until it has been given one."""
+    value = run.get("runNumber")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def effective_name(run: dict[str, Any]) -> str:
+    """What a model is called: the name its owner gave it, else the base model and the run number (``yolo26n-28``)."""
+    custom = run.get("name")
+    if isinstance(custom, str) and custom.strip():
+        return custom.strip()
+    base = str(run.get("modelId") or "").strip()
+    number = run_number(run)
+    if base and number is not None:
+        return f"{base}-{number}"
+    return base or (f"model-{number}" if number is not None else "model")
+
+
 def run_family(run: dict[str, Any]) -> str:
     """The run's training family: its settings, else the base model's, else the contract's first family."""
     settings = run.get("settings")
@@ -141,6 +160,12 @@ class TrainingService:
         # run_id -> tenant_id (the owning job's user_id). Resolved lazily once
         # per run so the hot publish path never does a table read.
         self._run_tenant: dict[str, str] = {}
+        # One lock per person so two requests never fill in that person's numbers at once.
+        # Numbering and renaming assume ONE API process: the lock and the working set live in memory. (The table row is
+        # re-read before a number is given, so a second process can at worst skip a counter value, but it is not supported.)
+        self._number_locks: dict[str, asyncio.Lock] = {}
+        # Runs whose job is gone: nobody can be found as their owner except through a dataset that still names the job.
+        self._no_tenant: set[str] = set()
 
     # -- accessors ----------------------------------------------------------
 
@@ -325,6 +350,79 @@ class TrainingService:
         job_id = run.get("annotationJobId")
         return str(job_id) if job_id else None
 
+    # -- run numbers --------------------------------------------------------
+
+    def _assign_number_sync(self, run_id: str, user_id: str) -> int | None:
+        """Give a run its number unless its stored row already has one (the table is authoritative); persist it at once."""
+        row = self._training_repo.get_run(run_id)
+        if row is None:
+            return None
+        existing = row.get("runNumber")
+        if isinstance(existing, int) and not isinstance(existing, bool) and existing > 0:
+            return existing
+        counter = self._c.counter_repo
+        if counter is None:
+            return None
+        number = int(counter.allocate(f"run-number-{user_id}", 1))
+        self._training_repo.upsert_run({"PartitionKey": "runs", "RowKey": run_id, "runNumber": number})
+        return number
+
+    def _number_lock(self, user_id: int | str) -> asyncio.Lock:
+        return self._number_locks.setdefault(str(user_id), asyncio.Lock())
+
+    def _may_be_mine(self, run_id: str, run: dict[str, Any], uid: str, extra_job_ids: set[str] | None) -> bool:
+        """Whether an unnumbered run could be this person's, judged from what is already known (no reads)."""
+        if extra_job_ids and run.get("annotationJobId") in extra_job_ids:
+            return True
+        if run_id in self._no_tenant:
+            return False
+        tenant = self._run_tenant.get(run_id)
+        return tenant is None or tenant == uid
+
+    async def ensure_numbers(self, user_id: int | str, extra_job_ids: set[str] | None = None) -> None:
+        """Number the person's runs that have none yet, oldest first. Safe to repeat and to run twice at once: a number that
+        exists is never changed. ``extra_job_ids`` are jobs that are gone but still named by the person's datasets."""
+        await self._ensure_loaded()
+        uid = str(user_id)
+        if not any(
+            isinstance(r, dict) and run_number(r) is None and self._may_be_mine(rid, r, uid, extra_job_ids)
+            for rid, r in self._runs.items()
+        ):
+            return
+        async with self._number_lock(user_id):
+            await self._fill_numbers(uid, extra_job_ids)
+
+    async def _fill_numbers(self, uid: str, extra_job_ids: set[str] | None = None) -> None:
+        """The work of :meth:`ensure_numbers`; the caller holds the person's lock."""
+        mine: list[tuple[str, str]] = []
+        for run_id, run in list(self._runs.items()):
+            if not isinstance(run, dict) or run_number(run) is not None:
+                continue
+            owned = bool(extra_job_ids and run.get("annotationJobId") in extra_job_ids)
+            if not owned and run_id not in self._no_tenant:
+                tenant = await self._resolve_run_tenant(run_id)
+                if tenant is None:
+                    self._no_tenant.add(run_id)
+                owned = tenant == uid
+            if owned:
+                mine.append((str(run.get("startedAt") or ""), run_id))
+        for _, run_id in sorted(mine):
+            number = await asyncio.to_thread(self._assign_number_sync, run_id, uid)
+            found = self._runs.get(run_id)
+            if number is not None and found is not None:
+                found["runNumber"] = number
+
+    async def rename_run(self, run_id: str, name: str) -> None:
+        """Set a run's own name (already checked); an empty name goes back to the default. Persisted at once."""
+        await self._ensure_loaded()
+        run = self._runs.get(run_id)
+        if run is None:
+            raise KeyError(run_id)
+        run["name"] = name
+        await asyncio.to_thread(
+            self._training_repo.upsert_run, {"PartitionKey": "runs", "RowKey": run_id, "name": name},
+        )
+
     async def list_runs(self, job_ids: set[str] | None = None) -> list[dict[str, Any]]:
         """All known training runs, newest first. ``job_ids`` restricts the
         list to runs of the given jobs (user-scoping: the caller passes the
@@ -344,6 +442,8 @@ class TrainingService:
                 "startedAt": run.get("startedAt"),
                 "finishedAt": run.get("finishedAt"),
                 "published": is_published(run),
+                "name": effective_name(run),
+                "runNumber": run_number(run),
             }
             for run_id, run in self._runs.items()
             if isinstance(run, dict)
@@ -507,6 +607,7 @@ class TrainingService:
         except RuntimeError as exc:
             raise ValueError(str(exc)) from exc
 
+        number: int | None = None
         run_id = f"train-{uuid.uuid4().hex}"
         training_container = self._c.settings.blob.training_container
         family_entry = TRAINING_CONTRACT.family(family) if family is not None else None
@@ -522,16 +623,26 @@ class TrainingService:
         if preset is not None:
             settings["preset"] = preset
             settings["presetChanged"] = preset_changed
-        await self._update_run(
-            run_id,
-            status="PREPARING",
-            percent=0.0,
-            annotationJobId=job_id,
-            modelId=model_id,
-            versionId=version_id,
-            settings=settings,
-            startedAt=_now_iso(),
-        )
+        async with self._number_lock(user_id or 0):
+            if user_id:
+                from occiplab_api.auth.ownership import published_source_job_ids
+
+                owner = SimpleNamespace(user_id=user_id)
+                await self._fill_numbers(str(user_id), await published_source_job_ids(self._c, owner))
+                if self._c.counter_repo is not None:
+                    number = int(await asyncio.to_thread(self._c.counter_repo.allocate, f"run-number-{user_id}", 1))
+            extra: dict[str, Any] = {"runNumber": number} if number is not None else {}
+            await self._update_run(
+                run_id,
+                status="PREPARING",
+                percent=0.0,
+                annotationJobId=job_id,
+                modelId=model_id,
+                versionId=version_id,
+                settings=settings,
+                startedAt=_now_iso(),
+                **extra,
+            )
         epochs_val = parameters.get("epochs", "?")
         batch_val = parameters.get("batchSize", "?")
         await self.publish_log(run_id, f"Queued {task.upper()} training run with base model '{model_id}' "

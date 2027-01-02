@@ -21,6 +21,7 @@ ALLOWED_KEYS = {
     "runId", "jobId", "kind", "state", "percent", "stage", "currentFrame", "totalFrames", "queuePosition", "queuedAt",
     "startedAt", "finishedAt", "error", "ended", "cancellable", "title", "jobName", "datasetId", "datasetName", "versionId",
     "versionName", "task", "score", "scoreName", "placement", "trainingRunId", "evaluationId", "exportId", "predictionId",
+    "modelName", "modelRunNumber",
 }
 
 

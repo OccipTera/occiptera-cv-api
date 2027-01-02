@@ -79,6 +79,12 @@ async def user_owns_job_id(container, user: User, job_id: str) -> bool:
     return job_id in await published_source_job_ids(container, user)
 
 
+async def ensure_run_numbers(user: User, request: Request) -> None:
+    """Give the caller's training runs that have no number theirs (once; repeating changes nothing)."""
+    container = request.app.state.container
+    await container.services["training"].ensure_numbers(user.user_id, await published_job_ids_for_user(user, request))
+
+
 async def ensure_run_owner(user: User, run_id: str, request: Request) -> str:
     """The training run's job id when the caller owns it (as the job's owner, or as the owner of a dataset that names the job).
 
